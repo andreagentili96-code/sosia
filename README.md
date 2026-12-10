@@ -130,6 +130,9 @@ from sosia import Configurazione, Sessione
 s = Sessione(Configurazione(intoccabili=("Villa dei Fiori", "Casa di Cura Villa dei Fiori S.r.l.")))
 ```
 
+`schemi_intoccabili` protects in the same way internal references described by a regular expression, for example
+`Configurazione(schemi_intoccabili=(r"\[fonte:[^\]]*\]",))` for "[fonte:ab12cd34 p.3]".
+
 Italian courts and public bodies ("Tribunale di …", "Corte d'Appello di …", "T.A.R. … - …", "ASL …") keep their name;
 the city is replaced as a city, with the same alias in every form ("TRIBUNALE DI …", "Trib. …", "C.d.A. …").
 

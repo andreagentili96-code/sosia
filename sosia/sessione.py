@@ -145,6 +145,9 @@ class Configurazione:
     # Denominazioni che non vanno mai sostituite né spezzate («Villa dei Fiori»: una struttura, non il sig. Villa),
     # senza distinzione fra maiuscole e minuscole. Si salvano con la sessione.
     intoccabili: tuple[str, ...] = ()
+    # Espressioni regolari di ciò che non va mai toccato: sigle e riferimenti interni («[fonte:ab12cd34 p.3]» si
+    # protegge con r"\[fonte:[^\]]*\]"). Si salvano con la sessione.
+    schemi_intoccabili: tuple[str, ...] = ()
 
 
 @dataclass
@@ -590,6 +593,9 @@ class Sessione:
         voci = sorted({re.sub(r"\s+", " ", x.strip()) for x in self.config.intoccabili}, key=len, reverse=True)
         self._rx_intoccabili = re.compile(r"(?<![\w])(?:" + "|".join(r"\s+".join(re.escape(w) for w in x.split()) for x in voci)
                                           + r")(?![\w])", re.I) if voci else None
+        self.config.schemi_intoccabili = tuple(x for x in (self.config.schemi_intoccabili or ()) if x)
+        self._rx_schemi_intoccabili = [re.compile(x) for x in self.config.schemi_intoccabili]
+        self._deboli: dict = {}            # vedi _debole (solo in memoria)
         self._minuscole_doc = None         # parole minuscole del documento in corso (solo in memoria)
         self._esauriti: set = set()        # elenchi di finti già trovati pieni (solo in memoria): si va subito alla riserva
         self.convenzione = "DMY"   # date numeriche: «DMY» (Italia, Regno Unito) o «MDY» (Stati Uniti); serve al ripristino
@@ -1704,7 +1710,40 @@ class Sessione:
     def _fermi(self, testo: str) -> list:
         """Intervalli del testo occupati dalle denominazioni intoccabili della configurazione."""
         rx = self._rx_intoccabili
-        return [(m.start(), m.end()) for m in rx.finditer(testo)] if rx is not None else []
+        out = [(m.start(), m.end()) for m in rx.finditer(testo)] if rx is not None else []
+        for rx in self._rx_schemi_intoccabili:
+            out += [(m.start(), m.end()) for m in rx.finditer(testo) if m.end() > m.start()]
+        return out
+
+    def _debole(self, k: str) -> int:
+        """Quanto vale da sola un'unità già in mappa: 0 un nome come gli altri; 2 una parola della lingua o del lessico
+        degli atti («sentenza», «cassazione») entrata in mappa come cognome: si sostituisce solo dove un titolo o un
+        nome di battesimo dice che è una persona; 1 una parola corta fuori da ogni elenco («com»): scritta tutta in
+        maiuscolo è una sigla, e vale la stessa regola. Si decide sulla parola, così vale anche per le sessioni
+        salvate prima di questa regola."""
+        d = self._deboli.get(k)
+        if d is None:
+            d = 0
+            if " " not in k and "-" not in k:
+                if R.parola_debole(k):
+                    d = 2
+                elif len(k) <= 4 and k not in R.NOMI and k not in R.COGNOMI:
+                    d = 1
+            self._deboli[k] = d
+        return d
+
+    def _contesto_di_persona(self, testo: str, a: int, b: int) -> bool:
+        """Un titolo prima («il dott. Sentenza») o un nome di battesimo accanto («Sentenza Mario», «Anna COM»)."""
+        if R.RE_TITOLO.search(testo[max(0, a - 14):a]):
+            return True
+        vicine = [re.match(r"[ \t]([^\W\d_]+)", testo[b:b + 40]), re.search(r"([^\W\d_]+)[ \t]$", testo[max(0, a - 40):a])]
+        for m in vicine:
+            if m and m.group(1)[:1].isupper():
+                n = norm(m.group(1))
+                u = self.unita.get(n)
+                if (n in R.NOMI and not R.parola_debole(n)) or (u and u["ruolo"] == "nome" and not self._debole(n)):
+                    return True
+        return False
 
     def _occorrenze_note(self, testo: str) -> list:
         rx, indice, candidate = self._schema_noti(testo)
@@ -1722,6 +1761,12 @@ class Sessione:
                     and (testo[m.start() - 1:m.start()] in ("/", "-", ".") and m.start() > 0
                          or re.match(r"[/\-.]\w", testo[m.end():m.end() + 2]))):
                 continue  # «07/2025» (pratica) dentro la data «01/07/2025»
+            if tipo in ("NOME", "COGNOME"):
+                if re.match(r"['’](?!s(?![\w]))[a-zà-ÿ]", testo[m.end():m.end() + 3]):
+                    continue  # «Com'è», «Dov'era»: una parola elisa non è il cognome noto «Com»
+                d = self._debole(k)
+                if d and (d == 2 or (w.isupper() and len(w) > 1)) and not self._contesto_di_persona(testo, m.start(), m.end()):
+                    continue  # «La Cassazione rigetta», «in base alle COM»: la parola, non la persona
             prec = R._precedente(testo, m.start()) if tipo in ("NOME", "COGNOME") else ""
             if prec in _SANTI and self.config.modalita != "fuga" and not (prec == "s." and tipo == "COGNOME"):  # «S. Rossi» è un'iniziale
                 continue
@@ -1741,7 +1786,8 @@ class Sessione:
             else:
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": applica_caso(w, self.valori[k]["f"])}))
         # Iniziali: «M. Rossi», «Rossi M.»
-        cognomi = [sup for _, sup, tipo, _ in candidate if tipo == "COGNOME"]  # già dal più lungo, come lo schema intero
+        # (non accanto a una parola comune finita in mappa: «SENTENZA N. 3», «Cassazione D.lgs.»)
+        cognomi = [sup for _, sup, tipo, k in candidate if tipo == "COGNOME" and not self._debole(k)]  # già dal più lungo, come lo schema intero
         if cognomi:
             alt = "|".join(r"\s+".join(re.escape(w) for w in sup.split()) for sup in cognomi)
             for m in re.finditer(rf"(?<![\w.])([A-Z])\.\s?(?=(?:{alt})(?![\w]))", testo, re.I):

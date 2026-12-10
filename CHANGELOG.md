@@ -6,6 +6,13 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- A common word or an acronym that had entered the map as a surname ("COM" next to a first name, "Cassazione",
+  "Sentenza") was then replaced everywhere: "Com'è finita" became "<alias>'è finita", "La Cassazione rigetta" got a
+  surname, "SENTENZA N. 3" lost its "N." as an initial. Such an entry is now replaced only where a title or a first
+  name says it is a person; an elided word ("Com'è") is never a known surname; short unknown surnames written in upper
+  case need the same context. Decided on the word, so sessions saved earlier stop spreading these entries while old
+  texts still restore. Rare surnames keep spreading alone and in upper case.
+- "Sentenza-Brafumardu" in wiki links and file names was registered as one double-barrelled surname.
 - Long sessions: the short alias lists for values no longer run out. Where an alias was given twice ("alias ripetuto":
   cities after 78, streets after 50, companies after 20, pathologies, birth-place codes) or "nessun valore finto libero" was
   raised (postcodes after about 7,750; a case number made only of year-like numbers such as `ZX2016/2041`, which has a
@@ -25,6 +32,8 @@ All notable changes to this project are documented here. Format based on
   split by a hyphen at the end of a line, "(at)", a comma for a dot, a space next to the dot of the domain.
 
 ### Added
+- `Configurazione(schemi_intoccabili=(...))`: regular expressions of references never to be touched (about one in five
+  8-character hexadecimal ids such as "[fonte:ab12cd34 p.3]" was altered as a code), saved with the session.
 - `Configurazione(intoccabili=(...))`: names that are never replaced nor split, in any letter case, saved with the session.
 
 ## [0.7.0] - 2026-12-10

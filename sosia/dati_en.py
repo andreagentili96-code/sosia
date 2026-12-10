@@ -271,3 +271,7 @@ Lease Tenancy Agreement Contract Claim Claims Policy Account Customer Client App
 Dear Regards Sincerely Thanks Thank Kind Best Warm""".split()}
 COMMON_WORDS |= {norm(w) for w in """Father Mother Renter Renters Cedente Cessionario Cessionaria Nursery Jr Sr Probate Landscaping Home
 Admissions Admission Loan HOA VIN Bill Injury Occupational Temporary Youth Principal International Agreed Send Desert Creek""".split()}
+
+# Riserva per le città finte quando i luoghi del dizionario sono finiti: «Ashford Heights», «Abbots Langley Green».
+SUFFISSI_US = ["Heights", "Springs", "Falls", "Junction", "Grove", "Park", "Hills", "Valley", "Crossing", "Landing"]
+SUFFISSI_UK = ["Green", "Heath", "Common", "Magna", "Parva", "End", "Cross", "Bridge", "Hill", "Vale"]

@@ -142,6 +142,9 @@ class Configurazione:
     dichiara_oggi: bool = False           # True: dice al modello la «data di oggi» spostata (Δ ricavabile dal fornitore)
     ner_modo: str = "pieno"               # «pieno»: modello su tutto il testo; «auto»: solo dove servono (proxy)
     eta_locale: bool = True               # accanto alle date di nascita: «⟦età N anni⟧» calcolata sul PC
+    # Denominazioni che non vanno mai sostituite né spezzate («Villa dei Fiori»: una struttura, non il sig. Villa),
+    # senza distinzione fra maiuscole e minuscole. Si salvano con la sessione.
+    intoccabili: tuple[str, ...] = ()
 
 
 @dataclass
@@ -381,6 +384,20 @@ _TIPI_NOTI = frozenset(("CITTA", "VIA", "AZIENDA", "PRATICA", "DOCUMENTO", "CODI
 _TIPI_FINTI = frozenset(("CITTA", "VIA", "AZIENDA", "EMAIL", "DOMINIO", "PRATICA", "SANITARIO", "NUMERO", "IP", "CAP", "DOCUMENTO", "CODICE", "TARGA") + TIPI_EN)
 _TIPI_CORTI = frozenset(TIPI_EN + ("CODICE",))
 _TIPI_A_CARATTERI = frozenset(("DOCUMENTO", "CODICE", "TARGA") + TIPI_EN)
+_TIPI_NOME = ("CITTA", "VIA", "AZIENDA", "SANITARIO")   # finti fatti di parole: mai uguali a un nome o a un luogo vero
+# finti che possono prendere una cifra in più quando le forme della stessa lunghezza sono finite
+_TIPI_ALLUNGABILI = frozenset(("PRATICA", "NUMERO", "CODICE", "DOCUMENTO", "TARGA", "EMAIL", "DOMINIO", "CAP",
+                               "CONTO", "PASSAPORTO", "PATENTE", "VIN", "CATASTO", "SORTCODE"))
+
+
+def _coda(voci, da: int) -> list:
+    """Le voci di un dizionario (o delle sue coppie) dalla numero `da` in poi, nello stesso ordine. Si leggono
+    dal fondo: il costo dipende da quante sono, non da quante le precedono (con `islice` si scorreva tutta la mappa
+    a ogni valore nuovo)."""
+    quante = len(voci) - da
+    if quante <= 0:
+        return []
+    return list(itertools.islice(reversed(voci), quante))[::-1]
 
 
 class _Indici:
@@ -444,7 +461,7 @@ class _Indici:
     def aggiorna(self, s: "Sessione"):
         """Aggiunge le voci nate dall'ultima volta. Il costo dipende da quante sono nuove, non dalla mappa."""
         if len(s.unita) > self.n_unita:
-            for n, u in itertools.islice(s.unita.items(), self.n_unita, None):
+            for n, u in _coda(s.unita.items(), self.n_unita):
                 ordine = (-len(u["r"]), 0, self.n_unita)
                 self.noti.aggiungi(u["r"], (ordine, u["r"], "NOME" if u["ruolo"] == "nome" else "COGNOME", n))
                 self._rango(self.rango_noti, u["r"], ordine)
@@ -458,14 +475,14 @@ class _Indici:
                 self._alias_simile(u["f"])
                 self.n_unita += 1
         if len(s.unita_finte) > self.n_finte:
-            for nf, nr in itertools.islice(s.unita_finte.items(), self.n_finte, None):
+            for nf, nr in _coda(s.unita_finte.items(), self.n_finte):
                 f = s.unita[nr]["f"]
                 ordine = (-len(f), 0, self.n_finte)
                 self.finti.aggiungi(f, (ordine, f, "UNITA", nr))
                 self._rango(self.rango_finti, f, ordine)
                 self.n_finte += 1
         if len(s.valori) > self.n_valori:
-            for k, v in itertools.islice(s.valori.items(), self.n_valori, None):
+            for k, v in _coda(s.valori.items(), self.n_valori):
                 tipo, c = k.split("|", 1)
                 if tipo in _TIPI_NOTI and len(v["r"]) >= 3 and not (tipo in _TIPI_CORTI and len(canon(tipo, v["r"])) < 5):
                     ordine = (-len(v["r"]), 1, self.n_valori)
@@ -490,7 +507,7 @@ class _Indici:
                     self._alias_simile(v["f"])
                 self.n_valori += 1
         if len(s.valori_finti) > self.n_tipi_finti:
-            for k in itertools.islice(s.valori_finti, self.n_tipi_finti, None):
+            for k in _coda(s.valori_finti, self.n_tipi_finti):
                 tipo, c = k.split("|", 1)
                 self.finti_per_tipo.setdefault(tipo, []).append(c)
             self.n_tipi_finti = len(s.valori_finti)
@@ -568,6 +585,13 @@ class Sessione:
         self._basi = None                  # (mappa, voci contate, ultime parole degli alias): solo in memoria
         self._impronte: dict = {}          # ultimi testi «piegati» (solo in memoria)
         self._cache_stessa_data: dict = {}  # esiti di _stessa_data (solo in memoria)
+        self._inversi: dict = {}           # vedi _inverso (solo in memoria)
+        self.config.intoccabili = tuple(x for x in (self.config.intoccabili or ()) if x and x.strip())
+        voci = sorted({re.sub(r"\s+", " ", x.strip()) for x in self.config.intoccabili}, key=len, reverse=True)
+        self._rx_intoccabili = re.compile(r"(?<![\w])(?:" + "|".join(r"\s+".join(re.escape(w) for w in x.split()) for x in voci)
+                                          + r")(?![\w])", re.I) if voci else None
+        self._minuscole_doc = None         # parole minuscole del documento in corso (solo in memoria)
+        self._esauriti: set = set()        # elenchi di finti già trovati pieni (solo in memoria): si va subito alla riserva
         self.convenzione = "DMY"   # date numeriche: «DMY» (Italia, Regno Unito) o «MDY» (Stati Uniti); serve al ripristino
         self.inglese = False       # la sessione ha visto testi in inglese: il ripristino cerca anche gli schemi US/UK
         self._lingua = "it"
@@ -627,10 +651,10 @@ class Sessione:
         si aggiorna soltanto qui, così chi lo ha chiesto lo vede fermo come la copia che si faceva prima."""
         ind = self._indici()
         if len(self.unita_finte) > ind.n_usati_finte:
-            ind.usati.update(itertools.islice(self.unita_finte, ind.n_usati_finte, None))
+            ind.usati.update(_coda(self.unita_finte, ind.n_usati_finte))
             ind.n_usati_finte = len(self.unita_finte)
         if len(self.valori_finti) > ind.n_usati_valori:
-            ind.usati.update(k.split("|", 1)[1] for k in itertools.islice(self.valori_finti, ind.n_usati_valori, None))
+            ind.usati.update(k.split("|", 1)[1] for k in _coda(self.valori_finti, ind.n_usati_valori))
             ind.n_usati_valori = len(self.valori_finti)
         return ind.usati
 
@@ -760,20 +784,27 @@ class Sessione:
         return applica_caso(finto_visto, voce["r"], per_parola)
 
     # ------------------------------------------------------------------ valori
-    def _valore(self, tipo: str, reale: str, crea) -> dict:
+    def _valore(self, tipo: str, reale: str, crea, elenco: str | None = None) -> dict:
+        """Voce della mappa per un valore vero; se è nuovo, `crea` ne inventa il finto. `elenco` = nome dell'elenco
+        finito da cui `crea` pesca (città italiane, vie, forma di un numero di pratica…): quando è stato trovato pieno
+        una volta non lo si riprova, si va subito alla riserva."""
         chiave = f"{tipo}|{canon(tipo, reale)}"
         v = self.valori.get(chiave)
         if v is None:
             usati = self._usati_finti()
-            for _ in range(500):
-                finto = crea()
-                cf = canon(tipo, finto["f"] if isinstance(finto, dict) else finto)
-                if cf not in usati and cf != canon(tipo, reale) and f"{tipo}|{cf}" not in self.valori_finti:
-                    break
-            else:  # mai due dati veri sullo stesso finto: il ripristino li confonderebbe
-                if tipo in TIPI_SCHEMA or tipo == "EMAIL":
-                    raise RuntimeError(f"nessun valore finto libero per il tipo {tipo}")
-                log.warning("alias ripetuto per il tipo %s: il ripristino segnalerà le occorrenze ambigue", tipo)
+            pieno = (tipo, elenco) if elenco is not None else None
+            trovato = False
+            if pieno is None or pieno not in self._esauriti:
+                for _ in range(500):
+                    finto = crea()
+                    cf = canon(tipo, finto["f"] if isinstance(finto, dict) else finto)
+                    if cf not in usati and cf != canon(tipo, reale) and f"{tipo}|{cf}" not in self.valori_finti:
+                        trovato = True
+                        break
+            if not trovato:  # mai due dati veri sullo stesso finto: il ripristino li confonderebbe
+                if pieno is not None:
+                    self._esauriti.add(pieno)
+                finto = self._valore_riserva(tipo, reale, crea, elenco, usati)
             v = finto if isinstance(finto, dict) else {"f": finto}
             v["r"] = reale
             self.valori[chiave] = v
@@ -781,6 +812,81 @@ class Sessione:
             self._registrazioni.append((self._versione + 1, str(reale).lower()))
             self._toccata()
         return v
+
+    def _valore_riserva(self, tipo: str, reale: str, crea, elenco: str | None, usati: set):
+        """Elenco dei finti finito (qui prima si ripeteva un alias già dato, o si sollevava «nessun valore finto
+        libero»): si pesca da una riserva che non finisce. Fino a questo punto nulla cambia rispetto a prima: stessi
+        finti, stesso ordine, stesso stato del generatore casuale. I finti della riserva stanno in mappa come gli altri
+        (ripristino, salvataggio e indici non li distinguono); non coincidono con un finto già dato né con un valore
+        vero già in mappa e, se sono nomi, nemmeno con un pezzo del testo che si sta leggendo."""
+        rng, cr = self._rng, canon(tipo, reale)
+        nome = tipo in _TIPI_NOME
+
+        def libero(x: str) -> bool:
+            cf = canon(tipo, x)
+            k = f"{tipo}|{cf}"
+            if cf in usati or cf == cr or k in self.valori_finti or k in self.valori:
+                return False
+            if tipo == "VIA" and cf in dati.parole_note():  # forma inventata che per caso è una parola o un nome vero
+                return False
+            return not nome or not (cf in self.unita or cf in self._testo_norm
+                                    or any(f"{t}|{cf}" in self.valori for t in _TIPI_NOME))
+
+        def pesca(livelli, senza_fine):
+            """Prima i livelli finiti (elenco o funzione, tentativi); poi `senza_fine(n)`, con n che cresce quando le
+            forme di quella lunghezza sono quasi tutte prese."""
+            for scelte, prove in livelli:
+                for _ in range(prove if scelte else 0):
+                    x = scelte() if callable(scelte) else rng.choice(scelte)
+                    if libero(x if isinstance(x, str) else x[0]):
+                        return x
+            n = 1
+            while True:
+                for _ in range(60):
+                    x = senza_fine(n)
+                    if libero(x if isinstance(x, str) else x[0]):
+                        return x
+                n += 1
+
+        if tipo == "CITTA" and elenco == "it":  # i comuni dell'elenco ufficiale, poi «Comune Scalo», «Comune Terme»…
+            riserva = dati.riserva_comuni()
+
+            def composto(n):
+                c = rng.choice(riserva)
+                return (c[0] + "".join(" " + rng.choice(dati.SUFFISSI_LUOGO) for _ in range(n)),) + c[1:]
+            c = pesca([(riserva, 40)], composto)
+            return {"f": c[0], "fs": c[1], "fcap": c[2] or rng.choice(dati.COMUNI)[2], "fcod": c[3]}
+        if tipo == "CITTA":
+            uk = elenco == "uk"
+            luoghi, base = (DE.LUOGHI_UK, DE.UK_TOWNS) if uk else (DE.LUOGHI_US, DE.US_CITIES)
+
+            def composta(n):
+                nm, zona = rng.choice(luoghi)
+                return nm + "".join(" " + rng.choice(DE.SUFFISSI_UK if uk else DE.SUFFISSI_US) for _ in range(n)), zona
+            c = pesca([], composta)
+            vicine = [x for x in base if x[1] == c[1]] or base
+            return {"f": c[0], "fs": c[1] if len(c[1]) == 2 else "", "fcap": rng.choice(vicine)[2], "fcod": "", "en": True}
+        if tipo == "VIA":
+            return pesca([], (lambda n: G.strada_inglese(rng, n)) if elenco == "en" else (lambda n: G.toponimo(rng, n)))
+        if tipo == "AZIENDA":  # le parole degli alias combinate («Delta Trasporti»), poi marchi inventati
+            return pesca([(lambda: rng.choice(dati.MARCHI_AZIENDA) + " " + rng.choice(dati.SETTORI_AZIENDA), 30)],
+                         lambda n: G.marchio(rng, n) + " " + rng.choice(dati.SETTORI_AZIENDA))
+        if tipo == "SANITARIO":
+            return pesca([], lambda n: " ".join([rng.choice(dati.PATOLOGIE)] + rng.sample(dati.QUALIFICHE_PATOLOGIA, min(n, 6))))
+        if tipo == "CODCOMUNE":  # i codici catastali dell'elenco ufficiale, poi una lettera e tre cifre
+            return pesca([(lambda: rng.choice(dati.ISTAT_COMUNI)[2], 40)],
+                         lambda n: rng.choice("ABCDEFGHILMZ") + G.cifre_casuali(rng, 2 + n))
+        if tipo == "CAP" and re.fullmatch(r"\d{5}", reale.strip()):
+            return pesca([(lambda: f"{rng.randint(0, 98):02d}" + G.cifre_casuali(rng, 3), 2000)],
+                         lambda n: G.cifre_casuali(rng, 4 + n))
+        if tipo in _TIPI_ALLUNGABILI:  # una cifra in più («12/2027» → «123/2027»), poi due…
+
+            def allungato(n):
+                f = crea()
+                return G.allunga(rng, f["f"] if isinstance(f, dict) else f, n)
+            return pesca([], allungato)
+        # codici con cifra di controllo (CF, IBAN, partita IVA, carta…): le forme possibili sono miliardi, qui non si arriva
+        raise RuntimeError(f"nessun valore finto libero per il tipo {tipo}")
 
     def _finto_cf(self, reale: str) -> str:
         def crea():
@@ -811,7 +917,7 @@ class Sessione:
             v = self.valori.get(f"CITTA|{canon('CITTA', reale[0])}")
             if v:
                 return v["fcod"]
-        return self._valore("CODCOMUNE", codice_reale, lambda: self._rng.choice(dati.COMUNI)[3])["f"]
+        return self._valore("CODCOMUNE", codice_reale, lambda: self._rng.choice(dati.COMUNI)[3], "")["f"]
 
     def _origine_luogo(self, nome: str, contesto: str | None = None) -> str | None:
         """«it», «uk», «us» o None (regola di prima). «Leeds» è britannica in ogni testo; «Verona» e «Roma» sono
@@ -841,12 +947,15 @@ class Sessione:
     def _citta(self, nome: str, sigla: str | None = None, cap: str | None = None, contesto: str | None = None) -> dict:
         cache: dict = {}
 
+        origine = self._origine_luogo(nome, contesto)
+        estera = origine in ("uk", "us") or (origine is None and self._lingua != "it" and norm(nome) not in dati.LUOGHI_IT)
+        elenco = "it" if not estera else "uk" if (origine == "uk" if origine else self._uk) else "us"
+
         def crea():  # gli insiemi da evitare si calcolano una volta sola per città (non a ogni tentativo)
             if "v" not in cache:
                 cache["v"] = {nome} | self._indici().citta_finte
             vietate = cache["v"]
-            origine = self._origine_luogo(nome, contesto)
-            if origine in ("uk", "us") or (origine is None and self._lingua != "it" and norm(nome) not in dati.LUOGHI_IT):
+            if estera:
                 if "en" not in cache:
                     cache["en"] = vietate | {c[0] for c in DE.US_CITIES + DE.UK_TOWNS if norm(c[0]) in self._testo_norm}
                 al = EN.finta_citta(self._rng, origine == "uk" if origine else self._uk, cache["en"])
@@ -855,23 +964,42 @@ class Sessione:
                 cache["it"] = vietate | {c[0] for c in dati.COMUNI if norm(c[0]) in self._parole_testo}
             al = G.finto_comune(self._rng, cache["it"])
             return {"f": al[0], "fs": al[1], "fcap": al[2], "fcod": al[3]}
-        v = self._valore("CITTA", nome, crea)
+        v = self._valore("CITTA", nome, crea, elenco)
         if sigla:
             v.setdefault("rs", sigla)
         return v
 
+    def _inverso(self, nome: str, mappa: dict, ultimo: bool) -> dict:
+        """(città o via finta, valore vero) -> CAP o civico finto, per non scorrere tutta la mappa a ogni indirizzo.
+        Sta solo in memoria e si rifà da capo se la mappa non è più quella da cui è nato. `ultimo`: fra più voci
+        uguali vale l'ultima (CAP) o la prima (civici), come nella scansione di prima."""
+        v = self._inversi.get(nome)
+        if v is None or v[0] is not mappa or v[1] != len(mappa):
+            d = {}
+            for k, r in mappa.items():
+                a, f = k.split("|", 1)
+                if ultimo:
+                    d[(a, r)] = f
+                else:
+                    d.setdefault((a, r), f)
+            v = self._inversi[nome] = (mappa, len(mappa), d)
+        return v[2]
+
     def _cap_finto(self, citta_v: dict, cap_reale: str) -> str:
-        chiave_rev = None
-        for k, r in self.cap.items():
-            if k.startswith(norm(citta_v["f"]) + "|") and r == cap_reale:
-                chiave_rev = k.split("|", 1)[1]
+        inverso = self._inverso("cap", self.cap, ultimo=True)
+        chiave_rev = inverso.get((norm(citta_v["f"]), cap_reale))
         if chiave_rev:
             return chiave_rev
         for _ in range(100):
             c = citta_v["fcap"][:3] + G.cifre_casuali(self._rng, 2)
             if f"{norm(citta_v['f'])}|{c}" not in self.cap:
                 break
+        else:  # i cento CAP con quelle tre cifre sono tutti presi (prima se ne riscriveva uno): cinque cifre qualsiasi
+            while f"{norm(citta_v['f'])}|{c}" in self.cap:
+                c = G.cifre_casuali(self._rng, 5)
         self.cap[f"{norm(citta_v['f'])}|{c}"] = cap_reale
+        inverso[(norm(citta_v["f"]), cap_reale)] = c
+        self._inversi["cap"] = (self.cap, len(self.cap), inverso)
         self._toccata()
         return c
 
@@ -932,6 +1060,7 @@ class Sessione:
         self._modo = self.config.modalita
         if self.config.fuga_sensibili and self._modo != "fuga" and R.testo_sensibile(testo[:30000]):
             self._modo = "fuga"  # referti, cartelle, atti, sentenze: nel dubbio si sostituisce
+        self._minuscole_doc = R.parole_minuscole(testo) if self._modo == "fuga" else None
         if len(testo) > 6000:  # testi lunghi (prompt di sistema, contesto, PDF): si analizzano solo i blocchi che servono
             e = self._a_blocchi(testo, usa_ner, ner_massimo)
             if len(self._cache_esiti) > 4096:
@@ -1052,7 +1181,17 @@ class Sessione:
             schemi += R.trova_aziende(testo)
         if not cfg.citta:
             schemi = [s for s in schemi if s.tipo not in ("CITTA", "CAP_CITTA")]
-        persone = R.candidati_persone(testo, modo)
+        persone = R.candidati_persone(testo, modo, self._minuscole_doc if modo == "fuga" else None)
+        # «nato a Nocera Inferiore», «Tribunale di Salerno»: una parola presa per cognome solo perché maiuscola o perché
+        # è anche un cognome, dentro un luogo riconosciuto come tale, è un pezzo del luogo
+        luoghi = [(x.inizio, x.fine) for x in schemi if x.tipo in ("CITTA", "CAP_CITTA", "UFFICIO") and x.confidenza >= 0.75]
+        if luoghi:
+            persone = [x for x in persone if not (x.fonte in ("fuga", "cognome") and any(a <= x.inizio and x.fine <= b for a, b in luoghi))]
+        fermi = self._fermi(testo)
+        if fermi:  # denominazioni intoccabili: nessun dato, nessuna persona e nessun valore noto le tocca
+            schemi = [x for x in schemi if not any(a < x.fine and x.inizio < b for a, b in fermi)]
+            persone = [x for x in persone if not any(a < x.fine and x.inizio < b for a, b in fermi)]
+            schemi += [R.Span(a, b, "FERMO", testo[a:b]) for a, b in fermi]
         if self.ner is not None and usa_ner and ignote is not None:
             # modalità «auto»: il modello solo sulle frasi con parole sconosciute che le regole non hanno già coperto
             coperti = [(x.inizio, x.fine) for x in schemi] + [(x.inizio, x.fine) for x in persone]
@@ -1153,6 +1292,9 @@ class Sessione:
         for s in scelti:
             if s.tipo in ("CITTA", "CAP_CITTA"):
                 self._prepara_citta(testo, s)
+            elif s.tipo == "UFFICIO":
+                for a, b in s.meta["citta"]:
+                    self._citta(testo[a:b])
         for s in scelti:
             if s.tipo == "PERSONA":
                 continue
@@ -1167,13 +1309,13 @@ class Sessione:
         out, cur, sostituzioni, conteggi = [], 0, [], {}
         for s in finali:
             nuovo = s.meta["nuovo"]
-            if nuovo is None:
+            if nuovo is None or (s.tipo == "UFFICIO" and nuovo == s.testo):  # ufficio senza città: resta com'è
                 continue
             out.append(testo[cur:s.inizio])
             out.append(nuovo)
             cur = s.fine
             sostituzioni.append((s.inizio, s.fine, nuovo, s.tipo))
-            t = "PERSONA" if s.tipo in ("NOME", "COGNOME", "INIZIALE") else s.tipo
+            t = "PERSONA" if s.tipo in ("NOME", "COGNOME", "INIZIALE") else "CITTA" if s.tipo == "UFFICIO" else s.tipo
             conteggi[t] = conteggi.get(t, 0) + 1
             if s.tipo in ("NOME", "COGNOME", "INIZIALE"):
                 dettagli.append((s.tipo, s.testo, nuovo))
@@ -1411,8 +1553,18 @@ class Sessione:
             f = self._valore("TELEFONO", v, lambda: G.finto_telefono(rng, naz))["f"]
             cifre = re.sub(r"\D", "", v)
             return G.stampo(v, cifre[: len(cifre) - len(naz)] + f)
+        if t == "EMAIL" and s.meta.get("rotta"):  # «nome.cognome @pec.it»: si ricompone; il ritorno esatto lo dà un segnaposto
+            v = re.sub(r"[ \t]?[(\[][ \t]?at[ \t]?[)\]][ \t]?", "@", re.sub(r"-\n", "", v))
+            return self._finto_email(re.sub(r"\s+", "", v).replace(",", "."))
         if t == "EMAIL":
             return self._finto_email(v)
+        if t == "UFFICIO":  # il nome dell'ufficio resta; la città ha il finto che ha come città in ogni altra forma
+            pezzi, cur = [], s.inizio
+            for a, b in s.meta["citta"]:
+                cv = self._citta(testo[a:b])
+                pezzi += [testo[cur:a], self._forma_finta(cv, testo[a:b], cv["f"], False)]
+                cur = b
+            return "".join(pezzi) + testo[cur:s.fine]
         if t == "URL":
             return self._finto_url(v)
         if t == "IP":
@@ -1426,7 +1578,8 @@ class Sessione:
         if t == "DOCUMENTO":
             return G.stampo(v, self._valore("DOCUMENTO", v, lambda: canon("DOCUMENTO", G.finto_documento(rng, v)))["f"])
         if t == "PRATICA":
-            return self._valore("PRATICA", v, lambda: G.finta_pratica(rng, v, self.delta_anni))["f"]
+            return self._valore("PRATICA", v, lambda: G.finta_pratica(rng, v, self.delta_anni),
+                                G.finta_pratica(G.ZERI, v, self.delta_anni))["f"]
         if t == "CAP" and (not re.fullmatch(r"\d{5}", v) or (self._lingua == "en" and not self._uk)):
             return self._valore("CAP", v, lambda: EN.finto_cap_en(rng, v, self._uk))["f"]
         if t == "CAP":
@@ -1437,7 +1590,7 @@ class Sessione:
             m = s.meta
             pool = DE.ALIAS_STREETS if m.get("en") else dati.ALIAS_VIE
             liberi = [x.strip() for x in pool if norm(x.strip()) not in self._testo_norm] or [x.strip() for x in pool]
-            via_v = self._valore("VIA", m["via"], lambda: rng.choice(liberi))
+            via_v = self._valore("VIA", m["via"], lambda: rng.choice(liberi), "en" if m.get("en") else "it")
             if m.get("en") and not via_v.get("en"):
                 via_v["en"] = True  # «123 Coral Reef Drive»: il civico sta prima della via
                 self._toccata()
@@ -1483,24 +1636,37 @@ class Sessione:
             return self._forma_finta(cv, nome, cv["f"], False) + resto
         if t == "AZIENDA":
             nome = s.meta["nome"]
-            av = self._valore("AZIENDA", nome, lambda: rng.choice(dati.ALIAS_AZIENDE))
+            av = self._valore("AZIENDA", nome, lambda: rng.choice(dati.ALIAS_AZIENDE), "")
             return applica_caso(nome, av["f"]) + testo[s.meta["nome_fine"]:s.fine]
         if t == "SANITARIO":
             if self.config.sanitari == "sostituisci":
                 return applica_caso(v, self._valore("SANITARIO", v, lambda: rng.choice(
-                    [p for p in dati.PATOLOGIE if norm(p) != norm(v)]))["f"])
+                    [p for p in dati.PATOLOGIE if norm(p) != norm(v)]), "")["f"])
             return None
         return None
 
     def _civico(self, via_finta: str, civ_reale: str) -> str:
-        for k, r in self.civici.items():
-            if k.startswith(norm(via_finta) + "|") and r == civ_reale:
-                return k.split("|", 1)[1]
+        inverso = self._inverso("civici", self.civici, ultimo=False)
+        gia = inverso.get((norm(via_finta), civ_reale))
+        if gia is not None:
+            return gia
         for _ in range(100):
             c = G.finto_civico(self._rng, civ_reale)
             if f"{norm(via_finta)}|{c}" not in self.civici and c != civ_reale:
                 break
+        else:  # i civici vicini a quello vero sono tutti presi (prima se ne riscriveva uno): si allarga l'intervallo
+            m = re.match(r"\d+(.*)", civ_reale)
+            n = 0
+            while m and (f"{norm(via_finta)}|{c}" in self.civici or c == civ_reale):
+                n += 1
+                c = str(self._rng.randint(1, 250 * n)) + m.group(1)
+        nuova = f"{norm(via_finta)}|{c}" not in self.civici
         self.civici[f"{norm(via_finta)}|{c}"] = civ_reale
+        if nuova:
+            inverso.setdefault((norm(via_finta), civ_reale), c)
+            self._inversi["civici"] = (self.civici, len(self.civici), inverso)
+        else:
+            self._inversi.pop("civici", None)
         self._toccata()
         return c
 
@@ -1535,12 +1701,20 @@ class Sessione:
         rx = re.compile(r"(?<![\w@.])(?:" + _alternanza(parti, ind.rango_noti) + r")(?![\w])", re.I)
         return rx, indice, candidate
 
+    def _fermi(self, testo: str) -> list:
+        """Intervalli del testo occupati dalle denominazioni intoccabili della configurazione."""
+        rx = self._rx_intoccabili
+        return [(m.start(), m.end()) for m in rx.finditer(testo)] if rx is not None else []
+
     def _occorrenze_note(self, testo: str) -> list:
         rx, indice, candidate = self._schema_noti(testo)
         out = []
+        fermi = self._fermi(testo) if rx is not None else []
         for m in (rx.finditer(testo) if rx is not None else ()):
             tipo, k = indice[m.lastgroup]
             w = m.group(0)
+            if fermi and any(a < m.end() and m.start() < b for a, b in fermi):
+                continue
             if tipo in ("NOME", "COGNOME", "CITTA", "VIA", "AZIENDA") and w.islower():
                 if not (tipo in ("NOME", "COGNOME") and self.unita[k].get("min")):
                     continue
@@ -1551,6 +1725,9 @@ class Sessione:
             prec = R._precedente(testo, m.start()) if tipo in ("NOME", "COGNOME") else ""
             if prec in _SANTI and self.config.modalita != "fuga" and not (prec == "s." and tipo == "COGNOME"):  # «S. Rossi» è un'iniziale
                 continue
+            if (tipo == "COGNOME" and k in dati.COGNOMI_PAROLA and R._denominazione(testo, m.end())
+                    and not R.RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()])):
+                continue  # «Villa dei Fiori» resta una struttura anche se la sessione conosce un sig. Villa
             if tipo in ("NOME", "COGNOME"):
                 nuovo = self._forma_finta(self.unita[k], w, self.unita[k]["f"], True)
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": nuovo}))

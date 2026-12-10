@@ -125,6 +125,18 @@ for pezzo in stream:
 print(f.chiudi())
 ```
 
+Le denominazioni che non vanno mai toccate (la propria struttura, un ente) si dichiarano nella configurazione: restano
+come sono, intere, in maiuscolo e in minuscolo, e si salvano con la sessione.
+
+```python
+from sosia import Configurazione, Sessione
+
+s = Sessione(Configurazione(intoccabili=("Villa dei Fiori", "Casa di Cura Villa dei Fiori S.r.l.")))
+```
+
+Gli uffici giudiziari e gli enti («Tribunale di …», «Corte d'Appello di …», «T.A.R. … - …», «ASL …») tengono il nome;
+la città si sostituisce come città, con lo stesso finto in ogni forma («TRIBUNALE DI …», «Trib. …», «C.d.A. …»).
+
 ### Proxy (SDK di Anthropic e OpenAI, agenti da riga di comando)
 
 ```bash

@@ -5,6 +5,28 @@ All notable changes to this project are documented here. Format based on
 
 ## [Unreleased]
 
+### Fixed
+- Long sessions: the short alias lists for values no longer run out. Where an alias was given twice ("alias ripetuto":
+  cities after 78, streets after 50, companies after 20, pathologies, birth-place codes) or "nessun valore finto libero" was
+  raised (postcodes after about 7,750; a case number made only of year-like numbers such as `ZX2016/2041`, which has a
+  single possible alias), aliases now come from a reserve: official municipalities, then generated forms. Nothing changes up
+  to that point. House numbers on one street and postcodes in one city no longer overwrite each other.
+- The cost of a new value no longer grows with the size of the map.
+- Legal and administrative texts ("fuga" mode): common words are no longer taken for surnames only because they are
+  capitalised or follow a cue across a line break ("SVOLGIMENTO DEL PROCESSO", "Cassazione", "RIGETTO", "LA CTU",
+  "Com'è"); a word that the same document also writes in lower case is a word, not a name. People keep being replaced
+  whenever a title, a first name or a known surname is there.
+- Courts and public bodies: "Corte di Cassazione", "Corte d'Appello di …" are no longer read as streets; the city after
+  "Tribunale di", "Trib.", "Corte d'Appello di", "Corte di Appello di", "C.d.A.", "T.A.R. <region> -", "Giudice di Pace
+  di", "ASL", "INPS di"… is replaced as a city (never as a surname) with one alias in every form; regions stay.
+- "Villa dei Fiori": a surname-like word that opens a name with a particle is an organisation, not a person, also in
+  upper case and before "S.R.L.".
+- E-mail addresses damaged by scanning or line breaks are replaced: spaces or a line break around "@", a local part
+  split by a hyphen at the end of a line, "(at)", a comma for a dot, a space next to the dot of the domain.
+
+### Added
+- `Configurazione(intoccabili=(...))`: names that are never replaced nor split, in any letter case, saved with the session.
+
 ## [0.7.0] - 2026-12-10
 
 ### Security

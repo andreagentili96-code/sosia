@@ -5,6 +5,14 @@ All notable changes to this project are documented here. Format based on
 
 ## [Unreleased]
 
+### Fixed
+- Long sessions: the short alias lists for values no longer run out. Where an alias was given twice ("alias ripetuto":
+  cities after 78, streets after 50, companies after 20, pathologies, birth-place codes) or "nessun valore finto libero" was
+  raised (postcodes after about 7,750; a case number made only of year-like numbers such as `ZX2016/2041`, which has a
+  single possible alias), aliases now come from a reserve: official municipalities, then generated forms. Nothing changes up
+  to that point. House numbers on one street and postcodes in one city no longer overwrite each other.
+- The cost of a new value no longer grows with the size of the map.
+
 ## [0.7.0] - 2026-12-10
 
 ### Security

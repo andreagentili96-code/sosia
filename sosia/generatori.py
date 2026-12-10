@@ -154,3 +154,58 @@ def finto_comune(rng, escludi: set) -> tuple:
 
 def nascita_finta(nascita: dt.date, delta: int) -> dt.date:
     return nascita + dt.timedelta(days=delta)
+
+
+class _Zeri:
+    """Finto generatore: ogni scelta dà il primo elemento. Serve a ricavare la «forma» di un valore (quali caratteri
+    sono liberi e quali fissi) senza toccare il generatore vero."""
+
+    @staticmethod
+    def choice(s):
+        return s[0]
+
+
+ZERI = _Zeri()
+
+
+def toponimo(rng, mezzo: int) -> str:
+    """Nome di via inventato («Corvelate», «Valsirone»): finisce sempre in «-e», così non coincide mai con un nome o
+    un cognome a sillabe (che finiscono in «-o», «-a», «-i»)."""
+    a = rng.choice(["Bar", "Cor", "Fal", "Gar", "Lan", "Mar", "Nar", "Par", "Ser", "Tor", "Val", "Ber", "Cal", "Dor",
+                    "Mon", "Riv", "Sol", "Ver"])
+    b = "".join(rng.choice(_SILLABE) for _ in range(mezzo))
+    return a + b + rng.choice(["rate", "none", "rale", "nese", "zate", "sile", "lume", "naie"])
+
+
+def strada_inglese(rng, mezzo: int) -> str:
+    """Nome di via inglese inventato («Ashbrookham», «Fernwellbury»)."""
+    a = rng.choice(["Ash", "Birch", "Elm", "Fern", "Glen", "Hazel", "Oak", "Wil", "Thorn", "Alder", "Brack", "Clove",
+                    "Dun", "Fox", "Hart", "Lark", "Marsh", "Pine", "Rush", "Stone"])
+    b = "".join(rng.choice(["wood", "field", "brook", "mere", "dale", "combe", "ridge", "well", "ford", "hurst", "wick",
+                            "stead"]) for _ in range(mezzo))
+    return a + b + rng.choice(["ley", "bury", "mont", "by", "ham", "ton", "worth", "thorpe"])
+
+
+def marchio(rng, mezzo: int) -> str:
+    """Prima parola di una ragione sociale inventata («Tecnomonia», «Gamverlux»)."""
+    a = rng.choice(["Alfa", "Bore", "Castel", "Del", "Edil", "Gam", "Idro", "Luna", "Meri", "Nord", "Oriz", "Pola",
+                    "Riva", "Sola", "Tecno", "Uli", "Val", "Zefi"])
+    b = "".join(rng.choice(["ver", "mo", "ra", "li", "na", "ta", "so", "be", "ni", "du", "pa", "te"]) for _ in range(mezzo))
+    return a + b + rng.choice(["ria", "ris", "dea", "nia", "lux", "tek", "gest", "plan"])
+
+
+def allunga(rng, finto: str, cifre: int) -> str:
+    """Aggiunge `cifre` cifre casuali al primo gruppo di cifre che non è un anno («12/2027» → «123/2027»; se sono tutti
+    anni, all'ultimo); senza cifre, in coda (per un indirizzo email: in coda alla parte prima di «@»). Le forme possibili diventano di più."""
+    coda = ""
+    if "@" in finto:
+        finto, coda = finto.split("@", 1)
+        coda = "@" + coda
+    extra = cifre_casuali(rng, cifre)
+    gruppi = list(re.finditer(r"\d+", finto))
+    liberi = [m for m in gruppi if not re.fullmatch(r"(?:19|20)\d\d", m.group(0))] or gruppi[-1:]
+    if not liberi:
+        punto = finto.rfind(".") if "." in finto and not coda else len(finto)  # dominio: prima dell'ultimo «.»
+        return finto[:punto] + extra + finto[punto:] + coda
+    m = liberi[0]
+    return finto[:m.end()] + extra + finto[m.end():] + coda

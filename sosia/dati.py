@@ -326,3 +326,46 @@ def riserva_alias(ruolo: str, genere: str | None = None, en: bool = False) -> tu
             if n.isascii() and n not in vietati:
                 scelti.setdefault(n, x)
     return tuple(scelti[n] for n in sorted(scelti))
+
+
+# ------------------------------------------------------------------ riserve per i valori (archivi di migliaia di documenti)
+# Gli elenchi qui sopra (78 comuni, 50 vie, 20 aziende, 60 patologie) bastano a una conversazione. In una sessione
+# lunga finiscono: da lì in poi si pesca da queste riserve, così due dati veri non hanno mai lo stesso finto.
+SUFFISSI_LUOGO = ["Inferiore", "Superiore", "Alto", "Basso", "Nuovo", "Vecchio", "Scalo", "Terme", "Marina", "Monte",
+                  "Valle", "Borgo"]
+SETTORI_AZIENDA = [a.split()[-1] for a in ALIAS_AZIENDE if " " in a]
+MARCHI_AZIENDA = [a.split()[0] for a in ALIAS_AZIENDE if " " in a]
+QUALIFICHE_PATOLOGIA = ["in forma cronica", "in forma acuta", "in forma lieve", "in forma grave", "in remissione",
+                        "in trattamento", "in fase iniziale", "in fase avanzata", "di grado lieve", "di grado medio",
+                        "di grado severo", "a esordio precoce", "a esordio tardivo", "in osservazione", "recidivante",
+                        "resistente", "latente", "stabile"]
+
+
+@functools.lru_cache(maxsize=None)
+def riserva_comuni() -> tuple:
+    """Comuni dell'elenco ufficiale da usare come alias quando i 78 di COMUNI sono finiti: (nome, sigla, CAP del
+    capoluogo se noto, codice catastale). Via i nomi che sono anche parole comuni, nomi o cognomi («Re», «Paese»,
+    «Martina»…) e quelli con accenti o segni, che un modello può riscrivere in un altro modo. Ordine fisso."""
+    from . import dati_en as DE
+    vietati = (_GREZZE_IT | DE.COMMON_WORDS | NON_NOMI | CELEBRI | NOMI_PAROLA | COGNOMI_PAROLA | AMBIGUI_NOMI
+               | AMBIGUI_LUOGHI_IT | {norm(x) for x in NOMI_M + NOMI_F + COGNOMI + ALIAS_COGNOMI} | NOMI_EXTRA_M
+               | NOMI_EXTRA_F | NOMI_UFF | COGNOMI_EXTRA | COGNOMI_UFF | {norm(c[0]) for c in COMUNI})
+    cap = {c[1]: c[2] for c in COMUNI}
+    scelti = {}
+    for nome, sigla, codice in ISTAT_COMUNI:
+        n = norm(nome)
+        parole = nome.split()
+        if (len(n) >= 4 and n not in vietati and nome.isascii() and all(w.isalpha() for w in parole)
+                and nome[0].isupper() and len(sigla) == 2 and len(codice) == 4 and norm(parole[0]) not in CELEBRI):
+            scelti.setdefault(n, (nome, sigla, cap.get(sigla, ""), codice))
+    return tuple(scelti[n] for n in sorted(scelti))
+
+
+@functools.lru_cache(maxsize=None)
+def parole_note() -> frozenset:
+    """Parole comuni, nomi, cognomi e luoghi (italiani e inglesi): una forma inventata non deve mai coincidere con una
+    di queste."""
+    from . import dati_en as DE
+    return frozenset(_GREZZE_IT | DE.COMMON_WORDS | NON_NOMI | CELEBRI | LUOGHI_IT | COMUNI_UFF | LOCALITA_UFF
+                     | DE._LUOGHI_TUTTI | DE.VIE_GB_UFF | DE.COGNOMI_UFF | COGNOMI_EXTRA | COGNOMI_UFF | NOMI_UFF
+                     | NOMI_EXTRA_M | NOMI_EXTRA_F | DE.NOMI_UFF_M | DE.NOMI_UFF_F)

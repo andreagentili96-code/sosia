@@ -113,3 +113,43 @@ def test_cli_date_nascita_lascia_vere_le_date_degli_atti(tmp_path, monkeypatch):
     principale(["--cassaforte", str(tmp_path / "c"), "pseudonimizza", str(f), "--sessione", "x", "--date", "nascita"])
     finto = (tmp_path / "atto.finto.txt").read_text(encoding="utf-8")
     assert "15/07/2025" in finto and "01/02/1980" not in finto and "Rossi" not in finto
+
+
+def _con(delta=-602):
+    s = Sessione(Configurazione(seme=1))
+    s.delta = delta
+    s.pseudonimizza("Decreto notificato il 15/07/2025. Sentenza pubblicata il 10/03/2025.")
+    return s, lambda g: (g + dt.timedelta(days=s.delta)).strftime("%d/%m/%Y")
+
+
+def test_termine_processuale_che_tocca_agosto_mostra_anche_la_sospensione():
+    """Il modello vede date spostate: se il termine finto non tocca agosto può dimenticare «feriale»."""
+    s, f = _con()
+    r = s.ripristina(f"Opposizione entro ⟦TERMINE:{f(dt.date(2025, 7, 15))}; +40 giorni; processuale⟧.")
+    assert "25/08/2025" in r.testo and "con la sospensione feriale: 24/09/2025" in r.testo and r.incerti
+    r = s.ripristina(f"Entro ⟦TERMINE:{f(dt.date(2025, 3, 10))}; +30 giorni; processuale⟧.")
+    assert r.testo == "Entro 09/04/2025." and not r.incerti
+
+
+def test_scadenza_e_giorni_di_un_termine_contano_dalla_fine():
+    s, f = _con()
+    fine = dt.date(2025, 10, 13)
+    n = (dt.date.today() - fine).days
+    a = f"{f(dt.date(2025, 3, 10))}; +6 mesi; feriale"
+    r = s.ripristina(f"Stato: ⟦SCADENZA:{a}⟧, ⟦GIORNI:{a}⟧.")
+    assert r.testo == f"Stato: scaduto da {n} giorni, {n} giorni fa."
+    r = s.ripristina(f"Stato: ⟦SCADENZA:{f(dt.date(2025, 3, 10))}; qualcosa⟧.")
+    assert "SCADENZA" in r.testo and r.incerti
+
+
+@pytest.mark.parametrize("testo", ("Il termine è sospeso per la sospensione feriale di agosto.", "La sospensione feriale va dal 1° al 31 agosto.",
+                                   "Con la sospensione feriale (1-31 agosto) il termine slitta.", "Ad agosto vale la sospensione feriale."))
+def test_agosto_della_sospensione_feriale_resta_agosto(testo):
+    s, _ = _con()
+    assert s.ripristina(testo).testo == testo
+    assert s.pseudonimizza(testo).testo == testo
+
+
+def test_le_istruzioni_spiegano_quando_usare_feriale():
+    t = Sessione(Configurazione(seme=1)).istruzioni_oggi()
+    assert "anche se il termine non sembra toccare agosto" in t and "⟦SCADENZA:gg/mm/aaaa; +6 mesi; feriale⟧" in t

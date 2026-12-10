@@ -285,6 +285,18 @@ def _comp(m: re.Match, nomi) -> dict:
     return {n: (m.start(n), m.end(n)) for n in nomi if m.group(n) is not None}
 
 
+def _sospensione_feriale(d: DataTrovata, testo: str) -> bool:
+    """«la sospensione feriale di agosto», «dal 1° al 31 agosto»: è la legge, non un fatto del documento. Un altro giorno
+    («notificato il 3 agosto, durante la sospensione feriale») è invece una data come le altre."""
+    if d.data.month != 8 or d.granularita not in ("mese_solo", "giorno_senza_anno"):
+        return False
+    if d.granularita == "giorno_senza_anno" and d.data.day not in (1, 31):
+        return False
+    prima = re.split(r"\.\s|[\n;]", testo[max(0, d.inizio - 90):d.inizio])[-1]
+    dopo = re.split(r"\.\s|[\n;]", testo[d.fine:d.fine + 60])[0]
+    return bool(re.search(r"(?i)\bsospensione\s+(?:feriale|dei\s+termini)|\bperiodo\s+feriale|\bcourt\s+recess", prima + " " + dopo))
+
+
 def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = True, convenzione: str = "DMY") -> list[DataTrovata]:
     """Tutte le date del testo, senza sovrapposizioni, in ordine."""
     anno_rif = anno_rif or dt.date.today().year
@@ -295,7 +307,7 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
     def aggiungi(d: DataTrovata):
         if libero(d.inizio, d.fine):
             prima = testo[max(0, d.inizio - 70):d.inizio]
-            d.normativa = bool(RE_NORMATIVA.search(prima))
+            d.normativa = bool(RE_NORMATIVA.search(prima)) or _sospensione_feriale(d, testo)
             d.testo = testo[d.inizio:d.fine]
             trovate.append(d)
             occupato.aggiungi(d.inizio, d.fine)

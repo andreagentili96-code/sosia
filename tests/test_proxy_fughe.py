@@ -210,3 +210,19 @@ def test_punti_incerti_della_risposta_segnalati(frase, attesi, caplog):
     _manda("/v1/messages", {**corpo, "stream": True}, _blocchi_sse(frase))
     righe = [x.getMessage() for x in caplog.records if x.name.startswith("sosia")]
     assert len(righe) == attesi and "luglio" not in " ".join(righe)  # nel registro solo il numero, mai il contenuto
+
+
+@pytest.mark.parametrize("testate,atteso", (({"authorization": "Bearer sk-ant-oat01-finto"}, "api.anthropic.com"),
+                                            ({"authorization": "Bearer sk-proj-finto"}, "api.openai.com")))
+def test_gettone_di_accesso_va_solo_al_suo_fornitore(testate, atteso):
+    _, vista = _manda("/v1/models", metodo="GET", testate=testate, contenuto=b"")
+    assert vista.url.host == atteso
+
+
+@pytest.mark.parametrize("sistema", ([{"type": "text", "text": "You are an agent."}], "You are an agent."))
+def test_la_nota_sulle_date_segue_le_istruzioni_del_programma(sistema):
+    """Davanti a tutto resta ciò che ha scritto il programma: Claude Code non funziona se il suo primo blocco si sposta."""
+    _, vista = _manda("/v1/messages", {"model": "x", "max_tokens": 5, "system": sistema, "messages": [{"role": "user", "content": "ciao"}]})
+    s = json.loads(vista.content)["system"]
+    testi = [b["text"] for b in s] if isinstance(s, list) else [s]
+    assert testi[0].startswith("You are an agent.") and "⟦OGGI⟧" in testi[-1]

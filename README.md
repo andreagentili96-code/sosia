@@ -5,8 +5,8 @@
 **Reversible, realistic pseudonymization for LLMs — your data never leaves, your answers come back real.**
 
 [![CI](https://github.com/andreagentili96-code/sosia/actions/workflows/ci.yml/badge.svg)](https://github.com/andreagentili96-code/sosia/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/andreagentili96-code/sosia/blob/main/LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://github.com/andreagentili96-code/sosia/blob/main/pyproject.toml)
 ![Runs locally on CPU](https://img.shields.io/badge/runs-100%25%20local%20%C2%B7%20CPU-brightgreen.svg)
 
 *[Leggi in italiano](README.it.md)* · *Sosia* is Italian for "look-alike, double".
@@ -18,7 +18,7 @@ with **realistic, internally consistent surrogates**; when the answer comes back
 streaming included. The model reads a document that still makes sense (valid tax codes, valid IBANs, the same person
 always called the same way, the same timeline), not a page full of `[PERSON_1]`.
 
-![Before and after: an invented Italian letter, what the cloud LLM receives, its answer, and the restored answer](docs/before-after.svg)
+![Before and after: an invented Italian letter, what the cloud LLM receives, its answer, and the restored answer](https://raw.githubusercontent.com/andreagentili96-code/sosia/main/docs/before-after.svg)
 
 ## Why Sosia
 
@@ -76,6 +76,22 @@ Where others are ahead: Presidio, Limina and Tonic handle OCR, images and many m
 35 languages for clinical text; Presidio and LiteLLM are mature and widely deployed. Sosia's niche is high-fidelity,
 reversible surrogates for Italian and English documents in front of LLM APIs.
 
+## Install on Windows
+
+From PowerShell, no administrator rights and no Python needed:
+
+```powershell
+irm https://raw.githubusercontent.com/andreagentili96-code/sosia/main/scripts/installa-windows.ps1 | iex
+```
+
+- **Files:** right click › *Send to* › **Sosia - nascondi i dati** (hide the data) writes a `.finto` copy for the LLM; use
+  **Sosia - rimetti i dati** (put the data back) on the saved answer. The map stays encrypted on that PC for 30 days: restore
+  with the same PC and user that hid the data.
+- **Claude Code:** run `claude-sosia` instead of `claude`. If the local proxy does not start, Claude is not launched.
+
+The same command updates Sosia. It installs the rules only, without the optional GLiNER model: always check the `.finto`
+copy before sending it.
+
 ## Quickstart
 
 ```bash
@@ -126,7 +142,7 @@ The proxy listens on 127.0.0.1 only and rejects browser `Origin`s and foreign `H
 (`--images allow` lets them through unprotected); base64 PDFs are converted to pseudonymised text. `--dates birth`
 shifts only birth dates, for agents that work with real calendars. Unknown fields are pseudonymised too; requests with a
 body to endpoints Sosia does not know (embeddings, batches, files…) are blocked (`--other-endpoints allow` forwards them
-**in clear**). `X-Sosia-Incerti` counts the spots of the answer to check by hand (streaming: in the log). More in [examples/](examples/).
+**in clear**). `X-Sosia-Incerti` counts the spots of the answer to check by hand (streaming: in the log). More in [examples/](https://github.com/andreagentili96-code/sosia/blob/main/examples/).
 
 ### Command line and files
 
@@ -190,7 +206,7 @@ rural routes): that is where Sosia is weakest today. See the limitations below.
 ## Roadmap and known limitations
 
 Sosia **reduces** what a cloud provider sees; it is pseudonymisation, **not** anonymisation, and not a compliance
-guarantee. The full, honest list is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md) ([italiano](docs/LIMITI.md)). In short:
+guarantee. The full, honest list is in [docs/LIMITATIONS.md](https://github.com/andreagentili96-code/sosia/blob/main/docs/LIMITATIONS.md) ([italiano](https://github.com/andreagentili96-code/sosia/blob/main/docs/LIMITI.md)). In short:
 
 - What is not detected is sent in clear (see the numbers above): for sensitive documents use `--ner gliner --leak-proof` and
   review the pseudonymised text before sending.
@@ -204,7 +220,7 @@ guarantee. The full, honest list is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md
 
 Next on the roadmap: rare places (UK house and farm names, Welsh and Gaelic toponyms, rural US addresses), more date
 expressions, a PyPI package (`sosia-pii`), integrations with Presidio and LiteLLM, and more languages.
-Design notes (Italian): [docs/DESIGN.md](docs/DESIGN.md).
+Design notes (Italian): [docs/DESIGN.md](https://github.com/andreagentili96-code/sosia/blob/main/docs/DESIGN.md).
 
 ## Use cases
 
@@ -226,5 +242,5 @@ If Sosia is useful to you, a ⭐ helps others find it.
 
 ## License
 
-[Apache-2.0](LICENSE). Third-party data and models: [NOTICE](NOTICE) (ISTAT CC BY 4.0, OS and ONS under the Open
+[Apache-2.0](https://github.com/andreagentili96-code/sosia/blob/main/LICENSE). Third-party data and models: [NOTICE](NOTICE) (ISTAT CC BY 4.0, OS and ONS under the Open
 Government Licence v3.0, US Census public domain, Wikidata CC0; GLiNER Apache-2.0 and mDeBERTa MIT, not included).

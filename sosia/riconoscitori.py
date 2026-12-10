@@ -174,6 +174,42 @@ def _denominazione(testo: str, fine: int) -> bool:
     return n not in dati.LUOGHI_IT and n not in dati.COMUNI_UFF and n not in NOMI and n not in COGNOMI_BASE
 
 
+def parola_debole(n: str) -> bool:
+    """`n` (già normalizzata) è una parola della lingua o del lessico degli atti e non sta negli elenchi curati dei
+    nomi e dei cognomi: come nome di persona vale solo dove un titolo o un nome di battesimo lo dice."""
+    return n not in NOMI_BASE and n not in COGNOMI_BASE and (
+        _non_nome(n) or n in dati.LESSICO_NON_NOMI or n in dati._GREZZE_IT)
+
+
+class _Pezzo:
+    """Un pezzo di una parola composta col trattino, con la stessa interfaccia di una corrispondenza."""
+    def __init__(self, a, w):
+        self._a, self._w = a, w
+
+    def group(self, _=0):
+        return self._w
+
+    def start(self):
+        return self._a
+
+    def end(self):
+        return self._a + len(self._w)
+
+
+def _pezzi_fuga(testo: str):
+    """Le parole maiuscole del testo; un composto col trattino che contiene una parola comune («Sentenza-Brafumardu»,
+    nomi di pagine e di file) si legge pezzo per pezzo, così la parola comune non diventa parte di un cognome."""
+    for m in PAROLA_NOME.finditer(testo):
+        w = m.group(0)
+        if "-" in w and " " not in w and any(parola_debole(norm(x)) for x in w.split("-")):
+            a = m.start()
+            for x in w.split("-"):
+                yield _Pezzo(a, x)
+                a += len(x) + 1
+        else:
+            yield m
+
+
 def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set | frozenset | None = None) -> list[PersonaCandidata]:
     """`minuscole`: parole scritte in minuscolo nel documento intero (se il testo ne è un pezzo); servono a non
     scambiare per nome una parola comune in maiuscolo o a inizio frase."""
@@ -330,7 +366,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
                                     [("cognome", m.start("c"), m.end("c"), None)]))
     if modalita == "fuga":
         # Ogni sequenza maiuscola a metà frase che non è una parola nota è trattata come nome proprio.
-        for m in PAROLA_NOME.finditer(testo):
+        for m in _pezzi_fuga(testo):
             w = m.group(0)
             if _inizio_frase(testo, m.start()) or _non_nome(w) or len(w) < 3:
                 continue

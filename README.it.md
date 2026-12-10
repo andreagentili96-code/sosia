@@ -134,6 +134,9 @@ from sosia import Configurazione, Sessione
 s = Sessione(Configurazione(intoccabili=("Villa dei Fiori", "Casa di Cura Villa dei Fiori S.r.l.")))
 ```
 
+Con `schemi_intoccabili` si proteggono allo stesso modo le sigle e i riferimenti interni descritti da un'espressione
+regolare, per esempio `Configurazione(schemi_intoccabili=(r"\[fonte:[^\]]*\]",))` per «[fonte:ab12cd34 p.3]».
+
 Gli uffici giudiziari e gli enti («Tribunale di …», «Corte d'Appello di …», «T.A.R. … - …», «ASL …») tengono il nome;
 la città si sostituisce come città, con lo stesso finto in ogni forma («TRIBUNALE DI …», «Trib. …», «C.d.A. …»).
 

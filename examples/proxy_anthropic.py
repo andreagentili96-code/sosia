@@ -22,7 +22,7 @@ documento = (Path(__file__).resolve().parent / "documents" / "cartella_clinica.t
 client = anthropic.Anthropic(base_url="http://127.0.0.1:8787")    # the API key is forwarded untouched
 
 with client.messages.stream(
-    model=os.environ.get("SOSIA_ESEMPIO_MODELLO", "claude-sonnet-4-5"),
+    model=os.environ.get("SOSIA_ESEMPIO_MODELLO", "claude-sonnet-5-5"),
     max_tokens=700,
     messages=[{"role": "user", "content": "Riassumi questa cartella in 5 punti, con nomi, date ed età:\n\n" + documento}],
 ) as stream:

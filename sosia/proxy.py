@@ -8,6 +8,9 @@ lo scudo non le legge, non le salva e non le registra.
 Sicurezza locale: ascolta solo su 127.0.0.1; rifiuta le richieste dei browser da altri siti (intestazione
 Origin) e gli Host diversi da localhost (difesa dal DNS rebinding). Gli endpoint /sosia/* (servizio per le
 applicazioni integrate) richiedono il gettone locale SOSIA_TOKEN, perché ripristinare equivale a decifrare.
+
+Nel dubbio si protegge o si blocca: nei blocchi e nei campi sconosciuti si trasformano tutte le stringhe tranne la
+struttura (STRUTTURA); una richiesta con un corpo verso un percorso sconosciuto non parte (--altri-percorsi lascia).
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ import logging
 import os
 import secrets
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 from starlette.applications import Starlette
@@ -26,12 +30,24 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from .sessione import Configurazione, Sessione
+from .sessione import Configurazione, FugaRilevata, Sessione, SessioneScaduta
 
 log = logging.getLogger("sosia.proxy")
 
 ESCLUSE_RICHIESTA = {"host", "content-length", "accept-encoding", "connection", "transfer-encoding"}
 ESCLUSE_RISPOSTA = {"content-length", "content-encoding", "transfer-encoding", "connection"}
+
+
+LOCALI = {"127.0.0.1", "localhost", "::1"}
+# Campi che non contengono testo dell'utente e che il fornitore vuole indietro identici (più «*_id» ed «encrypted_*»).
+STRUTTURA = {"type", "id", "role", "name", "model", "status", "signature", "cache_control", "media_type", "server_name",
+             "server_label", "object", "phase", "logprobs", "detail"}
+# Contenuti che non si possono leggere senza OCR o trascrizione.
+OPACHI = {"image", "image_url", "input_image", "input_audio", "audio", "file", "input_file", "computer_screenshot", "base64"}
+# Prodotti (o firmati) dal fornitore e mai ripristinati all'andata: tornano come sono arrivati.
+DEL_FORNITORE = {"thinking", "redacted_thinking", "web_search_tool_result", "web_fetch_tool_result", "tool_search_tool_result",
+                 "reasoning", "compaction", "web_search_call", "file_search_call", "code_interpreter_call",
+                 "image_generation_call", "mcp_list_tools", "item_reference"}
 
 
 class ErroreScudo(Exception):
@@ -84,19 +100,74 @@ class Scudo:
 
 
 # ------------------------------------------------------------------ visita delle richieste
-def _ricorsivo(v, f):
+def _ricorsivo(v, f, campi=frozenset()):
+    """Trasforma tutte le stringhe, chiavi comprese («{"mario.rossi@…": 1}»); `campi` sono i nomi fissati dagli schemi."""
     if isinstance(v, str):
         return f(v)
     if isinstance(v, list):
-        return [_ricorsivo(x, f) for x in v]
+        return [_ricorsivo(x, f, campi) for x in v]
     if isinstance(v, dict):
-        return {k: _ricorsivo(x, f) for k, x in v.items()}
+        nuovo = {(k if k in campi else f(k)): _ricorsivo(x, f, campi) for k, x in v.items()}
+        if len(nuovo) != len(v):
+            raise ErroreScudo("Due chiavi diverse diventerebbero uguali dopo la sostituzione", 422)
+        return nuovo
     return v
 
 
-def _json_stringa(s: str, f) -> str:
+def _profondo(v, f, opaco, campi=frozenset()):
+    """Blocco di tipo qualsiasi: si trasforma ogni stringa tranne la struttura. `opaco` riceve immagini, audio e file."""
+    if isinstance(v, str):
+        return f(v)
+    if isinstance(v, list):
+        return [_profondo(x, f, opaco, campi) for x in v]
+    if not isinstance(v, dict) or v.get("type") in DEL_FORNITORE:
+        return v
+    if v.get("type") in OPACHI:
+        opaco()
+        return v
+    out = {}
+    for k, x in v.items():
+        if k in STRUTTURA or k.endswith("_id") or k.startswith("encrypted"):
+            out[k] = x
+        elif k == "arguments" and isinstance(x, str):
+            out[k] = _json_stringa(x, f, campi) if x else x
+        elif k == "input" and isinstance(x, dict):
+            out[k] = _ricorsivo(x, f, campi)
+        else:
+            out[k] = _profondo(x, f, opaco, campi)
+    return out
+
+
+def _schema(v, f):
+    """Definizioni di strumenti e schemi JSON: si trasformano descrizioni e valori, mai i nomi dei campi."""
+    if isinstance(v, list):
+        return [_schema(x, f) for x in v]
+    if not isinstance(v, dict):
+        return v
+    out = {}
+    for k, x in v.items():
+        if k == "properties" and isinstance(x, dict):
+            out[k] = {n: _schema(y, f) for n, y in x.items()}
+        elif k == "description" and isinstance(x, str) or k in ("enum", "const", "default", "example", "examples", "input_examples"):
+            out[k] = _ricorsivo(x, f, _campi(v))
+        else:
+            out[k] = _schema(x, f)
+    return out
+
+
+def _campi(v) -> set:
+    """Nomi dei campi dichiarati negli schemi degli strumenti."""
+    if isinstance(v, list):
+        return set().union(*map(_campi, v))
+    if not isinstance(v, dict):
+        return set()
+    p = v.get("properties")
+    return (set(p) if isinstance(p, dict) else set()).union(*(_campi(x) for x in v.values()))
+
+
+def _json_stringa(s: str, f, campi=frozenset()) -> str:
     try:
-        return json.dumps(_ricorsivo(json.loads(s), f), ensure_ascii=False)
+        return json.dumps(_ricorsivo(json.loads(s), f, campi), ensure_ascii=False)
     except (ValueError, TypeError):
         return f(s)
 
@@ -108,6 +179,25 @@ class Visitatore:
         self.ner_sistema = ner_sistema
         self.sistema = False  # vero mentre si visita il prompt di sistema: lì solo regole (il modello NER è lento)
         self.avvisi: list[str] = []
+        self.campi: set = set()
+
+    def _contorno(self, c: dict, f):
+        """Campi fuori dai messaggi che possono contenere testo dell'utente. Come il prompt di sistema: solo regole."""
+        self.campi = _campi(c.get("tools") or [])
+        prima, self.sistema = self.sistema, not self.ner_sistema
+        for k in ("tools", "functions", "response_format", "output_format", "output_config", "text"):
+            if k in c:
+                c[k] = _schema(c[k], f)
+        for k in ("metadata", "user", "safety_identifier"):
+            if isinstance(c.get(k), str):
+                c[k] = f(c[k])
+            elif isinstance(c.get(k), dict):
+                c[k] = {n: _ricorsivo(x, f) for n, x in c[k].items()}
+        self.sistema = prima
+        if "prediction" in c:
+            c["prediction"] = _profondo(c["prediction"], f, self._immagine)
+        if isinstance(c.get("prompt"), dict) and isinstance(c["prompt"].get("variables"), dict):
+            c["prompt"]["variables"] = {n: _profondo(x, f, self._immagine) for n, x in c["prompt"]["variables"].items()}
 
     def _immagine(self):
         if self.immagini == "blocca":
@@ -116,8 +206,9 @@ class Visitatore:
         self.avvisi.append("immagine inoltrata senza protezione")
 
     # Anthropic -------------------------------------------------------
-    def anthropic(self, corpo: dict, f, copia: bool = True) -> dict:
-        c = copy.deepcopy(corpo) if copia else corpo
+    def anthropic(self, corpo: dict, f) -> dict:
+        c = copy.deepcopy(corpo)  # anche nella passata di sola lettura: i blocchi si riscrivono sul posto
+        self._contorno(c, f)
         self.sistema = not self.ner_sistema
         if isinstance(c.get("system"), str):
             c["system"] = f(c["system"])
@@ -138,7 +229,7 @@ class Visitatore:
         if t == "text":
             b["text"] = f(b.get("text", ""))
         elif t == "tool_use":
-            b["input"] = _ricorsivo(b.get("input", {}), f)
+            b["input"] = _ricorsivo(b.get("input", {}), f, self.campi)
         elif t == "tool_result":
             if isinstance(b.get("content"), str):
                 b["content"] = f(b["content"])
@@ -165,67 +256,45 @@ class Visitatore:
                     b[k] = f(b[k])
         elif t == "image":
             self._immagine()
-        elif t in ("thinking", "redacted_thinking"):
-            pass  # firmati dal fornitore: non si toccano (contengono già i dati finti dei turni precedenti)
         elif t == "search_result":
             b["content"] = [self._blocco_a(x, f) for x in b.get("content", [])]
             for k in ("title", "source"):
                 if isinstance(b.get(k), str):
                     b[k] = f(b[k])
+        else:  # server_tool_use, mcp_tool_use, esecuzione di codice e tipi futuri
+            return _profondo(b, f, self._immagine, self.campi)
         return b
 
     # OpenAI chat -----------------------------------------------------
-    def openai_chat(self, corpo: dict, f, copia: bool = True) -> dict:
-        c = copy.deepcopy(corpo) if copia else corpo
+    def openai_chat(self, corpo: dict, f) -> dict:
+        c = copy.deepcopy(corpo)  # anche nella passata di sola lettura: i blocchi si riscrivono sul posto
+        self._contorno(c, f)
+        messaggi = []
         for m in c.get("messages", []):
-            if isinstance(m.get("content"), str):
-                m["content"] = f(m["content"])
-            elif isinstance(m.get("content"), list):
-                for p in m["content"]:
-                    if p.get("type") == "text":
-                        p["text"] = f(p.get("text", ""))
-                    elif p.get("type") in ("image_url", "input_audio", "file"):
-                        self._immagine()
-            for tc in m.get("tool_calls") or []:
-                fn = tc.get("function", {})
-                if isinstance(fn.get("arguments"), str):
-                    fn["arguments"] = _json_stringa(fn["arguments"], f)
+            m = _profondo(m, f, self._immagine, self.campi)
             if isinstance(m.get("name"), str) and m.get("role") == "user":
                 m["name"] = f(m["name"])
+            messaggi.append(m)
+        if "messages" in c:
+            c["messages"] = messaggi
         return c
 
     # OpenAI responses ------------------------------------------------
-    def openai_responses(self, corpo: dict, f, copia: bool = True) -> dict:
-        c = copy.deepcopy(corpo) if copia else corpo
+    def openai_responses(self, corpo: dict, f) -> dict:
+        c = copy.deepcopy(corpo)  # anche nella passata di sola lettura: i blocchi si riscrivono sul posto
+        self._contorno(c, f)
         if isinstance(c.get("instructions"), str):
             c["instructions"] = f(c["instructions"])
         if isinstance(c.get("input"), str):
             c["input"] = f(c["input"])
         elif isinstance(c.get("input"), list):
-            for it in c["input"]:
-                self._voce_r(it, f)
+            c["input"] = _profondo(c["input"], f, self._immagine, self.campi)
         return c
-
-    def _voce_r(self, it, f):
-        if not isinstance(it, dict):
-            return
-        if isinstance(it.get("content"), str):
-            it["content"] = f(it["content"])
-        elif isinstance(it.get("content"), list):
-            for p in it["content"]:
-                if p.get("type") in ("input_text", "output_text", "text"):
-                    p["text"] = f(p.get("text", ""))
-                elif p.get("type") in ("input_image", "input_file", "input_audio"):
-                    self._immagine()
-        if it.get("type") == "function_call" and isinstance(it.get("arguments"), str):
-            it["arguments"] = _json_stringa(it["arguments"], f)
-        if it.get("type") == "function_call_output" and isinstance(it.get("output"), str):
-            it["output"] = f(it["output"])
 
 
 def pseudonimizza_corpo(s: Sessione, corpo: dict, api: str, immagini: str = "blocca", ner_sistema: bool = False,
                         ner_budget: int = 20000) -> tuple[dict, list]:
-    """Due passate: la prima registra tutte le persone della conversazione (senza copiare nulla), la seconda
+    """Due passate: la prima registra tutte le persone della conversazione (il corpo non cambia), la seconda
     sostituisce. Così un «Rossi» nel primo messaggio è coperto anche se «Mario Rossi» compare solo nell'ultimo.
     Ogni testo già visto torna dalla memoria della sessione: costa solo il testo nuovo del turno.
     Modello NER in modalità «auto»: solo sulle frasi con parole maiuscole sconosciute; mai sul prompt di sistema
@@ -235,7 +304,7 @@ def pseudonimizza_corpo(s: Sessione, corpo: dict, api: str, immagini: str = "blo
 
     def modo(t: str):
         return False if (v.sistema or "<system-reminder>" in t[:200]) else "auto"
-    metodo(corpo, lambda t: (s.pseudonimizza(t, modo(t), ner_budget), t)[1] if t else t, copia=False)
+    metodo(corpo, lambda t: (s.pseudonimizza(t, modo(t), ner_budget), t)[1] if t else t)
     avvisi: list[str] = []
 
     def f(t):
@@ -265,13 +334,17 @@ def _aggiungi_nota_openai(corpo: dict, nota: str, api: str):
 
 
 # ------------------------------------------------------------------ ripristino delle risposte
+def _niente():
+    """Al ritorno immagini e file passano come sono."""
+
+
 def ripristina_anthropic(s: Sessione, r: dict) -> dict:
     f = lambda t: s.ripristina(t).testo  # noqa: E731
-    for b in r.get("content", []) or []:
+    for i, b in enumerate(r.get("content") or []):
         if b.get("type") == "text":
             b["text"] = f(b["text"])
-        elif b.get("type") in ("tool_use", "server_tool_use"):
-            b["input"] = _ricorsivo(b.get("input", {}), f)
+        else:
+            r["content"][i] = _profondo(b, f, _niente)
     if isinstance(r.get("error"), dict) and isinstance(r["error"].get("message"), str):
         r["error"]["message"] = f(r["error"]["message"])
     return r
@@ -280,24 +353,15 @@ def ripristina_anthropic(s: Sessione, r: dict) -> dict:
 def ripristina_chat(s: Sessione, r: dict) -> dict:
     f = lambda t: s.ripristina(t).testo  # noqa: E731
     for ch in r.get("choices", []) or []:
-        m = ch.get("message", {})
-        if isinstance(m.get("content"), str):
-            m["content"] = f(m["content"])
-        for tc in m.get("tool_calls") or []:
-            fn = tc.get("function", {})
-            if isinstance(fn.get("arguments"), str):
-                fn["arguments"] = _json_stringa(fn["arguments"], f)
+        if isinstance(ch.get("message"), dict):
+            ch["message"] = _profondo(ch["message"], f, _niente)
     return r
 
 
 def ripristina_responses(s: Sessione, r: dict) -> dict:
     f = lambda t: s.ripristina(t).testo  # noqa: E731
-    for it in r.get("output", []) or []:
-        for p in it.get("content", []) or []:
-            if isinstance(p.get("text"), str):
-                p["text"] = f(p["text"])
-        if isinstance(it.get("arguments"), str):
-            it["arguments"] = _json_stringa(it["arguments"], f)
+    if isinstance(r.get("output"), list):
+        r["output"] = _profondo(r["output"], f, _niente)
     if isinstance(r.get("output_text"), str):
         r["output_text"] = f(r["output_text"])
     return r
@@ -336,6 +400,8 @@ async def flusso_anthropic(s: Sessione, righe):
         if t == "content_block_start":
             cb = d.get("content_block", {})
             blocchi[d["index"]] = {"tipo": cb.get("type"), "flusso": s.flusso(), "json": ""}
+            if cb.get("type") != "text":  # i risultati degli strumenti del fornitore arrivano interi qui
+                d["content_block"] = _profondo(cb, lambda x: s.ripristina(x).testo, _niente)
             yield _sse(nome, d)
         elif t == "content_block_delta":
             b = blocchi.get(d["index"])
@@ -356,8 +422,8 @@ async def flusso_anthropic(s: Sessione, righe):
                 if resto:
                     yield _sse("content_block_delta", {"type": "content_block_delta", "index": d["index"],
                                                        "delta": {"type": "text_delta", "text": resto}})
-            elif b and b["tipo"] in ("tool_use", "server_tool_use"):
-                testo = _json_stringa(b["json"], lambda x: s.ripristina(x).testo) if b["json"].strip() else ""
+            elif b and b["json"].strip():
+                testo = _json_stringa(b["json"], lambda x: s.ripristina(x).testo)
                 if testo:
                     yield _sse("content_block_delta", {"type": "content_block_delta", "index": d["index"],
                                                        "delta": {"type": "input_json_delta", "partial_json": testo}})
@@ -467,12 +533,19 @@ async def flusso_responses(s: Sessione, righe):
                                                                   "type": "response.function_call_arguments.delta",
                                                                   "delta": d["arguments"]})
             yield _sse(nome, d)
+        elif t == "response.custom_tool_call_input.delta":
+            pass  # il testo intero arriva con «done»: lì si ripristina e si manda in un pezzo solo
+        elif t == "response.custom_tool_call_input.done":
+            d["input"] = f(d.get("input", ""))
+            yield _sse("response.custom_tool_call_input.delta", {**{k: v for k, v in d.items() if k != "input"},
+                                                                 "type": "response.custom_tool_call_input.delta", "delta": d["input"]})
+            yield _sse(nome, d)
         elif t in ("response.completed", "response.done", "response.incomplete"):
             if isinstance(d.get("response"), dict):
                 ripristina_responses(s, d["response"])
             yield _sse(nome, d)
         elif t == "response.output_item.done" and isinstance(d.get("item"), dict):
-            ripristina_responses(s, {"output": [d["item"]]})
+            d["item"] = _profondo(d["item"], f, _niente)
             yield _sse(nome, d)
         elif t == "response.content_part.done" and isinstance(d.get("part"), dict):
             if isinstance(d["part"].get("text"), str):
@@ -483,28 +556,43 @@ async def flusso_responses(s: Sessione, righe):
 
 
 # ------------------------------------------------------------------ applicazione
+def _nome_host(indirizzo: str) -> str | None:
+    try:
+        return urlsplit(indirizzo).hostname
+    except ValueError:
+        return None
+
+
+def _errore(messaggio: str, stato: int) -> JSONResponse:
+    return JSONResponse({"type": "error", "error": {"type": "sosia_error", "message": messaggio}}, status_code=stato)
+
+
 def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic.com",
              openai: str = "https://api.openai.com", client: httpx.AsyncClient | None = None,
              immagini: str = "blocca", nota_oggi: bool = True, token: str | None = None,
              ner_sistema: bool = False, sessione_predefinita: str = "proxy", registro_uscite: str | None = None,
-             ner_budget: int = 20000) -> Starlette:
+             ner_budget: int = 20000, altri_percorsi: str = "blocca") -> Starlette:
     scudo = scudo or Scudo()
     client = client or httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=20.0))
     token = token or os.environ.get("SOSIA_TOKEN")
 
     def controlli(req: Request):
-        host = (req.headers.get("host") or "").split(":")[0]
-        if host not in ("127.0.0.1", "localhost", "[::1]", "testserver"):
+        if _nome_host("//" + (req.headers.get("host") or "")) not in LOCALI:
             raise ErroreScudo("Host non ammesso", 403)
         origine = req.headers.get("origin")
-        if origine and not origine.startswith(("http://127.0.0.1", "http://localhost")):
+        if origine and _nome_host(origine) not in LOCALI:  # nome intero: «localhost.sito.example» non è localhost
             raise ErroreScudo("Origine non ammessa", 403)
 
     async def inoltra(req: Request, api: str):
         controlli(req)
         nome = req.headers.get("x-sosia-sessione", sessione_predefinita)
         s = scudo.sessione(nome)
-        corpo = json.loads(await req.body() or b"{}")
+        try:
+            corpo = json.loads(await req.body() or b"{}")
+        except ValueError:
+            corpo = None
+        if not isinstance(corpo, dict):
+            raise ErroreScudo("Il corpo della richiesta non è un oggetto JSON valido", 400)
         nuovo, avvisi = pseudonimizza_corpo(s, corpo, api, immagini, ner_sistema, ner_budget)
         if nota_oggi and s.istruzioni_oggi() and not req.url.path.endswith("count_tokens"):
             if api == "anthropic":
@@ -556,8 +644,10 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
         async def h(req: Request):
             try:
                 return await inoltra(req, api)
-            except ErroreScudo as e:
-                return JSONResponse({"type": "error", "error": {"type": "sosia_error", "message": str(e)}}, status_code=e.stato)
+            except (ErroreScudo, FugaRilevata, SessioneScaduta) as e:
+                return _errore(str(e), getattr(e, "stato", 422))
+            except httpx.RequestError as e:
+                return _errore(f"Fornitore non raggiungibile ({type(e).__name__})", 502)
         return h
 
     async def servizio(req: Request):
@@ -588,11 +678,21 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
             controlli(req)
         except ErroreScudo as e:
             return JSONResponse({"errore": str(e)}, status_code=e.stato)
-        base = openai if req.url.path.startswith("/v1/chat") or req.url.path.startswith("/v1/responses") else anthropic
+        dati = await req.body()
+        if dati and altri_percorsi != "lascia":
+            return _errore(f"Percorso non protetto: {req.url.path}. Lo scudo non sa quali campi contengono dati personali e non "
+                           "lo inoltra (per inoltrarlo in chiaro: --altri-percorsi lascia).", 422)
+        # La chiave di un fornitore non deve mai arrivare all'altro.
+        di_anthropic = "x-api-key" in req.headers or any(k.lower().startswith("anthropic-") for k in req.headers)
+        di_openai = req.url.path.startswith(("/v1/chat", "/v1/responses")) or "authorization" in req.headers
+        base = openai if di_openai and not di_anthropic else anthropic
         url = base.rstrip("/") + req.url.path + (("?" + req.url.query) if req.url.query else "")
         intest = {k: v for k, v in req.headers.items() if k.lower() not in ESCLUSE_RICHIESTA and not k.lower().startswith("x-sosia")}
         intest["accept-encoding"] = "identity"
-        risp = await client.request(req.method, url, headers=intest, content=await req.body())
+        try:
+            risp = await client.request(req.method, url, headers=intest, content=dati)
+        except httpx.RequestError as e:
+            return _errore(f"Fornitore non raggiungibile ({type(e).__name__})", 502)
         h = {k: v for k, v in risp.headers.items() if k.lower() not in ESCLUSE_RISPOSTA}
         return Response(risp.content, status_code=risp.status_code, headers=h)
 
@@ -604,6 +704,7 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
         Route("/v1/messages/count_tokens", gestisci("anthropic"), methods=["POST"]),
         Route("/v1/chat/completions", gestisci("chat"), methods=["POST"]),
         Route("/v1/responses", gestisci("responses"), methods=["POST"]),
+        Route("/v1/responses/compact", gestisci("responses"), methods=["POST"]),
         Route("/sosia/pseudonimizza", servizio, methods=["POST"]),
         Route("/sosia/ripristina", servizio, methods=["POST"]),
         Route("/sosia/distruggi", servizio, methods=["POST"]),

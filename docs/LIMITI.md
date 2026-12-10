@@ -88,7 +88,19 @@ nel senso dell'art. 4 del GDPR: chi tiene la mappa può tornare ai dati veri. Qu
   finto più lungo più 20 caratteri (da 40 a 160), tagliata a uno spazio.
 - **Alias storpiati.** Se il modello declina, traduce o storpia un alias in modo non previsto, il punto è segnalato fra
   gli incerti e non ripristinato.
-- **Date lontane.** Le date fuori dalla finestra della sessione (due anni attorno alle date finte) non si toccano: una
+- **Termini legali.** Una scadenza che il modello calcola da solo sulle date spostate può essere sbagliata: su tutti gli
+  spostamenti possibili un termine di sei mesi con la sospensione feriale torna errato circa l'80% delle volte (fino a 37
+  giorni), uno di 30 giorni con sospensione e festivi il 38%. Solo i conteggi secchi in giorni sono sempre esatti. Sosia
+  chiede al modello il marcatore `⟦TERMINE:…⟧` e lo calcola in locale, ma un modello può ignorare la richiesta. Non sono
+  gestiti santo patrono, sospensioni straordinarie e materie escluse dalla sospensione; i termini a mesi che partono dentro
+  la sospensione sono segnalati, non calcolati. Quando contano le scadenze usare `--date nascita` (le date restano vere, e
+  quindi visibili al fornitore) e ricontrollarle sempre a mano.
+- **Mese o anno da soli.** «Marzo 2021» e «nel 2019» non hanno un giorno: dopo lo spostamento possono risultare sfasati di
+  un mese o di un anno rispetto a una data completa dello stesso documento. Al ritorno sono esatti.
+- **Sentenze citate dal modello.** La data vera di una sentenza che il modello aggiunge di suo, se cade nella finestra della
+  sessione, viene spostata come se fosse finta. Ricontrollare ogni citazione.
+- **Date lontane.** Le date future fino a 40 anni tornano vere (prescrizioni, mutui).
+  Quelle di oltre due anni prima della più antica data finta non si toccano: una
   data storica citata dal modello resta giusta, ma una data finta molto lontana calcolata dal modello resterebbe finta
   (segnalata).
 - **Collisioni.** Un testo che arriva da fuori della sessione e contiene per caso un alias viene «ripristinato» per

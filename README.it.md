@@ -35,6 +35,10 @@ persona chiamata sempre allo stesso modo, la stessa linea temporale) e non una p
 - **Età e scadenze calcolate in locale, senza rivelare la data di oggi.** Sosia annota le età prima dell'invio e fa
   scrivere al modello dei marcatori (`⟦OGGI⟧`, `⟦ETA:…⟧`, `⟦SCADENZA:…⟧`) che si calcolano sul tuo computer: il
   fornitore non può ricavare lo spostamento delle date dall'ora della richiesta.
+- **Termini legali calcolati sul calendario vero.** Le date spostate conservano gli intervalli in giorni, ma non la
+  lunghezza dei mesi, i festivi e la sospensione feriale di agosto. Al modello si chiede di scrivere
+  `⟦TERMINE:15/07/2025; +30 giorni; feriale⟧` e Sosia calcola la scadenza in locale dalla data vera (art. 155 c.p.c.,
+  legge 742/1969).
 - **Ripristino identico byte per byte, controllato in automatico.** Ogni testo in uscita viene ripristinato sul computer
   senza il modello e confrontato con l'originale; ciò che non tornerebbe identico parte come segnaposto reversibile.
   Al ritorno Sosia gestisce anche alias riscritti, iniziali, formati cambiati e date calcolate dal modello; i punti
@@ -117,14 +121,16 @@ set OPENAI_BASE_URL=http://127.0.0.1:8787/v1
 import anthropic
 
 client = anthropic.Anthropic(base_url="http://127.0.0.1:8787")   # la chiave API passa intatta e non viene salvata
-r = client.messages.create(model="claude-sonnet-4-5", max_tokens=800,
+r = client.messages.create(model="claude-sonnet-5-5", max_tokens=800,
                            messages=[{"role": "user", "content": "Riassumi questa lettera:\n" + lettera}])
 print(r.content[0].text)                                           # nomi, codici e date veri sono tornati
 ```
 
 Il proxy ascolta solo su 127.0.0.1 e rifiuta gli `Origin` dei browser e gli `Host` estranei. Le immagini sono bloccate
 per default (`--immagini lascia` le fa passare senza protezione); i PDF in base64 diventano testo pseudonimizzato.
-`--date nascita` sposta solo le date di nascita, per gli agenti che lavorano con calendari veri. Altro in
+`--date nascita` sposta solo le date di nascita, per gli agenti che lavorano con calendari veri. Anche i campi sconosciuti
+vengono pseudonimizzati; le richieste con un corpo verso percorsi che Sosia non conosce (embeddings, batch, file…) sono
+bloccate (`--altri-percorsi lascia` le inoltra **in chiaro**). Altro in
 [examples/](examples/).
 
 ### Riga di comando e file
@@ -133,6 +139,7 @@ per default (`--immagini lascia` le fa passare senza protezione); i PDF in base6
 sosia pseudonimizza contratto.docx --sessione pratica-42      # -> contratto.finto.docx
 sosia ripristina risposta.md --sessione pratica-42            # tornano i dati veri
 sosia pseudonimizza referto.pdf --fuga                        # modalità «a prova di fuga»: nel dubbio sostituisce
+sosia pseudonimizza atto.docx --date nascita                  # date vere, si spostano solo quelle di nascita
 sosia sessioni --pulisci                                      # cancella le mappe scadute
 ```
 

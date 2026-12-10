@@ -86,7 +86,18 @@ the sense of Article 4 GDPR: whoever holds the map can get back to the real data
   characters (40 to 160) is always held back, cut at a space.
 - **Mangled aliases.** If the model inflects, translates or mangles an alias in an unexpected way, the spot is reported
   as uncertain and not restored.
-- **Distant dates.** Dates outside the session window (two years around the fake dates) are not touched: a historical
+- **Legal deadlines.** A deadline the model computes by itself on the shifted dates can be wrong: on every possible shift,
+  a six-month term with the August recess comes back wrong about 80% of the time (by up to 37 days), a 30-day term with
+  recess and holidays 38%. Only plain day counts are always exact. Sosia asks for a `⟦TERMINE:…⟧` marker and computes it
+  locally, but a model may ignore the request. Patron saint days, extraordinary suspensions and matters excluded from the
+  recess are not handled; terms in months starting inside the recess are reported, not computed. When deadlines matter use
+  `--date nascita` (real dates kept, and therefore visible to the provider) and always check them by hand.
+- **Month or year alone.** "March 2021" or "in 2019" have no day: after the shift they can fall one month or one year off
+  from a full date in the same document. They come back exact.
+- **Case law quoted by the model.** A real judgment date the model adds on its own, inside the session window, is shifted
+  as if it were fake. Check every citation.
+- **Distant dates.** Future dates up to 40 years ahead are restored (limitation periods, mortgages).
+  Dates more than two years before the earliest fake date are not touched: a historical
   date quoted by the model stays right, but a very distant fake date computed by the model would stay fake (reported).
 - **Collisions.** A text from outside the session that happens to contain an alias is "restored" by mistake. Sosia
   warns when an alias already appears in the original text.

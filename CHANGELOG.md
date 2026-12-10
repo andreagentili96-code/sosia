@@ -5,6 +5,27 @@ All notable changes to this project are documented here. Format based on
 
 ## [Unreleased]
 
+### Security
+- Proxy: real data could leave in clear through fields and blocks it did not know (`server_tool_use` in later turns, MCP and
+  code-execution blocks, custom tool calls, list outputs, tool descriptions, `metadata`, `user`, `prediction`, prompt
+  variables, object keys). Every string is now pseudonymised except structural fields, unknown block types included.
+- Proxy: requests with a body to unknown endpoints (embeddings, batches, files, legacy completions…) were forwarded in clear;
+  they are now blocked unless `--altri-percorsi lascia`. `/v1/responses/compact` is supported.
+- Proxy: an OpenAI key sent to endpoints such as `/v1/models` or `/v1/embeddings` was forwarded to Anthropic.
+- Proxy: `Origin` was compared by prefix (`http://localhost.evil.example` passed); screenshots in `computer_call_output` were
+  not blocked.
+
+### Added
+- `⟦TERMINE:…⟧` marker: deadlines in days, months or years computed locally on the real calendar, with Italian holidays and
+  the August court recess. `--date` also for `sosia pseudonimizza`.
+
+### Fixed
+- Dates such as "3 (tre) maggio 2021 (duemilaventuno)", "3 maggio dell'anno 2021", "03 / 05 / 2021" and "in data 03 05 2021"
+  broke the timeline; future dates computed by the model more than two years ahead came back fake.
+- Proxy: custom tool calls and MCP arguments are restored, streaming included; invalid JSON and an unreachable provider give
+  clear 400/502 errors.
+
+### Earlier
 - First public release on GitHub: bilingual README with comparison and benchmark, English and Italian limitations,
   examples (invented documents, library, proxy), `scripts/download_models.py` for the optional GLiNER model,
   `scripts/build_dictionaries.py` to rebuild the official-list extracts, optional GLiNER tests, CI on Windows, Linux

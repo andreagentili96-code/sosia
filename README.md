@@ -34,6 +34,9 @@ always called the same way, the same timeline), not a page full of `[PERSON_1]`.
 - **Ages and deadlines computed locally — "today" is never disclosed.** Sosia annotates ages before sending and lets the
   model write markers (`⟦OGGI⟧`, `⟦ETA:…⟧`, `⟦SCADENZA:…⟧`) that are computed on your machine, so the provider cannot
   derive the date shift from the time of the request.
+- **Legal deadlines computed on the real calendar.** Shifted dates keep intervals in days, but not month lengths, public
+  holidays or the Italian August court recess. The model is asked to write `⟦TERMINE:15/07/2025; +30 giorni; feriale⟧`
+  and Sosia computes the deadline locally from the real date (Italian rules: art. 155 c.p.c., law 742/1969).
 - **Byte-for-byte round trip, checked automatically.** Every outgoing text is restored locally without the model and
   compared with the original; anything that would not come back identical is sent as a reversible placeholder instead.
   On the way back Sosia also handles rewritten aliases, initials, changed formats and dates the model computed itself;
@@ -114,14 +117,16 @@ export OPENAI_BASE_URL=http://127.0.0.1:8787/v1
 import anthropic
 
 client = anthropic.Anthropic(base_url="http://127.0.0.1:8787")   # your API key is forwarded untouched, never stored
-r = client.messages.create(model="claude-sonnet-4-5", max_tokens=800,
+r = client.messages.create(model="claude-sonnet-5-5", max_tokens=800,
                            messages=[{"role": "user", "content": "Summarise this letter:\n" + letter}])
 print(r.content[0].text)                                           # real names, codes and dates are back
 ```
 
 The proxy listens on 127.0.0.1 only and rejects browser `Origin`s and foreign `Host`s. Images are blocked by default
 (`--immagini lascia` lets them through unprotected); base64 PDFs are converted to pseudonymised text. `--date nascita`
-shifts only birth dates, for agents that work with real calendars. More in [examples/](examples/).
+shifts only birth dates, for agents that work with real calendars. Unknown fields are pseudonymised too; requests with a
+body to endpoints Sosia does not know (embeddings, batches, files…) are blocked (`--altri-percorsi lascia` forwards them
+**in clear**). More in [examples/](examples/).
 
 ### Command line and files
 
@@ -129,6 +134,7 @@ shifts only birth dates, for agents that work with real calendars. More in [exam
 sosia pseudonimizza contratto.docx --sessione case-42          # -> contratto.finto.docx
 sosia ripristina risposta.md --sessione case-42                # real data back
 sosia pseudonimizza referto.pdf --fuga                         # "leak-proof" mode: replace when in doubt
+sosia pseudonimizza atto.docx --date nascita                   # real dates kept, only birth dates shifted
 sosia sessioni --pulisci                                       # delete expired maps
 ```
 

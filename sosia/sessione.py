@@ -24,6 +24,7 @@ from . import prefiltro as PF
 from . import riconoscitori as R
 from .dati import norm
 from .intervalli import Intervalli
+from .termini import calcola as calcola_termine
 from .date import DataTrovata, convenzione_date, formato_lungo, scegli_delta, sposta, trova_date
 
 log = logging.getLogger("sosia")
@@ -97,8 +98,12 @@ ISTRUZIONI_MARCATORI = (
     "che verrà calcolato sul computer dell'utente: ⟦OGGI⟧ per la data di oggi; ⟦ETA:gg/mm/aaaa⟧ per l'età di chi è "
     "nato in quella data; ⟦GIORNI:gg/mm/aaaa⟧ per quanto manca a quella data o quanto tempo è passato; "
     "⟦SCADENZA:gg/mm/aaaa⟧ per dire se un termine è scaduto. Usa le date come compaiono nel documento. "
+    "Se devi calcolare la scadenza di un termine che parte da una data (giorni, mesi o anni) non fare tu il conto: scrivi "
+    "⟦TERMINE:gg/mm/aaaa; +30 giorni⟧ (anche «+6 mesi», «+5 anni», «-20 giorni» a ritroso). Per i termini processuali "
+    "italiani aggiungi «; processuale» (proroga se cade di sabato o in un festivo) oppure «; feriale» (proroga e "
+    "sospensione feriale di agosto): ⟦TERMINE:gg/mm/aaaa; +6 mesi; feriale⟧. "
     "Le annotazioni [età N anni] o [age N] nel documento sono già calcolate rispetto a oggi.")
-RE_MARCATORE = re.compile(r"⟦\s*(?P<tipo>OGGI|ETA|ETÀ|GIORNI|SCADENZA)\s*(?::\s*(?P<arg>[^⟧]{1,40}))?⟧", re.I)
+RE_MARCATORE = re.compile(r"⟦\s*(?P<tipo>OGGI|ETA|ETÀ|GIORNI|SCADENZA|TERMINE)\s*(?::\s*(?P<arg>[^⟧]{1,70}))?⟧", re.I)
 RE_SEGNAPOSTO = re.compile(r"⟦S\d+⟧")
 RE_ANNOTAZIONE_ETA = re.compile(r" ?\[(?:età \d{1,3} ann[oi]|age \d{1,3})\]")
 RE_CONTESTO_NASCITA = re.compile(r"(?i)\b(?:nat[oa]|nascita|classe|born|birth|dob|d\.o\.b\.?|birthday|birthdate)\b[^\n]{0,30}$")
@@ -1479,7 +1484,14 @@ class Sessione:
                                 "motivo": "calcolo rispetto a oggi senza una data leggibile: lasciato com'è"})
                 continue
             vera = date[0].data - dt.timedelta(days=self.delta)
-            if tipo == "ETA":
+            if tipo == "TERMINE":
+                fine = calcola_termine(vera, m.group("arg").partition(";")[2])
+                if fine is None:
+                    incerti.append({"testo": m.group(0), "inizio": m.start(), "fine": m.end(),
+                                    "motivo": "termine illeggibile o con un conteggio discusso: da calcolare a mano"})
+                    continue
+                risultato = fine.strftime("%d/%m/%Y")
+            elif tipo == "ETA":
                 n = _anni_compiuti(vera, oggi)
                 risultato = f"{n} ann{'o' if n == 1 else 'i'}"
             else:
@@ -1521,6 +1533,8 @@ class Sessione:
                     out.append(R.Span(d.inizio, d.fine, "DATA", d.testo, 1.0, {"nuovo": self.date_sup[d.testo]}))
             return out
         lo, hi = self._finestra_date()
+        # Una data futura lontana è una scadenza calcolata dal modello (prescrizione, mutuo), non un fatto storico: torna.
+        lontano = hi + dt.timedelta(days=366 * 40)
         out = []
         for d in trova_date(testo, contesto_anno or self.oggi_fittizio().year, self.config.anni_contesto, self.convenzione):
             if d.normativa:
@@ -1528,7 +1542,7 @@ class Sessione:
             if d.granularita == "anno":
                 if not (lo.year <= d.data.year <= hi.year):
                     continue
-            elif not (lo <= d.data <= hi):
+            elif not (lo <= d.data <= lontano):
                 if d.granularita in ("giorno", "mese"):
                     incerti.append({"testo": d.testo, "inizio": d.inizio, "fine": d.fine,
                                     "motivo": "data fuori dalla finestra della sessione: lasciata com'è"})
@@ -1700,7 +1714,7 @@ class RipristinoFlusso:
             return 0
         inizio = n - (len(b) - len(b.rstrip()))  # gli spazi finali aspettano: «1981 [età 44 anni]» si toglie con lo spazio
         aperto = max(b.rfind("⟦"), b.rfind("["))
-        if aperto >= 0 and b.find("⟧" if b[aperto] == "⟦" else "]", aperto) < 0 and n - aperto < 40:
+        if aperto >= 0 and b.find("⟧" if b[aperto] == "⟦" else "]", aperto) < 0 and n - aperto < (90 if b[aperto] == "⟦" else 40):
             inizio = min(inizio, aperto - (1 if aperto > 0 and b[aperto - 1] == " " else 0))
         sup = self._superfici()
         m = self.RE_PAROLA.search(b.rstrip())

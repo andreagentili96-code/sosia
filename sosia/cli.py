@@ -66,6 +66,8 @@ def principale(argv=None):
     a.add_argument("--aziende", action="store_true", help="sostituisce anche le ragioni sociali")
     a.add_argument("--sanitari", choices=["segnala", "sostituisci", "lascia"], default="segnala")
     a.add_argument("--iban-banca", choices=["casuale", "mantieni"], default="casuale")
+    a.add_argument("--date", choices=["tutte", "nascita", "nessuna"], default="tutte",
+                   help="«nascita»: le date degli atti restano vere (termini legali da calcolare), si spostano solo quelle di nascita")
     a.add_argument("--scadenza-ore", type=int, default=168)
     a.add_argument("--ner", help="riconoscitore a modello facoltativo: gliner[:cartella] o spacy[:modello]")
     a.add_argument("--dichiara-oggi", action="store_true", help="dichiara al modello la data di oggi spostata (Δ ricavabile dal fornitore)")
@@ -85,6 +87,8 @@ def principale(argv=None):
     e = sp.add_parser("proxy", help="proxy locale per le API di Anthropic e OpenAI")
     e.add_argument("--porta", type=int, default=8787)
     e.add_argument("--immagini", choices=["blocca", "lascia"], default="blocca")
+    e.add_argument("--altri-percorsi", choices=["blocca", "lascia"], default="blocca",
+                   help="richieste con un corpo verso percorsi che lo scudo non conosce (embeddings, batch…): «lascia» le inoltra IN CHIARO")
     e.add_argument("--fuga", action="store_true")
     e.add_argument("--aziende", action="store_true")
     e.add_argument("--senza-nota-oggi", action="store_true", help="non aggiunge alcuna istruzione sulla data di oggi")
@@ -159,7 +163,7 @@ def principale(argv=None):
         token = gettone_locale(cassa.cartella.parent)
         app = crea_app(scudo, anthropic=a_.anthropic, openai=a_.openai, immagini=a_.immagini, nota_oggi=not a_.senza_nota_oggi, token=token,
                        ner_sistema=a_.ner_sistema, sessione_predefinita=a_.sessione, registro_uscite=a_.registro_uscite,
-                       ner_budget=a_.ner_budget)
+                       ner_budget=a_.ner_budget, altri_percorsi=a_.altri_percorsi)
         print(f"Sosia in ascolto su http://127.0.0.1:{a_.porta} (gettone locale in {cassa.cartella.parent / 'gettone.txt'})")
         uvicorn.run(app, host="127.0.0.1", port=a_.porta, log_level="warning")
 

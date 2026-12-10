@@ -39,7 +39,7 @@ _ORD = r"(?:st|nd|rd|th)"
 
 RE_TESTUALE = re.compile(
     rf"(?<![\w])(?:(?P<sett>{_GIORNO_RE})(?P<sep0>,?\s+))?(?P<g>[0-3]?\d)(?P<ord>°|º)?(?P<sep1>\s+|\s*-\s*)"
-    rf"(?P<m>{_MESE_RE})(?:(?P<sep2>,?\s+|\s*-\s*)(?P<a>(?:19|20)\d\d|['’]\d\d))?(?![\w])", re.I)
+    rf"(?P<m>{_MESE_RE})(?:(?P<sep2>,?\s+(?:dell['’]anno\s+)?|\s*-\s*)(?P<a>(?:19|20)\d\d|['’]\d\d))?(?![\w])", re.I)
 # inglese: «March 4, 2025», «Mar. 4th», «Tuesday, March 4, 2025»
 RE_EN_MDY = re.compile(
     rf"(?<![\w])(?:(?P<sett>{_DAY_RE})(?P<sep0>,?\s+))?(?P<m>{_MONTH_RE})(?P<sep1>\s+)(?P<g>[0-3]?\d)(?P<ord>{_ORD})?(?![\d\w])"
@@ -160,6 +160,14 @@ _ANNI_LETTERE = "|".join(sorted(_LETTERE_ANNO, key=len, reverse=True))
 RE_LETTERE = re.compile(
     rf"(?<![\w])(?P<g>{_GIORNI_LETTERE})(?P<sep1>\s+(?:del\s+mese\s+di\s+|di\s+)?)(?P<m>gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)"
     rf"(?:(?P<sep2>\s+(?:dell['’]anno\s+|del\s+)?)(?P<a>{_ANNI_LETTERE}|(?:19|20)\d\d))?(?![\w])", re.I)
+# atti e rogiti: «3 (tre) maggio 2021 (duemilaventuno)», cifre e lettere si spostano insieme
+RE_CIFRE_E_LETTERE = re.compile(
+    rf"(?<![\w/.\-])(?P<g>[0-3]?\d)(?:\s*\(\s*(?P<gl>{_GIORNI_LETTERE})\s*\))?\s+(?:del\s+mese\s+di\s+)?"
+    rf"(?P<m>gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\s+(?:dell['’]anno\s+|del\s+)?"
+    rf"(?P<a>(?:19|20)\d\d)(?:\s*\(\s*(?P<al>{_ANNI_LETTERE})\s*\))?(?![\w])", re.I)
+# moduli: «03 / 05 / 2021»; con i soli spazi («03 05 2021») serve un contesto di data
+RE_NUMERICA_SPAZI = re.compile(r"(?<![\w/.\-])(?<!\d )(?P<p1>[0-3]?\d)(?P<s>[ ]?[/.\-][ ]?|[ ])(?P<p2>[0-3]?\d)(?P=s)(?P<a>(?:19|20)\d\d)(?![\w/]|[ .\-]\d)")
+RE_CONTESTO_SPAZI = re.compile(r"(?i)\b(?:data|il|del|dal|al|giorno|lì|addì|on|dated?)\s*:?\s*$")
 RE_NUMERICA = re.compile(
     r"(?<![\w/.\-])(?:(?P<sett>" + _GIORNO_RE + "|" + _DAY_RE + r")(?P<sep0>,?\s+))?(?P<p1>[0-3]?\d)(?P<s>[/.\-])(?P<p2>[0-3]?\d)(?P=s)(?P<a>(?:19|20)\d\d|\d\d)(?![\w/]|[.\-]\d)",
     re.I)
@@ -274,6 +282,18 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
         except ValueError:
             continue
         aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", _comp(m, ["a", "m", "g"])))
+    for m in RE_NUMERICA_SPAZI.finditer(testo):
+        if " " not in m["s"]:
+            continue  # forma senza spazi: la legge RE_NUMERICA
+        if m["s"] == " " and not (len(m["p1"]) == len(m["p2"]) == 2 and RE_CONTESTO_SPAZI.search(testo[max(0, m.start() - 20):m.start()])):
+            continue
+        for g_n, m_n in (("p1", "p2"), ("p2", "p1")) if convenzione == "DMY" else (("p2", "p1"), ("p1", "p2")):
+            try:
+                d = dt.date(int(m["a"]), int(m[m_n]), int(m[g_n]))
+            except ValueError:
+                continue
+            aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", {"a": m.span("a"), "g": m.span(g_n), "m": m.span(m_n)}))
+            break
     for m in RE_NUMERICA.finditer(testo):
         if (m["s"] == "." and len(m["a"]) == 2 and (len(m["p1"]) < 2 or len(m["p2"]) < 2)
                 and re.search(r"(?i)(?:\bv|vers(?:ione|ion)?|release|rel\.|build|python|node|app)\s*\.?\s*$", testo[max(0, m.start() - 14):m.start()])):
@@ -292,6 +312,16 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
                 comp["sett"] = (m.start("sett"), m.end("sett"))
             aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", comp))
             break
+    for m in RE_CIFRE_E_LETTERE.finditer(testo):
+        if not (m["gl"] or m["al"]):
+            continue
+        try:
+            d = dt.date(int(m["a"]), _mese(m["m"]), int(m["g"]))
+        except ValueError:
+            continue
+        if (m["gl"] and _LETTERE_NUMERO[m["gl"].lower()] != d.day) or (m["al"] and _LETTERE_ANNO[m["al"].lower()] != d.year):
+            continue  # cifre e lettere in disaccordo: non si sceglie al posto di chi ha scritto
+        aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", _comp(m, ["g", "gl", "m", "a", "al"]), speciale={"tipo": "lettere"}))
     for m in RE_LETTERE.finditer(testo):  # «ventidue del mese di luglio [duemilaventicinque]»
         g = _LETTERE_NUMERO.get(m["g"].lower())
         a = None
@@ -668,7 +698,9 @@ def _sposta_speciale(d: DataTrovata, testo: str, delta: int, inglese: bool) -> s
         pezzi = []
         for nome, (a, b) in sorted(c.items(), key=lambda kv: kv[1][0]):
             orig = testo[a:b]
-            if nome == "g":
+            if nome == "g" and orig.isdigit():
+                val = str(nuova.day).zfill(2) if orig.startswith("0") else str(nuova.day)
+            elif nome in ("g", "gl"):
                 val = "primo" if nuova.day == 1 and orig.lower() == "primo" else numero_in_lettere(nuova.day)
                 val = _stile(orig, val)
             elif nome == "m":

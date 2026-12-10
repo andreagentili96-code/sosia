@@ -103,6 +103,8 @@ per il fornitore. Due meccanismi locali:
 - *al ritorno*: il prompt di sistema (`Sessione.istruzioni_oggi()`, aggiunto dal proxy) chiede al modello di non
   indovinare e di scrivere `⟦OGGI⟧`, `⟦ETA:data⟧`, `⟦GIORNI:data⟧`, `⟦SCADENZA:data⟧` con le date del documento;
   il ripristino riporta la data alla verità (−Δ) e calcola rispetto alla data vera di oggi.
+  `⟦TERMINE:data; +6 mesi; feriale⟧` calcola una scadenza dalla data vera (`sosia/termini.py`): mesi, festivi e agosto
+  non si conservano con lo spostamento, quindi il conto non può farlo il modello.
 `dichiara_oggi=True` (`--dichiara-oggi`) ripristina la vecchia proposta: «Data di oggi: <oggi + Δ>» nel prompt.
 
 ## 6. Ripristino

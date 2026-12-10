@@ -129,6 +129,24 @@ def sillabe_cognome(rng) -> str:
     return a + b + c
 
 
+_SILLABE = ["ca", "de", "li", "mo", "ro", "si", "ta", "ve", "bel", "gan", "lan", "man"]
+
+
+def sillabe_cognome_lungo(rng, mezzo: int) -> str:
+    """Come `sillabe_cognome`, con `mezzo` sillabe centrali (da 2 in su): le forme possibili crescono senza limite."""
+    a = rng.choice(["Bar", "Cor", "Fal", "Gar", "Lan", "Mar", "Nar", "Par", "Ser", "Tor", "Val", "Ber", "Cal", "Dor"])
+    b = "".join(rng.choice(_SILLABE) for _ in range(mezzo))
+    return a + b + rng.choice(["lli", "tti", "ni", "ri", "si", "zzi", "doni", "letti", "rini", "sio"])
+
+
+def sillabe_nome(rng, genere: str | None, mezzo: int) -> str:
+    """Nome di battesimo inventato, con `mezzo` sillabe centrali (da 1 in su) e la finale del genere."""
+    a = rng.choice(["Al", "Ber", "Cor", "Da", "El", "Fa", "Gi", "Lo", "Ma", "Ne", "Or", "Ri", "Sa", "Te", "Va", "Ze"])
+    b = "".join(rng.choice(["ri", "le", "mi", "no", "da", "ve", "li", "ta", "ro", "si", "ne", "lu"]) for _ in range(mezzo))
+    finali = ["a", "ia", "ina", "ella", "ana", "etta"] if genere == "F" else ["o", "io", "ino", "ello", "ano", "etto"]
+    return a + b + rng.choice(finali)
+
+
 def finto_comune(rng, escludi: set) -> tuple:
     scelte = [c for c in dati.COMUNI if c[0] not in escludi and c[0] not in dati.ALIAS_COMUNI_ESCLUSI]
     return rng.choice(scelte or dati.COMUNI)

@@ -30,6 +30,8 @@ All notable changes to this project are documented here. Format based on
 - Speed with one session reused for many documents: search patterns are compiled only with the map entries that occur in
   the text (in-memory index, never saved, rebuilt on load), so the time per document no longer grows with the map. Same
   output byte for byte.
+- Person aliases no longer run out: past the short alias lists (about 490 first names or 1,770 surnames in one session, where
+  `alias esauriti` was raised) names come from the extended dictionaries and then from generated forms. Unchanged up to that point.
 
 ### Fixed
 - Dates such as "3 (tre) maggio 2021 (duemilaventuno)", "3 maggio dell'anno 2021", "03 / 05 / 2021" and "in data 03 05 2021"

@@ -89,26 +89,26 @@ Windows is the reference platform; on Linux and macOS set `SOSIA_PAROLA` to a pa
 
 ### Python
 
-The API is in Italian (*pseudonimizza* = pseudonymise, *ripristina* = restore, *sessione* = session, *testo* = text).
+English names are aliases of the Italian ones (`Session` = `Sessione`, `pseudonymize` = `pseudonimizza`, `restore` = `ripristina`…).
 
 ```python
-from sosia import Sessione
+from sosia import Session
 
-s = Sessione()                                  # one session = one consistent map
-fake = s.pseudonimizza(document)                # fake.testo goes to the cloud
-answer = call_your_llm(fake.testo, system=s.istruzioni_oggi())
-real = s.ripristina(answer)                     # real.testo; real.incerti = spots not restored with certainty
+s = Session()                                   # one session = one consistent map
+fake = s.pseudonymize(document)                 # fake.text goes to the cloud
+answer = call_your_llm(fake.text, system=s.instructions())
+real = s.restore(answer)                        # real.text; real.uncertain = spots to check by hand
 
-f = s.flusso()                                  # streaming restore
+f = s.stream()                                  # streaming restore
 for chunk in stream:
-    print(f.scrivi(chunk), end="")
-print(f.chiudi())
+    print(f.write(chunk), end="")
+print(f.close())
 ```
 
 ### Proxy (Anthropic and OpenAI SDKs, CLI agents)
 
 ```bash
-sosia proxy --porta 8787                          # add --ner gliner for the optional local NER model
+sosia proxy --port 8787                           # add --ner gliner for the optional local NER model
 export ANTHROPIC_BASE_URL=http://127.0.0.1:8787   # Windows: set ANTHROPIC_BASE_URL=...
 export OPENAI_BASE_URL=http://127.0.0.1:8787/v1
 ```
@@ -123,19 +123,19 @@ print(r.content[0].text)                                           # real names,
 ```
 
 The proxy listens on 127.0.0.1 only and rejects browser `Origin`s and foreign `Host`s. Images are blocked by default
-(`--immagini lascia` lets them through unprotected); base64 PDFs are converted to pseudonymised text. `--date nascita`
+(`--images allow` lets them through unprotected); base64 PDFs are converted to pseudonymised text. `--dates birth`
 shifts only birth dates, for agents that work with real calendars. Unknown fields are pseudonymised too; requests with a
-body to endpoints Sosia does not know (embeddings, batches, files…) are blocked (`--altri-percorsi lascia` forwards them
-**in clear**). More in [examples/](examples/).
+body to endpoints Sosia does not know (embeddings, batches, files…) are blocked (`--other-endpoints allow` forwards them
+**in clear**). `X-Sosia-Incerti` counts the spots of the answer to check by hand (streaming: in the log). More in [examples/](examples/).
 
 ### Command line and files
 
 ```bash
-sosia pseudonimizza contratto.docx --sessione case-42          # -> contratto.finto.docx
-sosia ripristina risposta.md --sessione case-42                # real data back
-sosia pseudonimizza referto.pdf --fuga                         # "leak-proof" mode: replace when in doubt
-sosia pseudonimizza atto.docx --date nascita                   # real dates kept, only birth dates shifted
-sosia sessioni --pulisci                                       # delete expired maps
+sosia pseudonymize contract.docx --session case-42             # -> contract.finto.docx
+sosia restore answer.md --session case-42                      # real data back
+sosia pseudonymize report.pdf --leak-proof                     # "leak-proof" mode: replace when in doubt
+sosia pseudonymize deed.docx --dates birth                     # real dates kept, only birth dates shifted
+sosia sessions --purge                                         # delete expired maps
 ```
 
 ### Optional local NER (GLiNER)
@@ -192,7 +192,7 @@ rural routes): that is where Sosia is weakest today. See the limitations below.
 Sosia **reduces** what a cloud provider sees; it is pseudonymisation, **not** anonymisation, and not a compliance
 guarantee. The full, honest list is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md) ([italiano](docs/LIMITI.md)). In short:
 
-- What is not detected is sent in clear (see the numbers above): for sensitive documents use `--ner gliner --fuga` and
+- What is not detected is sent in clear (see the numbers above): for sensitive documents use `--ner gliner --leak-proof` and
   review the pseudonymised text before sending.
 - Context can still identify people (a rare job, a small village, a unique event).
 - One date shift per session: knowing a single real date reveals all of them.
@@ -200,10 +200,10 @@ guarantee. The full, honest list is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md
 - No OCR: scanned PDFs and images are not handled; PDF output is text only.
 - The local map is readable by anyone who controls your user account.
 - Windows is the reference platform; Linux and macOS use the scrypt vault and are less tested.
-- Code identifiers and comments are in Italian.
+- Code identifiers, comments and messages are in Italian (commands and main API also in English).
 
 Next on the roadmap: rare places (UK house and farm names, Welsh and Gaelic toponyms, rural US addresses), more date
-expressions, a PyPI package, an English API alias layer, integrations with Presidio and LiteLLM, and more languages.
+expressions, a PyPI package (`sosia-pii`), integrations with Presidio and LiteLLM, and more languages.
 Design notes (Italian): [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Use cases

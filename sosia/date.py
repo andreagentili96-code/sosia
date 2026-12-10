@@ -107,8 +107,9 @@ RE_TRIMESTRE = re.compile(
 # date relative al mese della lettera: «3 corr.», «il 9 corrente», «11 u.s.», «5 p.v.», «3 c.m.»
 RE_RELATIVA = re.compile(r"(?<![\w/.])(?P<g>[0-3]?\d)(?P<sp>\s+|\s*)(?P<rel>u\.\s?s\.?|c\.\s?m\.|corr\.|corrente|p\.\s?v\.)(?![\w])", re.I)
 RE_DATA_LETTERA = re.compile(r"(?i)(?:(?:^|[-–:|][ \t]*|[ \t]{2,})[A-ZÀ-Ý][\w'’ .]{1,40},[ \t]*(?:l[ìi]['’]?[ \t]+)?$|"
-                             r"(?:^|[ \t]{2,}|\|)[ \t]*(?:[\w'’]+[ \t]+){0,2}(?:data|date|dated|addì|lì|stampa|emess[oa]|rilasciat[oa]|issued|printed|"
-                             r"presentat[oa]|sottoscritt[oa]|pubblicat[oa]|firmat[oa]|redatt[oa]|signed|filed|submitted|sent)\b"
+                             r"(?:^|[ \t]{2,}|\|)[ \t]*(?:[\w'’]+[ \t]+){0,2}(?:data|date|dated|addì|lì|stampa|emess[oa]|rilasciat[oa]|issued|printed)\b[^:\n]{0,30}:?\s*(?:il\s+|on\s+)?$|"
+                             r"(?:letto|approvato|confermato)[^\n]{0,40}sottoscritto\s+(?:in|a)\s+[^\n,]{2,40},\s*(?:(?:il|lì|addì)\s+)?$|"
+                             r"(?:^|[ \t]{2,}|\|)[ \t]*(?:[\w'’]+[ \t]+){0,2}(?:presentat[oa]|sottoscritt[oa]|pubblicat[oa]|firmat[oa]|redatt[oa]|signed|filed|submitted|sent)\b"
                              r"[^:\n]{0,30}:?\s*(?:il\s+|on\s+)?$)")
 # «arrives on the 14th»: giorno del mese della lettera
 RE_ORDINALE_EN = re.compile(rf"(?<![\w])(?:(?:on|by|until|till|from|before|after|since|for|is|was|due)\s+)?the\s+(?:>[ \t]*)*(?P<g>[0-3]?\d)(?P<ord>{_ORD})(?![\w])"
@@ -165,12 +166,28 @@ RE_CIFRE_E_LETTERE = re.compile(
     rf"(?<![\w/.\-])(?P<g>[0-3]?\d)(?:\s*\(\s*(?P<gl>{_GIORNI_LETTERE})\s*\))?\s+(?:del\s+mese\s+di\s+)?"
     rf"(?P<m>gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\s+(?:dell['’]anno\s+|del\s+)?"
     rf"(?P<a>(?:19|20)\d\d)(?:\s*\(\s*(?P<al>{_ANNI_LETTERE})\s*\))?(?![\w])", re.I)
+# verbali: «L'anno duemilaventicinque, il giorno ventitré del mese di gennaio»: una data sola, con l'anno davanti
+RE_ANNO_E_GIORNO = re.compile(
+    rf"(?<![\w])anno\s+(?:(?P<a>{_ANNI_LETTERE}|(?:19|20)\d\d)(?:\s*\(\s*(?P<al>{_ANNI_LETTERE})\s*\))?)\s*,?\s+(?:addì|il\s+giorno|il\s+dì|questo\s+giorno|il)\s+"
+    rf"(?P<g>{_GIORNI_LETTERE}|[0-3]?\d)(?:\s*\(\s*(?P<gl>{_GIORNI_LETTERE})\s*\))?\s+(?:del\s+mese\s+di\s+|di\s+)?"
+    rf"(?P<m>gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)(?![\w])(?!\s+(?:del(?:l['’]anno)?\s+)?(?:19|20)\d\d)", re.I)
 # moduli: «03 / 05 / 2021»; con i soli spazi («03 05 2021») serve un contesto di data
 RE_NUMERICA_SPAZI = re.compile(r"(?<![\w/.\-])(?<!\d )(?P<p1>[0-3]?\d)(?P<s>[ ]?[/.\-][ ]?|[ ])(?P<p2>[0-3]?\d)(?P=s)(?P<a>(?:19|20)\d\d)(?![\w/]|[ .\-]\d)")
 RE_CONTESTO_SPAZI = re.compile(r"(?i)\b(?:data|il|del|dal|al|giorno|lì|addì|on|dated?)\s*:?\s*$")
 RE_NUMERICA = re.compile(
     r"(?<![\w/.\-])(?:(?P<sett>" + _GIORNO_RE + "|" + _DAY_RE + r")(?P<sep0>,?\s+))?(?P<p1>[0-3]?\d)(?P<s>[/.\-])(?P<p2>[0-3]?\d)(?P=s)(?P<a>(?:19|20)\d\d|\d\d)(?![\w/]|[.\-]\d)",
     re.I)
+# Forme tecniche: nomi di file e cartelle («atto_2025-03-10.docx», «20250310_atto»), calendari («DTSTART:20250310T0900»), codice
+# e fogli di calcolo («date(2025, 3, 10)», «=DATA(2025;3;10)»). In JavaScript «Date(2025, 2, 10)» è marzo: i mesi partono da 0.
+RE_TECNICHE = (
+    re.compile(r"(?<!\d)(?<!\d[-/._])(?<=[\w/\\\-.])(?P<a>(?:19|20)\d\d)(?P<s>[-_/.])(?P<m>[01]\d)(?P=s)(?P<g>[0-3]\d)(?!\d|[-/]\d)"),
+    # «INC-20250214», «TI-20250114-8821»: sigla in maiuscolo e trattino, è un codice
+    re.compile(r"(?<!\d)(?<![A-Z\d]-)(?P<a>(?:19|20)\d\d)(?P<m>[01]\d)(?P<g>[0-3]\d)(?=T\d{4}(?:\d\d)?(?!\d)|_|-[a-z]|\.[A-Za-z]{2,5}(?![\w]))"),
+    re.compile(r"(?<=[A-Za-z]_|[a-z]-)(?P<a>(?:19|20)\d\d)(?P<m>[01]\d)(?P<g>[0-3]\d)(?!\d)"),
+    re.compile(r"(?:DTSTART|DTEND|DUE|EXDATE|RDATE|RECURRENCE-ID|BDAY|UNTIL)[^:=\n]{0,40}(?:=DATE)?[:=](?P<a>(?:19|20)\d\d)(?P<m>[01]\d)(?P<g>[0-3]\d)(?!\d)"),
+    re.compile(r"(?<![\w])(?P<f>date|datetime|Date|Date\.UTC|DateTime|LocalDate\.of|LocalDateTime\.of|Date\.new|DATE|DATA)\(\s*(?P<a>(?:19|20)\d\d)"
+               r"\s*[,;]\s*(?P<m>\d{1,2})\s*[,;]\s*(?P<g>\d{1,2})(?=\s*[,;)])"),
+)
 RE_ISO = re.compile(r"(?<![\w/.\-])(?P<a>(?:19|20)\d\d)(?P<s>[-/])(?P<m>[01]\d)(?P=s)(?P<g>[0-3]\d)(?![\d])")
 RE_MESE_ANNO = re.compile(rf"(?<![\w])(?P<m>gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre|january|february|march|april|may|june|july|august|september|october|november|december)(?P<sep>,?\s+(?:del\s+|of\s+)?)(?P<a>(?:19|20)\d\d)(?![\w])", re.I)
 RE_ANNO_CONTESTO = re.compile(r"(?<![\w])(?P<pre>(?:nel|nell'anno|dal|al|del|anno|anni|entro\s+il|fino\s+al|classe|esercizio|d'imposta|periodo\s+d'imposta|in|since|until|year|tax\s+year|fiscal\s+year|class\s+of|from|to|by|before|after|during|between|circa|c\.|early|late|mid|tra\s+il|fra\s+il|prima\s+del|dopo\s+il|entro|per\s+il|nei\s+primi\s+mesi\s+del|alla\s+fine\s+del|"
@@ -183,14 +200,21 @@ RE_ANNI_INTERVALLO = re.compile(r"(?<![\w/.\-])(?P<a>(?:19|20)\d\d)(?P<s>\s*[-�
 
 # Riferimenti normativi: le loro date sono fatti pubblici e non vanno spostate.
 RE_NORMATIVA = re.compile(
-    r"(?:\blegge|\bl\.|\bdecreto(?:\s+legislativo|\s+legge|\s+ministeriale|\s+del\s+presidente\s+della\s+repubblica)|"
+    r"(?:\blegge(?:\s+(?:regionale|provinciale|costituzionale|delega|quadro))?|\bdelibera(?:zione)?\s+(?:agcom|arera|consob|ivass|anac|covip)|"
+    r"\bprocedure\s+rules|\bl\.|\bdecreto(?:\s+legislativo|\s+legge|\s+ministeriale|\s+del\s+presidente\s+della\s+repubblica)|"
     r"\bd\.\s?lgs\.?|\bdlgs\.?|\bd\.\s?l\.|\bd\.\s?p\.\s?r\.|\bdpr|\bd\.\s?m\.|\bd\.\s?p\.\s?c\.\s?m\.|\bdpcm|"
     r"\bregolamento(?:\s+\(?ue\)?)?|\bdirettiva(?:\s+\(?ue\)?)?|\bcircolare(?:\s+\w+)?|\bgazzetta\s+ufficiale|\bg\.\s?u\.|"
     r"\bcodice(?:\s+\w+)?|\bcostituzione|\btrattato|\bconvenzione|\br\.\s?d\.|\bregio\s+decreto|"
     r"\b(?:gdpr|regolamento\s*\(?ue\)?[^\n]{0,30})[^\n]{0,15}(?:applicabile|in\s+vigore|efficace)\s+(?:dal|il)|"
     r"\bact(?:\s+of)?|\bstatute|\bregulations?|\bdirective|\bu\.?\s?s\.?\s?c\.?|\bc\.?\s?f\.?\s?r\.?|\bpublic\s+law|\bexecutive\s+order|\bamendment)"
-    r"\s*(?:\(\w+\)\s*)?(?:(?:n\.?|nr\.?|no\.?|n°)?\s*[\w/-]*\d[\w/-]*\s*)?(?:,\s*)?(?:del(?:l['’])?\s*|in\s+data\s*|dated\s*|enacted\s*|of\s*|approved\s*|signed\s*)?$",
+    r"\s*(?:\(\w+(?:\s\w+)?\)\s*)?(?:(?:n\.?|nr\.?|no\.?|n°)?\s*[\w/-]*\d[\w/-]*\s*)?(?:,\s*)?(?:del(?:l['’])?\s*|in\s+data\s*|dated\s*|enacted\s*|of\s*|approved\s*|signed\s*|(?<=\d\s)\()?$",
     re.I)
+# Citazione di giurisprudenza subito prima della data («Cass. civ., sez. III, », «Corte cost. »): solo parole da citazione,
+# così «ricorso per Cassazione entro il …» resta una scadenza.
+RE_SENTENZA = re.compile(
+    r"(?:\bcass\.|\bcassazione|\bcorte\s+(?:di\s+cassazione|cost\.|costituzionale|di\s+giustizia|edu)|\bcgue|\bsezioni\s+unite)"
+    r"(?:[\s,.;()]+|\b(?:civ|civile|pen|penale|lav|lavoro|trib|tributaria|sez|sezione|sezioni|unite|un|ss|uu|ord|ordinanza|sent|sentenza|"
+    r"n|nr|ue|europea|dell['’]unione|del|in\s+data|causa|[ivx]+|\d+(?:/\d+)?|c-\d+/\d+)\b)*$", re.I)
 
 RE_US = re.compile(r"(?:\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b|\bSSN|\bITIN|\bZIP|\bSocial Security|\bW-2|\bMedicaid|\bMedicare|\$\s?\d|"
                    r"\(\d{3}\)\s?\d{3}-\d{4}|(?<![\d-])\d{3}[-.]\d{3}[-.]\d{4}(?![\d-])|\+1[\s-]\d{3}|"
@@ -282,6 +306,23 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
         except ValueError:
             continue
         aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", _comp(m, ["a", "m", "g"])))
+    for rx in RE_TECNICHE:
+        for m in rx.finditer(testo):
+            codice = m.groupdict().get("f")
+            da_zero = codice in ("Date", "Date.UTC")
+            try:
+                d = dt.date(int(m["a"]), int(m["m"]) + da_zero, int(m["g"]))
+            except ValueError:
+                continue
+            aggiungi(DataTrovata(m.start() if codice else m.start("a"), m.end("g"), d, "giorno", _comp(m, ["a", "m", "g"]),
+                                 speciale={"tipo": "codice" if codice else "tecnica", "da_zero": da_zero}))
+    for m in RE_ANNO_E_GIORNO.finditer(testo):
+        try:
+            d = dt.date(int(m["a"]) if m["a"].isdigit() else _LETTERE_ANNO[m["a"].lower()], _mese(m["m"]),
+                        int(m["g"]) if m["g"].isdigit() else _LETTERE_NUMERO[m["g"].lower()])
+        except ValueError:
+            continue
+        aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", _comp(m, ["a", "al", "g", "gl", "m"]), speciale={"tipo": "lettere"}))
     for m in RE_NUMERICA_SPAZI.finditer(testo):
         if " " not in m["s"]:
             continue  # forma senza spazi: la legge RE_NUMERICA
@@ -552,7 +593,8 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
     piene = [d for d in trovate if d.granularita == "giorno" and not d.normativa and not d.speciale.get("tipo")]
     nascita = re.compile(r"(?i)\b(?:nat[oa]|nascita|born|birth|dob|classe)\b[^\n]{0,30}$")
     candidate = [d for d in trovate if not d.normativa and (d.granularita in ("giorno", "giorno_senza_anno"))
-                 and d.speciale.get("tipo") in (None, "lettere", "anno_da_intervallo")]
+                 and d.speciale.get("tipo") in (None, "lettere", "anno_da_intervallo")
+                 and not nascita.search(testo[max(0, d.inizio - 40):d.inizio])]  # «Data di nascita: …» non è la data del documento
     intestazione = [p for p in candidate if RE_DATA_LETTERA.search(testo[testo.rfind("\n", 0, p.inizio) + 1:p.inizio])]
     if not intestazione:  # la prima data nelle prime righe («Stampa del 15 maggio 2025», «giovedì 17 luglio», «L'anno … il giorno …»)
         intestazione = [p for p in candidate if p.inizio < 900 and testo.count("\n", 0, p.inizio) < 10
@@ -606,6 +648,10 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
         if d.speciale["tipo"] in ("relativa", "ordinale"):
             y, mm = rif.year, rif.month + d.speciale["off"]
             y, mm = y + (mm - 1) // 12, (mm - 1) % 12 + 1
+            if giorno > ultimo_giorno(y, mm) and d.speciale["off"]:  # «31 p.v.» scritto il 5 maggio: il prossimo 31 è a maggio
+                prova = rif.month if d.speciale["off"] > 0 and giorno >= rif.day else None
+                if prova and giorno <= ultimo_giorno(rif.year, prova):
+                    y, mm = rif.year, prova
             d.data = dt.date(y, mm, min(giorno, ultimo_giorno(y, mm)))
         else:  # giorno della settimana: il mese vicino in cui quel numero cade in quel giorno
             nome = testo[d.componenti["sett"][0]:d.componenti["sett"][1]].lower().rstrip("'’")
@@ -676,6 +722,9 @@ def _sposta_speciale(d: DataTrovata, testo: str, delta: int, inglese: bool) -> s
     tipo = d.speciale.get("tipo")
     nuova = d.data + dt.timedelta(days=delta)
     c = d.componenti
+    if tipo == "codice":  # niente zeri aggiunti: «date(2025, 03, 1)» in Python è un errore
+        valori = {"a": nuova.year, "m": nuova.month - d.speciale["da_zero"], "g": nuova.day}
+        return _rimonta(d, testo, [(a, b, str(valori[n]).zfill(2 if testo[a] == "0" and b - a == 2 else 1)) for n, (a, b) in c.items()])
     if tipo == "trimestre":
         q, anno = (nuova.month - 1) // 3 + 1, nuova.year
         pezzi = []

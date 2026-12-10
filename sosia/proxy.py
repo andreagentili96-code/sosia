@@ -567,6 +567,31 @@ def _errore(messaggio: str, stato: int) -> JSONResponse:
     return JSONResponse({"type": "error", "error": {"type": "sosia_error", "message": messaggio}}, status_code=stato)
 
 
+class _Conta:
+    """La sessione vista dalla risposta: conta i punti incerti del ripristino, per l'intestazione e il registro."""
+
+    def __init__(self, s):
+        self._s, self._n, self._flussi = s, 0, []
+
+    def ripristina(self, *a, **k):
+        e = self._s.ripristina(*a, **k)
+        self._n += len(e.incerti)
+        return e
+
+    def flusso(self, *a, **k):
+        self._flussi.append(self._s.flusso(*a, **k))
+        return self._flussi[-1]
+
+    def __getattr__(self, nome):
+        return getattr(self._s, nome)
+
+    def incerti(self) -> int:
+        n = self._n + sum(len(f.incerti) for f in self._flussi)
+        if n:
+            log.warning("risposta con %d punti incerti: date o dati da verificare", n)
+        return n
+
+
 def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic.com",
              openai: str = "https://api.openai.com", client: httpx.AsyncClient | None = None,
              immagini: str = "blocca", nota_oggi: bool = True, token: str | None = None,
@@ -608,6 +633,7 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
             _annota_uscita(registro_uscite, nome, api, nuovo)
         await scudo.salva(nome)
         extra = {"x-sosia-avvisi": str(len(avvisi))}
+        conta = _Conta(s)
         if nuovo.get("stream"):
             richiesta = client.build_request("POST", url, headers=intest, content=dati)
             risp = await client.send(richiesta, stream=True)
@@ -620,9 +646,10 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
 
             async def corpo_flusso():
                 try:
-                    async for b in gen(s, risp.aiter_lines()):
+                    async for b in gen(conta, risp.aiter_lines()):
                         yield b
                 finally:
+                    conta.incerti()  # le intestazioni sono già partite: resta il registro
                     await risp.aclose()
             h = {k: v for k, v in risp.headers.items() if k.lower() not in ESCLUSE_RISPOSTA}
             h.update(extra)
@@ -637,7 +664,8 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
             return Response(s.ripristina(risp.text).testo, status_code=risp.status_code, headers=h)
         if req.url.path.endswith("count_tokens"):
             return JSONResponse(j, status_code=risp.status_code, headers=h)
-        j = {"anthropic": ripristina_anthropic, "chat": ripristina_chat, "responses": ripristina_responses}[api](s, j)
+        j = {"anthropic": ripristina_anthropic, "chat": ripristina_chat, "responses": ripristina_responses}[api](conta, j)
+        h["x-sosia-incerti"] = str(conta.incerti())
         return JSONResponse(j, status_code=risp.status_code, headers=h)
 
     def gestisci(api):

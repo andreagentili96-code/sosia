@@ -97,15 +97,18 @@ nel senso dell'art. 4 del GDPR: chi tiene la mappa può tornare ai dati veri. Qu
   quindi visibili al fornitore) e ricontrollarle sempre a mano.
 - **Mese o anno da soli.** «Marzo 2021» e «nel 2019» non hanno un giorno: dopo lo spostamento possono risultare sfasati di
   un mese o di un anno rispetto a una data completa dello stesso documento. Al ritorno sono esatti.
-- **Sentenze citate dal modello.** La data vera di una sentenza che il modello aggiunge di suo, se cade nella finestra della
-  sessione, viene spostata come se fosse finta. Ricontrollare ogni citazione.
+- **Sentenze citate dal modello.** Una sentenza che il modello aggiunge di suo («Cass. civ. 12 marzo 2024, n. 6587») conserva la
+  sua data e viene segnalata; citazioni in altre forme o lingue possono ancora essere spostate. Controlla ogni citazione.
 - **Date lontane.** Le date future fino a 40 anni tornano vere (prescrizioni, mutui).
   Quelle di oltre due anni prima della più antica data finta non si toccano: una
   data storica citata dal modello resta giusta, ma una data finta molto lontana calcolata dal modello resterebbe finta
   (segnalata).
 - **Collisioni.** Un testo che arriva da fuori della sessione e contiene per caso un alias viene «ripristinato» per
   errore. Sosia avvisa quando un alias compare già nel testo originale.
-- **Mese e anno senza giorno** calcolati dal modello tornano al mese corretto più probabile.
+- **Date nuove scritte dal modello.** Le date complete tornano esatte in tutte le forme comuni, compresi nomi di file
+  (`atto_2025-03-10.docx`), calendari (`DTSTART:20250310`), codice e fogli di calcolo (`date(2025, 3, 10)`). Un mese, un anno o un
+  giorno senza anno prende il valore di una data corrispondente dei documenti; altrimenti torna con la lettura più probabile,
+  che può sbagliare di uno, ed è segnalato fra gli incerti. Le istruzioni chiedono al modello date complete.
 
 ## Sicurezza locale
 

@@ -6,6 +6,8 @@
   sosia oggi --sessione NOME            (la data di oggi da dichiarare al modello)
   sosia proxy [--porta 8787] [--immagini blocca|lascia]
 
+In English: pseudonymize, restore, sessions, today, proxy (--session, --output, --dates all|birth|none, --leak-proof…).
+
 La mappa vive solo nella cassaforte locale cifrata (DPAPI su Windows, oppure SOSIA_PAROLA)."""
 from __future__ import annotations
 
@@ -17,6 +19,15 @@ from pathlib import Path
 
 from .cassaforte import Cassaforte
 from .sessione import Configurazione, FugaRilevata, Sessione
+
+
+INGLESE = {"pseudonymize": "pseudonimizza", "pseudonymise": "pseudonimizza", "restore": "ripristina", "sessions": "sessioni", "today": "oggi"}
+VALORI = {"all": "tutte", "birth": "nascita", "none": "nessuna", "block": "blocca", "allow": "lascia",
+          "flag": "segnala", "replace": "sostituisci", "keep": "lascia"}
+
+
+def _valore(x: str) -> str:
+    return VALORI.get(x, x)
 
 
 def _config(a) -> Configurazione:
@@ -54,56 +65,57 @@ def _uscite_sicure():
 def principale(argv=None):
     _uscite_sicure()
     p = argparse.ArgumentParser(prog="sosia", description="Scudo locale per i dati personali verso i modelli in cloud.")
-    p.add_argument("--cassaforte", help="cartella delle mappe cifrate (predefinita in %%LOCALAPPDATA%%\\sosia)")
-    p.add_argument("-v", "--verboso", action="store_true")
+    p.add_argument("--cassaforte", "--vault", help="cartella delle mappe cifrate (predefinita in %%LOCALAPPDATA%%\\sosia)")
+    p.add_argument("-v", "--verboso", "--verbose", action="store_true")
     sp = p.add_subparsers(dest="comando", required=True)
 
-    a = sp.add_parser("pseudonimizza", help="sostituisce i dati personali con dati finti coerenti")
+    a = sp.add_parser("pseudonimizza", aliases=["pseudonymize", "pseudonymise"], help="sostituisce i dati personali con dati finti coerenti")
     a.add_argument("file")
-    a.add_argument("-o", "--uscita")
-    a.add_argument("--sessione", help="nome della sessione (riusata se esiste)")
-    a.add_argument("--fuga", action="store_true", help="modalità a prova di fuga: nel dubbio sostituisce")
-    a.add_argument("--aziende", action="store_true", help="sostituisce anche le ragioni sociali")
-    a.add_argument("--sanitari", choices=["segnala", "sostituisci", "lascia"], default="segnala")
+    a.add_argument("-o", "--uscita", "--output")
+    a.add_argument("--sessione", "--session", help="nome della sessione (riusata se esiste)")
+    a.add_argument("--fuga", "--leak-proof", action="store_true", help="modalità a prova di fuga: nel dubbio sostituisce")
+    a.add_argument("--aziende", "--companies", action="store_true", help="sostituisce anche le ragioni sociali")
+    a.add_argument("--sanitari", "--health", type=_valore, choices=["segnala", "sostituisci", "lascia"], default="segnala")
     a.add_argument("--iban-banca", choices=["casuale", "mantieni"], default="casuale")
-    a.add_argument("--date", choices=["tutte", "nascita", "nessuna"], default="tutte",
+    a.add_argument("--date", "--dates", type=_valore, choices=["tutte", "nascita", "nessuna"], default="tutte",
                    help="«nascita»: le date degli atti restano vere (termini legali da calcolare), si spostano solo quelle di nascita")
-    a.add_argument("--scadenza-ore", type=int, default=168)
+    a.add_argument("--scadenza-ore", "--expiry-hours", type=int, default=168)
     a.add_argument("--ner", help="riconoscitore a modello facoltativo: gliner[:cartella] o spacy[:modello]")
-    a.add_argument("--dichiara-oggi", action="store_true", help="dichiara al modello la data di oggi spostata (Δ ricavabile dal fornitore)")
+    a.add_argument("--dichiara-oggi", "--declare-today", action="store_true", help="dichiara al modello la data di oggi spostata (Δ ricavabile dal fornitore)")
 
-    b = sp.add_parser("ripristina", help="rimette i dati veri al posto di quelli finti")
+    b = sp.add_parser("ripristina", aliases=["restore"], help="rimette i dati veri al posto di quelli finti")
     b.add_argument("file")
-    b.add_argument("-o", "--uscita")
-    b.add_argument("--sessione", required=True)
+    b.add_argument("-o", "--uscita", "--output")
+    b.add_argument("--sessione", "--session", required=True)
 
-    c = sp.add_parser("sessioni", help="elenca, pulisce o elimina le sessioni")
-    c.add_argument("--pulisci", action="store_true", help="elimina le sessioni scadute")
-    c.add_argument("--elimina")
+    c = sp.add_parser("sessioni", aliases=["sessions"], help="elenca, pulisce o elimina le sessioni")
+    c.add_argument("--pulisci", "--purge", action="store_true", help="elimina le sessioni scadute")
+    c.add_argument("--elimina", "--delete")
 
-    d = sp.add_parser("oggi", help="istruzioni sulla data di oggi da dare al modello")
-    d.add_argument("--sessione", required=True)
+    d = sp.add_parser("oggi", aliases=["today"], help="istruzioni sulla data di oggi da dare al modello")
+    d.add_argument("--sessione", "--session", required=True)
 
     e = sp.add_parser("proxy", help="proxy locale per le API di Anthropic e OpenAI")
-    e.add_argument("--porta", type=int, default=8787)
-    e.add_argument("--immagini", choices=["blocca", "lascia"], default="blocca")
-    e.add_argument("--altri-percorsi", choices=["blocca", "lascia"], default="blocca",
+    e.add_argument("--porta", "--port", type=int, default=8787)
+    e.add_argument("--immagini", "--images", type=_valore, choices=["blocca", "lascia"], default="blocca")
+    e.add_argument("--altri-percorsi", "--other-endpoints", type=_valore, choices=["blocca", "lascia"], default="blocca",
                    help="richieste con un corpo verso percorsi che lo scudo non conosce (embeddings, batch…): «lascia» le inoltra IN CHIARO")
-    e.add_argument("--fuga", action="store_true")
-    e.add_argument("--aziende", action="store_true")
+    e.add_argument("--fuga", "--leak-proof", action="store_true")
+    e.add_argument("--aziende", "--companies", action="store_true")
     e.add_argument("--senza-nota-oggi", action="store_true", help="non aggiunge alcuna istruzione sulla data di oggi")
-    e.add_argument("--dichiara-oggi", action="store_true", help="dichiara la data di oggi spostata invece dei marcatori")
+    e.add_argument("--dichiara-oggi", "--declare-today", action="store_true", help="dichiara la data di oggi spostata invece dei marcatori")
     e.add_argument("--ner")
-    e.add_argument("--date", choices=["tutte", "nascita", "nessuna"], default="tutte",
+    e.add_argument("--date", "--dates", type=_valore, choices=["tutte", "nascita", "nessuna"], default="tutte",
                    help="«nascita» per agenti che lavorano con date vere (calendari, promemoria): si spostano solo le date di nascita")
     e.add_argument("--ner-sistema", action="store_true", help="usa il modello NER anche sul prompt di sistema (più lento)")
     e.add_argument("--ner-budget", type=int, default=20000, help="caratteri nuovi per richiesta analizzati dal modello NER (circa 1 s ogni 1000)")
-    e.add_argument("--sessione", default="proxy", help="nome della sessione predefinita")
+    e.add_argument("--sessione", "--session", default="proxy", help="nome della sessione predefinita")
     e.add_argument("--anthropic", default="https://api.anthropic.com", help="indirizzo del fornitore Anthropic (prove)")
     e.add_argument("--registro-uscite", help="file in cui annotare il testo (già pseudonimizzato) inviato alla cloud: solo per le prove")
     e.add_argument("--openai", default="https://api.openai.com", help="indirizzo del fornitore OpenAI (prove)")
 
     a_ = p.parse_args(argv)
+    a_.comando = INGLESE.get(a_.comando, a_.comando)
     logging.basicConfig(level=logging.INFO if a_.verboso else logging.WARNING, format="%(levelname)s %(name)s %(message)s")
     cassa = Cassaforte(a_.cassaforte)
 
@@ -128,7 +140,7 @@ def principale(argv=None):
         print(f"File ripristinato: {uscita}")
         print("Ripristini: " + ", ".join(f"{k} {v}" for k, v in sorted(rapporto.conteggi.items())))
         if rapporto.incerti:
-            print(f"ATTENZIONE: {rapporto.incerti} punti incerti non ripristinati: controllare a mano.")
+            print(f"ATTENZIONE: {rapporto.incerti} punti incerti (lasciati com'erano o ripristinati con la lettura più probabile): controllare a mano.")
     elif a_.comando == "sessioni":
         if a_.elimina:
             print("eliminata" if cassa.elimina(a_.elimina) else "non trovata")

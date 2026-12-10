@@ -10,6 +10,7 @@ Principi:
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import logging
 import random
@@ -25,7 +26,7 @@ from . import riconoscitori as R
 from .dati import norm
 from .intervalli import Intervalli
 from .termini import calcola as calcola_termine
-from .date import DataTrovata, convenzione_date, formato_lungo, scegli_delta, sposta, trova_date
+from .date import DataTrovata, convenzione_date, formato_lungo, scegli_delta, sposta, trova_date, RE_SENTENZA
 
 log = logging.getLogger("sosia")
 
@@ -102,6 +103,7 @@ ISTRUZIONI_MARCATORI = (
     "⟦TERMINE:gg/mm/aaaa; +30 giorni⟧ (anche «+6 mesi», «+5 anni», «-20 giorni» a ritroso). Per i termini processuali "
     "italiani aggiungi «; processuale» (proroga se cade di sabato o in un festivo) oppure «; feriale» (proroga e "
     "sospensione feriale di agosto): ⟦TERMINE:gg/mm/aaaa; +6 mesi; feriale⟧. "
+    "Se scrivi una data che non è nel documento, indicala sempre con giorno, mese e anno. "
     "Le annotazioni [età N anni] o [age N] nel documento sono già calcolate rispetto a oggi.")
 RE_MARCATORE = re.compile(r"⟦\s*(?P<tipo>OGGI|ETA|ETÀ|GIORNI|SCADENZA|TERMINE)\s*(?::\s*(?P<arg>[^⟧]{1,70}))?⟧", re.I)
 RE_SEGNAPOSTO = re.compile(r"⟦S\d+⟧")
@@ -287,6 +289,7 @@ class Sessione:
         self.date_finte: list[str] = []           # min e max delle date finte
         self.date_sup: dict[str, str] = {}
         self.date_fidate: set[str] = set()
+        self.finte_note: set[str] = set()         # giorni, mesi e anni finti nati dai documenti («2023-07-17», «2023-07», «2023»)
         self.segnaposti: dict[str, str] = {}   # «⟦S3⟧» -> testo vero (pezzi che con un finto non tornerebbero identici)
         self._n_segnaposto = 0
         self.iniziali: dict[str, str] = {}        # "cognome reale|lettera vera" -> lettera finta        # forma finta -> forma originale («1° ottobre», «03/10»)
@@ -772,6 +775,15 @@ class Sessione:
         # Un numero che è una data valida non è un telefono (salvo indizio esplicito «tel.»).
         schemi = [s for s in schemi if not ((s.tipo == "TELEFONO" and s.confidenza < 0.95 or s.confidenza <= 0.5) and
                                             any(d.inizio < s.fine and s.inizio < d.fine for d in span_date))]
+        # «DTSTART:20250310», «20250310_atto»: data, non codice (indirizzi web ed email restano interi)
+        tecniche = [x for x in span_date if x.meta["data"].speciale.get("tipo") in ("tecnica", "codice")]
+        for x in tecniche:
+            for s in [s for s in schemi if x.inizio < s.fine and s.inizio < x.fine and s.tipo not in ("URL", "EMAIL")]:
+                resto = testo[s.inizio:x.inizio] + testo[x.fine:s.fine]
+                if re.search(r"\d", re.sub(r"^T\d{4,6}Z?$", "", resto)):  # la data è un pezzo di un codice: si sostituisce il codice
+                    span_date = [y for y in span_date if y is not x]
+                else:
+                    schemi.remove(s)
         prelim = schemi + span_date + [R.Span(p.inizio, p.fine, "PERSONA", testo[p.inizio:p.fine], p.confidenza,
                                               {"cand": p}) for p in persone]
         scelti = R.arbitra(prelim)
@@ -1024,8 +1036,10 @@ class Sessione:
                 if d.speciale.get("tipo") or d.granularita == "giorno_senza_anno":
                     self.date_fidate.add(nuovo)  # forma speciale («3 u.s.», «dal 3»): si torna solo dalla forma salvata
             finta = (d.data + dt.timedelta(days=self.delta)).isoformat()
+            self._annota_finta(d, d.data + dt.timedelta(days=self.delta))
             self.date_finte = [min(self.date_finte + [finta]), max(self.date_finte + [finta])]
             if (self.config.eta_locale and not self.config.dichiara_oggi and not self._solo_nascita and d.granularita == "giorno"
+                    and d.speciale.get("tipo") not in ("tecnica", "codice")
                     and RE_CONTESTO_NASCITA.search(testo[max(0, d.inizio - 40):d.inizio])):
                 anni = _anni_compiuti(d.data, dt.date.today())
                 if 0 <= anni < 125:
@@ -1549,8 +1563,17 @@ class Sessione:
                 continue
             if d.data.isoformat() in self.date_ferme and d.granularita == "giorno":
                 continue
+            if (d.granularita == "giorno" and d.testo not in self.date_sup and RE_SENTENZA.search(testo[max(0, d.inizio - 90):d.inizio])
+                    and d.data.isoformat() not in self.finte_note):
+                incerti.append({"testo": d.testo, "inizio": d.inizio, "fine": d.fine,
+                                "motivo": "sentenza citata dal modello, assente dai documenti: data lasciata com'è, da verificare"})
+                continue
             if d.granularita == "mese":
+                finto = d
                 d = self._mese_inverso(d)
+                d = self._incompleta(finto, d, incerti)
+            elif d.granularita in ("anno", "giorno_senza_anno"):
+                d = self._incompleta(d, d, incerti)
             nuovo = self.date_sup.get(d.testo)
             if nuovo is None or (d.testo not in self.date_fidate and d.granularita != "giorno_senza_anno"
                                  and not d.speciale.get("tipo") and not self._stessa_data(nuovo, d, -self.delta)):
@@ -1558,9 +1581,38 @@ class Sessione:
             out.append(R.Span(d.inizio, d.fine, "DATA", d.testo, 1.0, {"nuovo": nuovo}))
         return out
 
+    def _annota_finta(self, d, finta: dt.date):
+        n = {"giorno": 10, "mese": 7, "anno": 4}.get(d.granularita)
+        if n:
+            self.finte_note.add(finta.isoformat()[:n])
+
+    def _incompleta(self, finto, d, incerti: list):
+        """Mese, anno o giorno senza anno scritti dal modello. Un mese finto copre giorni di due mesi veri: se nei documenti
+        c'è una data di quel mese vale il suo, altrimenti si dà la lettura più probabile con un avviso."""
+        if d.speciale.get("tipo") or d.testo in self.date_sup:
+            return d
+        f, gran = finto.data, d.granularita
+        giorni = [dt.date.fromisoformat(x) for x in self.finte_note if len(x) == 10]
+        uguale = {"mese": lambda x: (x.year, x.month) == (f.year, f.month), "anno": lambda x: x.year == f.year,
+                  "giorno_senza_anno": lambda x: (x.month, x.day) == (f.month, f.day)}[gran]
+        veri = {x - dt.timedelta(days=self.delta) for x in giorni if uguale(x)}
+        chiave = {"mese": lambda x: (x.year, x.month), "anno": lambda x: x.year, "giorno_senza_anno": lambda x: (x.month, x.day)}[gran]
+        letture = {chiave(x) for x in veri}
+        scritto = gran != "giorno_senza_anno" and f.isoformat()[:7 if gran == "mese" else 4] in self.finte_note
+        if scritto:  # il mese o l'anno è scritto così anche nei documenti, in un'altra forma
+            letture.add(chiave(d.data - dt.timedelta(days=self.delta)))
+        if len(letture) == 1 and not scritto:
+            vero = min(veri)
+            d = copy.copy(d)
+            d.data = (vero if gran == "giorno_senza_anno" else vero.replace(day=15) if gran == "mese"
+                      else dt.date(vero.year, 7, 1)) + dt.timedelta(days=self.delta)
+        elif len(letture) != 1:
+            incerti.append({"testo": d.testo, "inizio": d.inizio, "fine": d.fine,
+                            "motivo": "data incompleta scritta dal modello: ripristinata con la lettura più probabile, da verificare"})
+        return d
+
     def _mese_inverso(self, d):
         """Il mese vero è quello che, spostato in avanti, dà il mese finto (il calcolo diretto può sbagliare di uno)."""
-        import copy
         for k in (0, -1, 1):
             base = d.data - dt.timedelta(days=self.delta)
             y, m = base.year, base.month + k
@@ -1642,7 +1694,7 @@ class Sessione:
                 "oggi_reale": self.oggi_reale.isoformat(), "config": asdict(self.config), "unita": self.unita,
                 "persone": self.persone, "valori": self.valori, "civici": self.civici, "cap": self.cap,
                 "date_ferme": sorted(self.date_ferme), "date_finte": self.date_finte,
-                "date_sup": self.date_sup, "date_fidate": sorted(self.date_fidate), "segnaposti": self.segnaposti, "iniziali": self.iniziali, "convenzione": self.convenzione, "inglese": self.inglese, "lingua": self._lingua}
+                "date_sup": self.date_sup, "date_fidate": sorted(self.date_fidate), "finte_note": sorted(self.finte_note), "segnaposti": self.segnaposti, "iniziali": self.iniziali, "convenzione": self.convenzione, "inglese": self.inglese, "lingua": self._lingua}
 
     @classmethod
     def da_dizionario(cls, d: dict, ner=None) -> "Sessione":
@@ -1653,6 +1705,12 @@ class Sessione:
         s.date_ferme, s.date_finte = set(d["date_ferme"]), d["date_finte"]
         s.date_sup = d.get("date_sup", {})
         s.date_fidate = set(d.get("date_fidate", []))
+        if "finte_note" in d:
+            s.finte_note = set(d["finte_note"])
+        else:  # sessione salvata da una versione precedente
+            for forma in s.date_sup:
+                for x in trova_date(forma, None, False, d.get("convenzione", "DMY")):
+                    s._annota_finta(x, x.data)
         s.segnaposti = d.get("segnaposti", {})
         s._n_segnaposto = len(s.segnaposti) + 1000
         s.iniziali = d.get("iniziali", {})
@@ -1833,3 +1891,12 @@ class RipristinoFlusso:
         self.ctx = (self.ctx + self.buf)[-160:]
         self.buf = ""
         return "".join(out)
+
+
+# Nomi inglesi: gli stessi metodi e campi.
+Sessione.pseudonymize, Sessione.restore = Sessione.pseudonimizza, Sessione.ripristina
+Sessione.stream, Sessione.instructions = Sessione.flusso, Sessione.istruzioni_oggi
+RipristinoFlusso.write, RipristinoFlusso.close = RipristinoFlusso.scrivi, RipristinoFlusso.chiudi
+Esito.text = property(lambda e: e.testo)
+Esito.uncertain = property(lambda e: e.incerti)
+Esito.warnings = property(lambda e: e.avvisi)

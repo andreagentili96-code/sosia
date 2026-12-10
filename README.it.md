@@ -101,7 +101,7 @@ from sosia import Sessione
 s = Sessione()                                  # una sessione = una mappa coerente
 finto = s.pseudonimizza(documento)              # finto.testo va alla cloud
 risposta = chiama_il_tuo_llm(finto.testo, system=s.istruzioni_oggi())
-vero = s.ripristina(risposta)                   # vero.testo; vero.incerti = punti non ripristinati con certezza
+vero = s.ripristina(risposta)                   # vero.testo; vero.incerti = punti da controllare a mano
 
 f = s.flusso()                                  # ripristino in streaming
 for pezzo in stream:
@@ -130,7 +130,7 @@ Il proxy ascolta solo su 127.0.0.1 e rifiuta gli `Origin` dei browser e gli `Hos
 per default (`--immagini lascia` le fa passare senza protezione); i PDF in base64 diventano testo pseudonimizzato.
 `--date nascita` sposta solo le date di nascita, per gli agenti che lavorano con calendari veri. Anche i campi sconosciuti
 vengono pseudonimizzati; le richieste con un corpo verso percorsi che Sosia non conosce (embeddings, batch, file…) sono
-bloccate (`--altri-percorsi lascia` le inoltra **in chiaro**). Altro in
+bloccate (`--altri-percorsi lascia` le inoltra **in chiaro**). `X-Sosia-Incerti` conta i punti della risposta da controllare a mano (in streaming: nel registro). Altro in
 [examples/](examples/).
 
 ### Riga di comando e file
@@ -209,7 +209,7 @@ In breve:
 - La piattaforma di riferimento è Windows; Linux e macOS usano la cassaforte scrypt e sono meno provati.
 
 Prossimi passi: luoghi rari (nomi di case e fattorie britanniche, toponimi gallesi e gaelici, indirizzi rurali
-americani), altre espressioni di data, un pacchetto su PyPI, nomi inglesi per l'API, integrazioni con Presidio e
+americani), altre espressioni di data, un pacchetto su PyPI (`sosia-pii`), integrazioni con Presidio e
 LiteLLM, altre lingue. Note di progetto: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Casi d'uso

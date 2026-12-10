@@ -14,14 +14,24 @@ All notable changes to this project are documented here. Format based on
 - Proxy: an OpenAI key sent to endpoints such as `/v1/models` or `/v1/embeddings` was forwarded to Anthropic.
 - Proxy: `Origin` was compared by prefix (`http://localhost.evil.example` passed); screenshots in `computer_call_output` were
   not blocked.
+- Real dates in file names, paths and compact form (`deed_2025-03-10.docx`, `20250310_deed`) left in clear, revealing the shift.
 
 ### Added
 - `⟦TERMINE:…⟧` marker: deadlines in days, months or years computed locally on the real calendar, with Italian holidays and
   the August court recess. `--date` also for `sosia pseudonimizza`.
+- English names for commands, options and the main Python API; the Italian ones keep working.
+- Proxy: `X-Sosia-Incerti` header (log when streaming) with the number of uncertain spots in the answer.
+
+### Changed
+- The distribution is now called `sosia-pii` (`sosia` is taken on PyPI); import and command are still `sosia`.
 
 ### Fixed
 - Dates such as "3 (tre) maggio 2021 (duemilaventuno)", "3 maggio dell'anno 2021", "03 / 05 / 2021" and "in data 03 05 2021"
   broke the timeline; future dates computed by the model more than two years ahead came back fake.
+- New dates written by the model in calendars, file names, code and spreadsheets came back fake. A month, a year or a day
+  without a year now follows the matching date in the documents, or is reported as uncertain.
+- "18 u.s.", "15 corr.", "30 p.v." are read from the date of the document, never from a birth date; more law references stay
+  untouched; judgments quoted by the model keep their date. Timeline on the 400 development documents: 94.6% → 95.2%.
 - Proxy: custom tool calls and MCP arguments are restored, streaming included; invalid JSON and an unreachable provider give
   clear 400/502 errors.
 

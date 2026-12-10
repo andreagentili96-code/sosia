@@ -5,12 +5,14 @@ Uso minimo:
     s = Sessione()
     finto = s.pseudonimizza(testo).testo      # va alla cloud
     vero = s.ripristina(risposta).testo        # torna all'utente
+
+In English: Session, Config, pseudonymize, restore (the same objects, with English names).
 """
 from .sessione import Configurazione, Esito, FugaRilevata, RipristinoFlusso, Sessione, SessioneScaduta
 
 __version__ = "0.6.0"
 __all__ = ["Sessione", "Configurazione", "Esito", "RipristinoFlusso", "FugaRilevata", "SessioneScaduta",
-           "pseudonimizza", "ripristina"]
+           "pseudonimizza", "ripristina", "Session", "Config", "Result", "pseudonymize", "restore"]
 
 
 def pseudonimizza(testo: str, sessione: Sessione | None = None) -> tuple[str, Sessione]:
@@ -20,3 +22,7 @@ def pseudonimizza(testo: str, sessione: Sessione | None = None) -> tuple[str, Se
 
 def ripristina(testo: str, sessione: Sessione) -> str:
     return sessione.ripristina(testo).testo
+
+
+Session, Config, Result = Sessione, Configurazione, Esito
+pseudonymize, restore = pseudonimizza, ripristina

@@ -94,14 +94,17 @@ the sense of Article 4 GDPR: whoever holds the map can get back to the real data
   `--date nascita` (real dates kept, and therefore visible to the provider) and always check them by hand.
 - **Month or year alone.** "March 2021" or "in 2019" have no day: after the shift they can fall one month or one year off
   from a full date in the same document. They come back exact.
-- **Case law quoted by the model.** A real judgment date the model adds on its own, inside the session window, is shifted
-  as if it were fake. Check every citation.
+- **Case law quoted by the model.** A judgment the model adds on its own ("Cass. civ. 12 marzo 2024, n. 6587") keeps its date
+  and is reported; citations in other forms or languages can still be shifted. Check every citation.
 - **Distant dates.** Future dates up to 40 years ahead are restored (limitation periods, mortgages).
   Dates more than two years before the earliest fake date are not touched: a historical
   date quoted by the model stays right, but a very distant fake date computed by the model would stay fake (reported).
 - **Collisions.** A text from outside the session that happens to contain an alias is "restored" by mistake. Sosia
   warns when an alias already appears in the original text.
-- **Month and year without a day** computed by the model come back to the most likely correct month.
+- **New dates written by the model.** Complete dates come back exact in every common form, including file names
+  (`deed_2025-03-10.docx`), calendars (`DTSTART:20250310`), code and spreadsheets (`date(2025, 3, 10)`). A month, a year or a
+  day without a year takes the value of a matching date in the documents; otherwise it comes back with the most likely
+  reading, possibly off by one, and is reported as uncertain. The instructions ask the model for complete dates.
 
 ## Local security
 

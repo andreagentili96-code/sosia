@@ -191,3 +191,22 @@ def test_strumento_mcp_in_streaming_conserva_gli_argomenti():
     r, _ = _manda("/v1/messages", {"model": "x", "stream": True, "messages": [{"role": "user", "content": T}]}, risposta=eco)
     ev = [json.loads(x[5:]) for x in r.text.splitlines() if x.startswith("data:")]
     assert json.loads(ev[1]["delta"]["partial_json"]) == {"q": T}
+
+
+def _blocchi_sse(testo):
+    ev = [{"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+          {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": testo}},
+          {"type": "content_block_stop", "index": 0}, {"type": "message_stop"}]
+    return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                          content="".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in ev).encode())
+
+
+@pytest.mark.parametrize("frase,attesi", (("Si paga nel mese di luglio 2024.", 1), ("Va bene.", 0)))
+def test_punti_incerti_della_risposta_segnalati(frase, attesi, caplog):
+    corpo = {"model": "x", "max_tokens": 5, "messages": [{"role": "user", "content": "Sentenza del 10/03/2025."}]}
+    r, _ = _manda("/v1/messages", corpo, {"type": "message", "role": "assistant", "content": [{"type": "text", "text": frase}]})
+    assert r.headers["x-sosia-incerti"] == str(attesi)
+    caplog.clear()
+    _manda("/v1/messages", {**corpo, "stream": True}, _blocchi_sse(frase))
+    righe = [x.getMessage() for x in caplog.records if x.name.startswith("sosia")]
+    assert len(righe) == attesi and "luglio" not in " ".join(righe)  # nel registro solo il numero, mai il contenuto

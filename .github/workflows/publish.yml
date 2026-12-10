@@ -30,6 +30,8 @@ jobs:
 
   publish:
     needs: build
+    # Set the repository variable PYPI_READY to "true" once the trusted publisher exists on PyPI.
+    if: vars.PYPI_READY == 'true'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

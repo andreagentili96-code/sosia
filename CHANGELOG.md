@@ -21,6 +21,7 @@ All notable changes to this project are documented here. Format based on
 ### Added
 - `⟦TERMINE:…⟧` marker: deadlines in days, months or years computed locally on the real calendar, with Italian holidays and
   the August court recess. `--date` also for `sosia pseudonimizza`.
+- `scripts/installa-windows.ps1`: one-line install and update on Windows, "Send to" menu for files, `claude-sosia` command.
 - English names for commands, options and the main Python API; the Italian ones keep working.
 - Proxy: `X-Sosia-Incerti` header (log when streaming) with the number of uncertain spots in the answer.
 

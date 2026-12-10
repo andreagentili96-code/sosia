@@ -76,6 +76,22 @@ Where others are ahead: Presidio, Limina and Tonic handle OCR, images and many m
 35 languages for clinical text; Presidio and LiteLLM are mature and widely deployed. Sosia's niche is high-fidelity,
 reversible surrogates for Italian and English documents in front of LLM APIs.
 
+## Install on Windows
+
+From PowerShell, no administrator rights and no Python needed:
+
+```powershell
+irm https://raw.githubusercontent.com/andreagentili96-code/sosia/main/scripts/installa-windows.ps1 | iex
+```
+
+- **Files:** right click › *Send to* › **Sosia - nascondi i dati** (hide the data) writes a `.finto` copy for the LLM; use
+  **Sosia - rimetti i dati** (put the data back) on the saved answer. The map stays encrypted on that PC for 30 days: restore
+  with the same PC and user that hid the data.
+- **Claude Code:** run `claude-sosia` instead of `claude`. If the local proxy does not start, Claude is not launched.
+
+The same command updates Sosia. It installs the rules only, without the optional GLiNER model: always check the `.finto`
+copy before sending it.
+
 ## Quickstart
 
 ```bash

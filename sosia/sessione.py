@@ -142,6 +142,9 @@ class Configurazione:
     dichiara_oggi: bool = False           # True: dice al modello la «data di oggi» spostata (Δ ricavabile dal fornitore)
     ner_modo: str = "pieno"               # «pieno»: modello su tutto il testo; «auto»: solo dove servono (proxy)
     eta_locale: bool = True               # accanto alle date di nascita: «⟦età N anni⟧» calcolata sul PC
+    # Denominazioni che non vanno mai sostituite né spezzate («Villa dei Fiori»: una struttura, non il sig. Villa),
+    # senza distinzione fra maiuscole e minuscole. Si salvano con la sessione.
+    intoccabili: tuple[str, ...] = ()
 
 
 @dataclass
@@ -583,6 +586,11 @@ class Sessione:
         self._impronte: dict = {}          # ultimi testi «piegati» (solo in memoria)
         self._cache_stessa_data: dict = {}  # esiti di _stessa_data (solo in memoria)
         self._inversi: dict = {}           # vedi _inverso (solo in memoria)
+        self.config.intoccabili = tuple(x for x in (self.config.intoccabili or ()) if x and x.strip())
+        voci = sorted({re.sub(r"\s+", " ", x.strip()) for x in self.config.intoccabili}, key=len, reverse=True)
+        self._rx_intoccabili = re.compile(r"(?<![\w])(?:" + "|".join(r"\s+".join(re.escape(w) for w in x.split()) for x in voci)
+                                          + r")(?![\w])", re.I) if voci else None
+        self._minuscole_doc = None         # parole minuscole del documento in corso (solo in memoria)
         self._esauriti: set = set()        # elenchi di finti già trovati pieni (solo in memoria): si va subito alla riserva
         self.convenzione = "DMY"   # date numeriche: «DMY» (Italia, Regno Unito) o «MDY» (Stati Uniti); serve al ripristino
         self.inglese = False       # la sessione ha visto testi in inglese: il ripristino cerca anche gli schemi US/UK
@@ -1052,6 +1060,7 @@ class Sessione:
         self._modo = self.config.modalita
         if self.config.fuga_sensibili and self._modo != "fuga" and R.testo_sensibile(testo[:30000]):
             self._modo = "fuga"  # referti, cartelle, atti, sentenze: nel dubbio si sostituisce
+        self._minuscole_doc = R.parole_minuscole(testo) if self._modo == "fuga" else None
         if len(testo) > 6000:  # testi lunghi (prompt di sistema, contesto, PDF): si analizzano solo i blocchi che servono
             e = self._a_blocchi(testo, usa_ner, ner_massimo)
             if len(self._cache_esiti) > 4096:
@@ -1172,7 +1181,17 @@ class Sessione:
             schemi += R.trova_aziende(testo)
         if not cfg.citta:
             schemi = [s for s in schemi if s.tipo not in ("CITTA", "CAP_CITTA")]
-        persone = R.candidati_persone(testo, modo)
+        persone = R.candidati_persone(testo, modo, self._minuscole_doc if modo == "fuga" else None)
+        # «nato a Nocera Inferiore», «Tribunale di Salerno»: una parola presa per cognome solo perché maiuscola o perché
+        # è anche un cognome, dentro un luogo riconosciuto come tale, è un pezzo del luogo
+        luoghi = [(x.inizio, x.fine) for x in schemi if x.tipo in ("CITTA", "CAP_CITTA", "UFFICIO") and x.confidenza >= 0.75]
+        if luoghi:
+            persone = [x for x in persone if not (x.fonte in ("fuga", "cognome") and any(a <= x.inizio and x.fine <= b for a, b in luoghi))]
+        fermi = self._fermi(testo)
+        if fermi:  # denominazioni intoccabili: nessun dato, nessuna persona e nessun valore noto le tocca
+            schemi = [x for x in schemi if not any(a < x.fine and x.inizio < b for a, b in fermi)]
+            persone = [x for x in persone if not any(a < x.fine and x.inizio < b for a, b in fermi)]
+            schemi += [R.Span(a, b, "FERMO", testo[a:b]) for a, b in fermi]
         if self.ner is not None and usa_ner and ignote is not None:
             # modalità «auto»: il modello solo sulle frasi con parole sconosciute che le regole non hanno già coperto
             coperti = [(x.inizio, x.fine) for x in schemi] + [(x.inizio, x.fine) for x in persone]
@@ -1273,6 +1292,9 @@ class Sessione:
         for s in scelti:
             if s.tipo in ("CITTA", "CAP_CITTA"):
                 self._prepara_citta(testo, s)
+            elif s.tipo == "UFFICIO":
+                for a, b in s.meta["citta"]:
+                    self._citta(testo[a:b])
         for s in scelti:
             if s.tipo == "PERSONA":
                 continue
@@ -1287,13 +1309,13 @@ class Sessione:
         out, cur, sostituzioni, conteggi = [], 0, [], {}
         for s in finali:
             nuovo = s.meta["nuovo"]
-            if nuovo is None:
+            if nuovo is None or (s.tipo == "UFFICIO" and nuovo == s.testo):  # ufficio senza città: resta com'è
                 continue
             out.append(testo[cur:s.inizio])
             out.append(nuovo)
             cur = s.fine
             sostituzioni.append((s.inizio, s.fine, nuovo, s.tipo))
-            t = "PERSONA" if s.tipo in ("NOME", "COGNOME", "INIZIALE") else s.tipo
+            t = "PERSONA" if s.tipo in ("NOME", "COGNOME", "INIZIALE") else "CITTA" if s.tipo == "UFFICIO" else s.tipo
             conteggi[t] = conteggi.get(t, 0) + 1
             if s.tipo in ("NOME", "COGNOME", "INIZIALE"):
                 dettagli.append((s.tipo, s.testo, nuovo))
@@ -1531,8 +1553,18 @@ class Sessione:
             f = self._valore("TELEFONO", v, lambda: G.finto_telefono(rng, naz))["f"]
             cifre = re.sub(r"\D", "", v)
             return G.stampo(v, cifre[: len(cifre) - len(naz)] + f)
+        if t == "EMAIL" and s.meta.get("rotta"):  # «nome.cognome @pec.it»: si ricompone; il ritorno esatto lo dà un segnaposto
+            v = re.sub(r"[ \t]?[(\[][ \t]?at[ \t]?[)\]][ \t]?", "@", re.sub(r"-\n", "", v))
+            return self._finto_email(re.sub(r"\s+", "", v).replace(",", "."))
         if t == "EMAIL":
             return self._finto_email(v)
+        if t == "UFFICIO":  # il nome dell'ufficio resta; la città ha il finto che ha come città in ogni altra forma
+            pezzi, cur = [], s.inizio
+            for a, b in s.meta["citta"]:
+                cv = self._citta(testo[a:b])
+                pezzi += [testo[cur:a], self._forma_finta(cv, testo[a:b], cv["f"], False)]
+                cur = b
+            return "".join(pezzi) + testo[cur:s.fine]
         if t == "URL":
             return self._finto_url(v)
         if t == "IP":
@@ -1669,12 +1701,20 @@ class Sessione:
         rx = re.compile(r"(?<![\w@.])(?:" + _alternanza(parti, ind.rango_noti) + r")(?![\w])", re.I)
         return rx, indice, candidate
 
+    def _fermi(self, testo: str) -> list:
+        """Intervalli del testo occupati dalle denominazioni intoccabili della configurazione."""
+        rx = self._rx_intoccabili
+        return [(m.start(), m.end()) for m in rx.finditer(testo)] if rx is not None else []
+
     def _occorrenze_note(self, testo: str) -> list:
         rx, indice, candidate = self._schema_noti(testo)
         out = []
+        fermi = self._fermi(testo) if rx is not None else []
         for m in (rx.finditer(testo) if rx is not None else ()):
             tipo, k = indice[m.lastgroup]
             w = m.group(0)
+            if fermi and any(a < m.end() and m.start() < b for a, b in fermi):
+                continue
             if tipo in ("NOME", "COGNOME", "CITTA", "VIA", "AZIENDA") and w.islower():
                 if not (tipo in ("NOME", "COGNOME") and self.unita[k].get("min")):
                     continue
@@ -1685,6 +1725,9 @@ class Sessione:
             prec = R._precedente(testo, m.start()) if tipo in ("NOME", "COGNOME") else ""
             if prec in _SANTI and self.config.modalita != "fuga" and not (prec == "s." and tipo == "COGNOME"):  # «S. Rossi» è un'iniziale
                 continue
+            if (tipo == "COGNOME" and k in dati.COGNOMI_PAROLA and R._denominazione(testo, m.end())
+                    and not R.RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()])):
+                continue  # «Villa dei Fiori» resta una struttura anche se la sessione conosce un sig. Villa
             if tipo in ("NOME", "COGNOME"):
                 nuovo = self._forma_finta(self.unita[k], w, self.unita[k]["f"], True)
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": nuovo}))

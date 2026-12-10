@@ -292,6 +292,37 @@ NOMI_UFF = {norm(r) for r in _righe_diz("wikidata_nomi_it.txt")} - _GREZZE_IT - 
 COGNOMI_UFF = {norm(r) for r in _righe_diz("wikidata_cognomi_it.txt")} - _GREZZE_IT - LUOGHI_IT - COMUNI_UFF
 NON_NOMI |= {norm(x) for x in "Fg Part Sub Sez Foglio Particella Particelle Mappale Mappali Subalterno Sezione Categoria Classe Vani Rendita".split()}
 
+# Lessico giuridico e amministrativo: parole e sigle che negli atti compaiono in maiuscolo o a inizio frase («SENTENZA»,
+# «Rigetta l'appello», «LA CTU», «Cassazione», «D.lgs.») e che il dizionario delle parole comuni non ha. Non sono nomi
+# di persona per il solo fatto di essere maiuscole o di seguire «contro», «grazie», un'etichetta; con un titolo o un
+# nome di battesimo accanto valgono le regole di sempre («il dott. Cassazione» resta una persona). Le sigle tutte
+# maiuscole non sono mai nomi. I cognomi veri degli elenchi curati («Conti», «Costa») ne restano fuori.
+LESSICO_GIURIDICO = """CTU CTP PEC OCR TAR RG RGNR RGL RGE PQM PM GIP GUP GOT GOP CDA GDP UNEP PCT SICID DLGS LGS DL DPR DPCM DM
+CPC CPP CC CP TUB TUF TUIR TUEL CCNL RSA RSU DURC TFR IRPEF IRAP IRES IMU ISEE SSN SSR ASP AUSL AOU ASL ASST ATS INPS INAIL
+MEF CSM CNF COA ANAC AGCOM GDPR CEDU CGUE UE PA PEO SPID CIE CUP CIG DRG LEA URP SUAP SDI
+Cassazione Appello Assise Rigetto Accoglimento Svolgimento Processo Motivi Motivazione Decisione Fatto Diritto
+Conclusioni Dispositivo Massima Comparsa Memoria Memorie Istanza Reclamo Opposizione Precetto Pignoramento Notifica
+Notificazione Deposito Cancelleria Cancelliere Collegio Consigliere Relatore Estensore Giudizio Gravame Impugnazione
+Controricorso Controricorrente Appellante Appellato Appellata Opponente Opposto Opposta Intimato Intimata Reclamante
+Istante Esecutato Creditore Debitore Interveniente Difensore Domiciliatario Lite Causa Domanda Eccezione Prova
+Testimonianza Perizia Consulenza Relazione Nomina Giuramento Rinvio Trattazione Discussione Precisazione Riserva
+Scioglimento Liquidazione Spese Compensi Onorari Condanna Soccombenza Interessi Rivalutazione Risarcimento Danno Danni
+Inadempimento Risoluzione Recesso Licenziamento Reintegrazione Retribuzione Contributi Accreditamento Convenzione
+Tariffa Budget Tetto Spesa Prestazioni Fattura Fatture Bilancio Suprema Costituzionale Giustizia Sorveglianza Riesame
+Minorenni Fallimentare Civile Penale Amministrativo Amministrativa Tributaria Tributario Commissione Camera Consiglio
+Collegiale Monocratico Onorario Istruttore Esecuzione Fallimento Curatore Curatela Commissario Liquidatore Struttura
+Direzione Casa Cura Rigetta Accoglie Respinge Dichiara Compensa Conferma Riforma Annulla Cassa Rinvia Liquida Dispone
+Ordina Manda Fissa Assegna Autorizza Revoca Sospende Ingiunge Rileva Osserva Ritiene Considera Rilevato Ritenuto
+Visto Vista Visti Viste Letto Letti Lette Letta Sentito Sentiti Sentita Sentite Udito Uditi Esaminati Esaminato Atteso
+Conclude Chiede Deduce Eccepisce Contesta Espone Impugna Propone Deposita Insiste Cosa Cose Finita Decisa Deciso
+Così Qualora Laddove Pertanto Tuttavia Inoltre Infine Invero Orbene Ebbene Peraltro Nondimeno Sicché Ovvero Nonché""".split()
+LESSICO_NON_NOMI = frozenset({norm(x) for x in LESSICO_GIURIDICO} - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F})
+NON_NOMI |= {norm(x) for x in LESSICO_GIURIDICO if x.isupper()} & LESSICO_NON_NOMI
+# Le regioni non sono dati personali: dopo «T.A.R.» o «Regione» restano come sono.
+REGIONI = {norm(x) for x in """Abruzzo|Basilicata|Calabria|Campania|Emilia-Romagna|Emilia Romagna|Friuli-Venezia Giulia|
+Friuli Venezia Giulia|Lazio|Liguria|Lombardia|Marche|Molise|Piemonte|Puglia|Sardegna|Sicilia|Toscana|Trentino-Alto Adige|
+Trentino Alto Adige|Umbria|Valle d'Aosta|Veneto""".replace("\n", "").split("|")}
+
 
 # ------------------------------------------------------------------ riserva di alias (sessioni con migliaia di persone)
 @functools.lru_cache(maxsize=None)

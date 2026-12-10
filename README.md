@@ -121,6 +121,18 @@ for chunk in stream:
 print(f.close())
 ```
 
+Names that must never be touched (your own organisation, a public body) go in the configuration: they stay as they are,
+whole, in any letter case, and are saved with the session.
+
+```python
+from sosia import Configurazione, Sessione
+
+s = Sessione(Configurazione(intoccabili=("Villa dei Fiori", "Casa di Cura Villa dei Fiori S.r.l.")))
+```
+
+Italian courts and public bodies ("Tribunale di …", "Corte d'Appello di …", "T.A.R. … - …", "ASL …") keep their name;
+the city is replaced as a city, with the same alias in every form ("TRIBUNALE DI …", "Trib. …", "C.d.A. …").
+
 ### Proxy (Anthropic and OpenAI SDKs, CLI agents)
 
 ```bash

@@ -103,7 +103,9 @@ ISTRUZIONI_MARCATORI = (
     "Se devi calcolare la scadenza di un termine che parte da una data (giorni, mesi o anni) non fare tu il conto: scrivi "
     "⟦TERMINE:gg/mm/aaaa; +30 giorni⟧ (anche «+6 mesi», «+5 anni», «-20 giorni» a ritroso). Per i termini processuali "
     "italiani aggiungi «; processuale» (proroga se cade di sabato o in un festivo) oppure «; feriale» (proroga e "
-    "sospensione feriale di agosto): ⟦TERMINE:gg/mm/aaaa; +6 mesi; feriale⟧. "
+    "sospensione feriale di agosto): ⟦TERMINE:gg/mm/aaaa; +6 mesi; feriale⟧. Le date del documento sono spostate: se la materia "
+    "è soggetta alla sospensione usa sempre «feriale», anche se il termine non sembra toccare agosto, e non spiegare il conto mese "
+    "per mese. Per dire se quel termine è scaduto: ⟦SCADENZA:gg/mm/aaaa; +6 mesi; feriale⟧. "
     "Se scrivi una data che non è nel documento, indicala sempre con giorno, mese e anno. "
     "Le annotazioni [età N anni] o [age N] nel documento sono già calcolate rispetto a oggi.")
 RE_MARCATORE = re.compile(r"⟦\s*(?P<tipo>OGGI|ETA|ETÀ|GIORNI|SCADENZA|TERMINE)\s*(?::\s*(?P<arg>[^⟧]{1,70}))?⟧", re.I)
@@ -1312,7 +1314,8 @@ class Sessione:
             if getattr(d, "ferma", False):
                 return None
             if d.normativa:
-                self.date_ferme.add(d.data.isoformat())
+                if d.granularita not in ("mese_solo", "giorno_senza_anno"):
+                    self.date_ferme.add(d.data.isoformat())
                 return None
             nuovo = sposta(d, testo, self.delta, self._lingua != "it")
             if self.date_sup.get(nuovo, d.testo) != d.testo:  # «2/10/2025» e «02/10/2025» non devono dare la stessa forma finta
@@ -1771,13 +1774,23 @@ class Sessione:
                                 "motivo": "calcolo rispetto a oggi senza una data leggibile: lasciato com'è"})
                 continue
             vera = date[0].data - dt.timedelta(days=self.delta)
-            if tipo == "TERMINE":
-                fine = calcola_termine(vera, m.group("arg").partition(";")[2])
+            termine, nota = m.group("arg").partition(";")[2], ""
+            if tipo == "TERMINE" or termine.strip():  # anche ⟦SCADENZA:…; +6 mesi; feriale⟧: si conta dalla fine del termine
+                fine = calcola_termine(vera, termine)
                 if fine is None:
                     incerti.append({"testo": m.group(0), "inizio": m.start(), "fine": m.end(),
                                     "motivo": "termine illeggibile o con un conteggio discusso: da calcolare a mano"})
                     continue
-                risultato = fine.strftime("%d/%m/%Y")
+                # Sulle date spostate il modello non vede se il termine attraversa agosto: si mostrano tutte e due le scadenze.
+                if re.search(r"(?i)processuale", termine):
+                    altra = calcola_termine(vera, re.sub(r"(?i)processuale", "feriale", termine))
+                    if altra != fine:
+                        nota = f" (con la sospensione feriale: {altra:%d/%m/%Y})" if altra else " (la sospensione feriale può cambiarla)"
+                        incerti.append({"testo": m.group(0), "inizio": m.start(), "fine": m.end(),
+                                        "motivo": "il termine attraversa la sospensione feriale: verificare se si applica"})
+                vera = fine
+            if tipo == "TERMINE":
+                risultato = vera.strftime("%d/%m/%Y")
             elif tipo == "ETA":
                 n = _anni_compiuti(vera, oggi)
                 risultato = f"{n} ann{'o' if n == 1 else 'i'}"
@@ -1788,7 +1801,7 @@ class Sessione:
                 else:
                     risultato = ("scade oggi" if g == 0 else f"non ancora scaduto (mancano {g} giorn{'o' if g == 1 else 'i'})"
                                  if g > 0 else f"scaduto da {-g} giorn{'o' if g == -1 else 'i'}")
-            out.append(R.Span(m.start(), m.end(), "CALCOLO", m.group(0), 1.0, {"nuovo": risultato}))
+            out.append(R.Span(m.start(), m.end(), "CALCOLO", m.group(0), 1.0, {"nuovo": risultato + nota}))
         return out
 
     def _iniziale_inversa(self, m, cognome_finto, cognomi_f, spans, incerti):

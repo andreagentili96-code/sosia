@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sosia-pii"  # "sosia" is taken on PyPI; the import and the command stay "sosia"
-version = "0.6.0"
+version = "0.7.0"
 description = "Reversible, realistic pseudonymization for LLMs: realistic, consistent surrogates (valid Italian codice fiscale, IBAN, partita IVA, US SSN, UK NHS/NI numbers, week-aligned date shifting, Italian and English) sent to the cloud, real data restored in the answer, streaming included. Local proxy for Anthropic and OpenAI APIs."
 readme = "README.md"
 requires-python = ">=3.11"

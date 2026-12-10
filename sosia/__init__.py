@@ -10,7 +10,7 @@ In English: Session, Config, pseudonymize, restore (the same objects, with Engli
 """
 from .sessione import Configurazione, Esito, FugaRilevata, RipristinoFlusso, Sessione, SessioneScaduta
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __all__ = ["Sessione", "Configurazione", "Esito", "RipristinoFlusso", "FugaRilevata", "SessioneScaduta",
            "pseudonimizza", "ripristina", "Session", "Config", "Result", "pseudonymize", "restore"]
 

@@ -81,6 +81,22 @@ Dove gli altri sono avanti: Presidio, Limina e Tonic gestiscono OCR, immagini e 
 lingue per i testi clinici; Presidio e LiteLLM sono maturi e molto diffusi. La nicchia di Sosia sono i surrogati fedeli
 e reversibili per documenti italiani e inglesi davanti alle API degli LLM.
 
+## Installazione su Windows
+
+Da PowerShell, senza diritti di amministratore e senza avere già Python:
+
+```powershell
+irm https://raw.githubusercontent.com/andreagentili96-code/sosia/main/scripts/installa-windows.ps1 | iex
+```
+
+- **File:** tasto destro › *Invia a* › **Sosia - nascondi i dati**. Nasce una copia `.finto` da dare all'LLM; sulla risposta
+  salvata usa **Sosia - rimetti i dati**. La mappa resta cifrata su quel PC per 30 giorni: i dati si rimettono dallo stesso
+  PC e dallo stesso utente che li ha nascosti.
+- **Claude Code:** `claude-sosia` al posto di `claude`. Se il proxy locale non parte, Claude non viene avviato.
+
+Lo stesso comando aggiorna Sosia. L'installazione usa le sole regole, senza il modello GLiNER facoltativo: ricontrolla
+sempre la copia `.finto` prima di inviarla.
+
 ## Avvio rapido
 
 ```bash

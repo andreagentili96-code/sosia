@@ -319,9 +319,9 @@ def pseudonimizza_corpo(s: Sessione, corpo: dict, api: str, immagini: str = "blo
 
 def _aggiungi_nota_anthropic(corpo: dict, nota: str):
     if isinstance(corpo.get("system"), list):
-        corpo["system"] = [{"type": "text", "text": nota}] + corpo["system"]
+        corpo["system"] = corpo["system"] + [{"type": "text", "text": nota}]  # in fondo: i programmi contano sul loro primo blocco
     elif corpo.get("system"):
-        corpo["system"] = nota + "\n\n" + corpo["system"]
+        corpo["system"] = corpo["system"] + "\n\n" + nota
     else:
         corpo["system"] = nota
 
@@ -711,7 +711,8 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
             return _errore(f"Percorso non protetto: {req.url.path}. Lo scudo non sa quali campi contengono dati personali e non "
                            "lo inoltra (per inoltrarlo in chiaro: --altri-percorsi lascia).", 422)
         # La chiave di un fornitore non deve mai arrivare all'altro.
-        di_anthropic = "x-api-key" in req.headers or any(k.lower().startswith("anthropic-") for k in req.headers)
+        di_anthropic = ("x-api-key" in req.headers or any(k.lower().startswith("anthropic-") for k in req.headers)
+                        or "sk-ant-" in req.headers.get("authorization", ""))  # accesso con abbonamento: «Bearer sk-ant-…»
         di_openai = req.url.path.startswith(("/v1/chat", "/v1/responses")) or "authorization" in req.headers
         base = openai if di_openai and not di_anthropic else anthropic
         url = base.rstrip("/") + req.url.path + (("?" + req.url.query) if req.url.query else "")

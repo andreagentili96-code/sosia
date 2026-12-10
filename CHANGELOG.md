@@ -5,6 +5,8 @@ All notable changes to this project are documented here. Format based on
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
 ### Security
 - Proxy: real data could leave in clear through fields and blocks it did not know (`server_tool_use` in later turns, MCP and
   code-execution blocks, custom tool calls, list outputs, tool descriptions, `metadata`, `user`, `prediction`, prompt
@@ -19,6 +21,7 @@ All notable changes to this project are documented here. Format based on
 ### Added
 - `⟦TERMINE:…⟧` marker: deadlines in days, months or years computed locally on the real calendar, with Italian holidays and
   the August court recess. `--date` also for `sosia pseudonimizza`.
+- `scripts/installa-windows.ps1`: one-line install and update on Windows, "Send to" menu for files, `claude-sosia` command.
 - English names for commands, options and the main Python API; the Italian ones keep working.
 - Proxy: `X-Sosia-Incerti` header (log when streaming) with the number of uncertain spots in the answer.
 
@@ -35,6 +38,10 @@ All notable changes to this project are documented here. Format based on
   without a year now follows the matching date in the documents, or is reported as uncertain.
 - "18 u.s.", "15 corr.", "30 p.v." are read from the date of the document, never from a birth date; more law references stay
   untouched; judgments quoted by the model keep their date. Timeline on the 400 development documents: 94.6% → 95.2%.
+- Deadlines: a "processuale" term that crosses the August recess on the real calendar now shows both dates and is reported;
+  `⟦SCADENZA:…; +6 mesi; feriale⟧` counts from the end of the term; "agosto" in "sospensione feriale di agosto" is not shifted.
+- Proxy: an Anthropic subscription token (`Bearer sk-ant-…`) is never routed to OpenAI.
+- Proxy: the note about dates now follows the client's system prompt; placed first, it made Claude Code requests fail (429).
 - Proxy: custom tool calls and MCP arguments are restored, streaming included; invalid JSON and an unreachable provider give
   clear 400/502 errors.
 

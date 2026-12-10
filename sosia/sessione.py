@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import itertools
 import logging
 import random
 import re
@@ -218,20 +219,279 @@ def canon(tipo: str, s: str) -> str:
     return re.sub(r"\s+", " ", norm(s)).strip()
 
 
-def _alternanza(parti: list) -> str:
+def _alternanza(parti: list, rango: dict | None = None) -> str:
     """Alternativa di molti valori, divisa per iniziale: «(?=[Mm])(?:Mario|Marta…)|(?=[Rr])(?:…)». Il motore prova un
     gruppo solo se la lettera corrisponde: con mille alias il ripristino non prova mille rami a ogni posizione.
-    Dentro ogni gruppo resta l'ordine dato (dal più lungo); `cifre` = il valore può cominciare con un numero (CAP, civico)."""
+    Dentro ogni gruppo resta l'ordine dato (dal più lungo); `cifre` = il valore può cominciare con un numero (CAP, civico).
+    `rango` = posto di ogni gruppo quando `parti` è solo una scelta di tutte le voci della mappa: i gruppi restano
+    nell'ordine che avrebbero con la mappa intera."""
     gruppi: dict = {}
     for iniziale, cifre, pat in parti:
         g = gruppi.setdefault(iniziale.lower(), [set(), []])
         g[0] |= {iniziale.lower(), iniziale.upper()} | ({"0-9"} if cifre else set())
         g[1].append(pat)
     rami = []
-    for _, (lettere, pats) in gruppi.items():
+    for _, (lettere, pats) in (gruppi.items() if rango is None else sorted(gruppi.items(), key=lambda kv: rango[kv[0]])):
         classe = "".join(sorted(re.escape(c) if c != "0-9" else c for c in lettere if c))
         rami.append(f"(?=[{classe}])(?:" + "|".join(pats) + ")" if classe else "(?:" + "|".join(pats) + ")")
     return "|".join(rami)
+
+
+# ---------------------------------------------------------------------- ricerca veloce nella mappa
+# Gli schemi con tutte le voci della mappa costano in proporzione alla mappa, sia a compilarli sia a usarli: con una
+# sessione riusata per migliaia di documenti il tempo cresceva a ogni documento. Qui si scelgono prima, con un indice,
+# le sole voci che compaiono nel testo; lo schema si compila con quelle, nello stesso ordine di prima. Una voce
+# scartata non può corrispondere in nessun punto del testo, quindi il risultato è identico a quello dello schema intero.
+#
+# La scelta non deve mai scartare una voce che lo schema troverebbe. Testo e voci si «piegano» allo stesso modo:
+# via spazi, trattini, punti e barre (gli schemi li accettano in più forme: «\s+», «[\s\-./]?»), e ogni carattere
+# ridotto come fa il motore `re` con re.I (minuscola semplice più le sue equivalenze: «ſ»/«s», «ı»/«i»…). Le tabelle
+# sono quelle interne di CPython; se mancano la scelta si spegne e si torna allo schema con tutte le voci.
+try:
+    import _sre
+    from re import _casefix as _re_casefix
+    _MINUSCOLA = _sre.unicode_tolower
+    _EQUIVALENTI: dict = {}
+    for _a, _altri in _re_casefix._EXTRA_CASES.items():
+        _classe = {_a, *_altri}
+        for _x in list(_classe):
+            _classe |= {_x, *_re_casefix._EXTRA_CASES.get(_x, ())}
+        for _x in _classe:
+            _EQUIVALENTI[_x] = min(min(_classe), _EQUIVALENTI.get(_x, _x))
+    SCELTA_VELOCE = _MINUSCOLA(ord("A")) == ord("a")
+except Exception:  # altro interprete o versione senza queste tabelle: resta la strada lenta, sempre giusta
+    SCELTA_VELOCE = False
+
+
+class _Piega(dict):
+    """Tabella per str.translate, riempita un carattere alla volta."""
+
+    def __missing__(self, o: int):
+        c = chr(o)
+        if c.isspace() or c in "-./":
+            v = None
+        else:
+            v = _MINUSCOLA(o)
+            v = _EQUIVALENTI.get(v, v)
+        self[o] = v
+        return v
+
+
+_PIEGA = _Piega()
+_PEZZO = 6             # le voci lunghe si cercano dal loro inizio di 6 caratteri, poi si verificano per intero
+_FINESTRA = 60000      # i testi molto lunghi si guardano a finestre: la memoria non cresce con il testo
+
+
+def _poche(forme: int, lunghezza: int) -> bool:
+    """Vero se costa meno cercare le forme una per una nel testo che spezzare il testo in pezzi (tempi misurati:
+    circa 0,8 ns per carattere a ricerca, circa 350 ns per carattere per spezzare)."""
+    return forme * (75 + lunghezza) < 440 * lunghezza
+
+
+class _Impronta:
+    """Un testo piegato e i suoi pezzi di n caratteri, calcolati una volta sola per testo."""
+    __slots__ = ("s", "_pezzi")
+
+    def __init__(self, testo: str):
+        self.s = testo.translate(_PIEGA) if SCELTA_VELOCE else ""
+        self._pezzi: dict = {}
+
+    def pezzi(self, n: int) -> list:
+        """Elenco di insiemi: tutti i pezzi di n caratteri del testo piegato."""
+        s = self.s
+        if len(s) <= _FINESTRA:
+            g = self._pezzi.get(n)
+            if g is None:
+                g = self._pezzi[n] = [{s[i:i + n] for i in range(len(s) - n + 1)}]
+            return g
+        return ({s[i:i + n] for i in range(a, min(a + _FINESTRA, len(s) - n + 1))} for a in range(0, len(s), _FINESTRA))
+
+
+class _Indice:
+    """Voci della mappa (solo aggiunte) da ritrovare in un testo senza scorrerle tutte."""
+
+    def __init__(self):
+        self.voci: list = []       # ciò che serve a chi cerca; il primo elemento è la chiave d'ordine
+        self.chiavi: list = []     # forma piegata della voce
+        self.lunghe: dict = {}     # primi _PEZZO caratteri -> [numeri di voce]
+        self.corte: dict = {}      # lunghezza (3…_PEZZO-1) -> {forma piegata -> [numeri di voce]}
+        self.sempre: list = []     # forme di meno di 3 caratteri: candidate sempre
+        self.ultime = None         # (insieme, elenco) delle voci dell'ultimo schema compilato
+
+    def aggiungi(self, superficie: str, voce: tuple) -> int:
+        i = len(self.voci)
+        self.voci.append(voce)
+        q = superficie.translate(_PIEGA) if SCELTA_VELOCE else ""
+        self.chiavi.append(q)
+        if len(q) < 3:
+            self.sempre.append(i)
+        elif len(q) < _PEZZO:
+            self.corte.setdefault(len(q), {}).setdefault(q, []).append(i)
+        else:
+            self.lunghe.setdefault(q[:_PEZZO], []).append(i)
+        return i
+
+    def candidati(self, imp: _Impronta) -> list:
+        """Numeri delle voci che possono comparire nel testo (mai una in meno), nell'ordine delle chiavi d'ordine."""
+        if not SCELTA_VELOCE:
+            return sorted(range(len(self.voci)), key=lambda i: self.voci[i][0])
+        out = list(self.sempre)
+        s, chiavi = imp.s, self.chiavi
+        for n, d in self.corte.items():
+            if _poche(len(d), len(s)):
+                for q in d:
+                    if q in s:
+                        out += d[q]
+                continue
+            for g in imp.pezzi(n):
+                for q in ([q for q in d if q in g] if len(d) <= len(g) else [q for q in g if q in d]):
+                    out += d[q]
+        d = self.lunghe
+        if _poche(len(d), len(s)):
+            for p in d:
+                if p in s:
+                    out += [i for i in d[p] if chiavi[i] in s]
+        else:
+            visti = set()
+            for g in imp.pezzi(_PEZZO):
+                for p in ([p for p in d if p in g] if len(d) <= len(g) else [p for p in g if p in d]):
+                    if p not in visti:
+                        visti.add(p)
+                        out += [i for i in d[p] if chiavi[i] in s]
+        voci = self.voci
+        out = sorted(set(out), key=lambda i: voci[i][0])
+        return out
+
+    def per_schema(self, imp: _Impronta) -> list:
+        """Come `candidati`, ma se le voci di adesso stanno tutte fra quelle dell'ultima volta rende quelle: lo schema
+        è lo stesso e non si ricompila (secondo giro del controllo di ritorno, risposta del modello, flusso a pezzi).
+        Voci in più non cambiano il risultato: non possono corrispondere in nessun punto del testo."""
+        scelte = self.candidati(imp)
+        if not scelte:
+            return scelte
+        if self.ultime is not None and self.ultime[0].issuperset(scelte):
+            return self.ultime[1]
+        self.ultime = (frozenset(scelte), scelte)
+        return scelte
+
+
+_TIPI_NOTI = frozenset(("CITTA", "VIA", "AZIENDA", "PRATICA", "DOCUMENTO", "CODICE", "EMAIL", "NUMERO", "TARGA", "SANITARIO", "CAP") + TIPI_EN)
+_TIPI_FINTI = frozenset(("CITTA", "VIA", "AZIENDA", "EMAIL", "DOMINIO", "PRATICA", "SANITARIO", "NUMERO", "IP", "CAP", "DOCUMENTO", "CODICE", "TARGA") + TIPI_EN)
+_TIPI_CORTI = frozenset(TIPI_EN + ("CODICE",))
+_TIPI_A_CARATTERI = frozenset(("DOCUMENTO", "CODICE", "TARGA") + TIPI_EN)
+
+
+class _Indici:
+    """Tutto ciò che si ricava dalla mappa per cercare in fretta. Sta solo in memoria: non si salva mai, e si rifà da
+    sé quando la sessione viene ricaricata (da_dizionario) o quando la mappa non è più quella da cui è nato."""
+
+    def __init__(self, s: "Sessione"):
+        self.unita, self.unita_finte, self.valori, self.valori_finti = s.unita, s.unita_finte, s.valori, s.valori_finti
+        self.n_unita = self.n_finte = self.n_valori = self.n_usati_finte = self.n_usati_valori = 0
+        self.noti = _Indice()          # voce: (ordine, superficie vera, tipo, chiave)
+        self.finti = _Indice()         # voce: (ordine, superficie finta, tipo, chiave)
+        self.rango_noti: dict = {}     # iniziale -> posto del gruppo nello schema intero
+        self.rango_finti: dict = {}
+        self.cognomi_f: dict = {}      # norm(cognome finto) -> norm reale (come nel ripristino delle iniziali)
+        self.ind_cognomi_f = _Indice()  # voce: (posto, norm(cognome finto))
+        self.cognomi_f_doppi = False   # due cognomi veri con lo stesso finto: niente scelta, si usano tutti
+        self.fughe: list = []          # (tipo, forma da cercare, classe) nell'ordine di `valori`
+        self.usati: set = set()        # forme finte già prese (vedi _usati_finti)
+        self.citta_finte: set = set()
+        self.n_tipi_finti = 0
+        self.finti_per_tipo: dict = {}  # tipo -> forme canoniche finte (per i dati «simili ma non identici»)
+        self.alias_simili: set = set()  # alias di almeno 5 lettere (vedi _sospetti)
+        self.alias_meno_una: set = set()   # gli stessi con una lettera tolta
+        self.alias_cambiata: set = set()   # (posto, alias senza la lettera in quel posto)
+
+    def valido(self, s: "Sessione") -> bool:
+        return (self.unita is s.unita and self.unita_finte is s.unita_finte and self.valori is s.valori
+                and self.valori_finti is s.valori_finti and len(s.unita) >= self.n_unita
+                and len(s.unita_finte) >= max(self.n_finte, self.n_usati_finte) and len(s.valori) >= self.n_valori
+                and len(s.valori_finti) >= max(self.n_usati_valori, self.n_tipi_finti))
+
+    def _alias_simile(self, f: str):
+        if len(f) >= 5:
+            a = norm(f)
+            if a not in self.alias_simili:
+                self.alias_simili.add(a)
+                for i in range(len(a)):
+                    senza = a[:i] + a[i + 1:]
+                    self.alias_meno_una.add(senza)
+                    self.alias_cambiata.add((i, senza))
+
+    def simile(self, w: str) -> bool:
+        """Come la vecchia scansione di tutti gli alias: `w` comincia con un alias e ha al più due lettere in più,
+        oppure dista da un alias una sola lettera (cambiata, aggiunta o tolta)."""
+        alias, n = self.alias_simili, len(w)
+        if w in alias or (n >= 1 and w[:n - 1] in alias) or (n >= 2 and w[:n - 2] in alias) or w in self.alias_meno_una:
+            return True
+        cambiata = self.alias_cambiata
+        for i in range(n):
+            senza = w[:i] + w[i + 1:]
+            if senza in alias or (i, senza) in cambiata:
+                return True
+        return False
+
+    @staticmethod
+    def _rango(rango: dict, superficie: str, ordine: tuple):
+        k = superficie[:1].lower()
+        if k not in rango or ordine < rango[k]:
+            rango[k] = ordine
+
+    def aggiorna(self, s: "Sessione"):
+        """Aggiunge le voci nate dall'ultima volta. Il costo dipende da quante sono nuove, non dalla mappa."""
+        if len(s.unita) > self.n_unita:
+            for n, u in itertools.islice(s.unita.items(), self.n_unita, None):
+                ordine = (-len(u["r"]), 0, self.n_unita)
+                self.noti.aggiungi(u["r"], (ordine, u["r"], "NOME" if u["ruolo"] == "nome" else "COGNOME", n))
+                self._rango(self.rango_noti, u["r"], ordine)
+                if u["ruolo"] == "cognome":
+                    nf = norm(u["f"])
+                    if nf in self.cognomi_f:
+                        self.cognomi_f_doppi = True
+                    else:
+                        self.ind_cognomi_f.aggiungi(u["f"], (len(self.cognomi_f), nf))
+                    self.cognomi_f[nf] = n
+                self._alias_simile(u["f"])
+                self.n_unita += 1
+        if len(s.unita_finte) > self.n_finte:
+            for nf, nr in itertools.islice(s.unita_finte.items(), self.n_finte, None):
+                f = s.unita[nr]["f"]
+                ordine = (-len(f), 0, self.n_finte)
+                self.finti.aggiungi(f, (ordine, f, "UNITA", nr))
+                self._rango(self.rango_finti, f, ordine)
+                self.n_finte += 1
+        if len(s.valori) > self.n_valori:
+            for k, v in itertools.islice(s.valori.items(), self.n_valori, None):
+                tipo, c = k.split("|", 1)
+                if tipo in _TIPI_NOTI and len(v["r"]) >= 3 and not (tipo in _TIPI_CORTI and len(canon(tipo, v["r"])) < 5):
+                    ordine = (-len(v["r"]), 1, self.n_valori)
+                    self.noti.aggiungi(v["r"], (ordine, v["r"], tipo, k))
+                    self._rango(self.rango_noti, v["r"], ordine)
+                if tipo in _TIPI_FINTI and not (tipo in _TIPI_CORTI and len(canon(tipo, v["f"])) < 5):
+                    ordine = (-len(v["f"]), 1, self.n_valori)
+                    self.finti.aggiungi(v["f"], (ordine, v["f"], tipo, k))
+                    self._rango(self.rango_finti, v["f"], ordine)
+                if tipo in ("CF", "IBAN", "CARTA", "PIVA"):
+                    if len(c) >= 8:
+                        self.fughe.append((tipo, c.upper(), 0))
+                elif tipo == "EMAIL":
+                    self.fughe.append((tipo, v["r"].lower(), 1))
+                elif tipo == "TELEFONO":
+                    if len(c) >= 8:
+                        self.fughe.append((tipo, c, 2))
+                elif tipo == "CITTA":
+                    self.citta_finte.add(v["f"])
+                    self._alias_simile(v["f"])
+                elif tipo == "AZIENDA":
+                    self._alias_simile(v["f"])
+                self.n_valori += 1
+        if len(s.valori_finti) > self.n_tipi_finti:
+            for k in itertools.islice(s.valori_finti, self.n_tipi_finti, None):
+                tipo, c = k.split("|", 1)
+                self.finti_per_tipo.setdefault(tipo, []).append(c)
+            self.n_tipi_finti = len(s.valori_finti)
 
 
 def _differenze(originale: str, tornato: str, difflib) -> list:
@@ -302,8 +562,9 @@ class Sessione:
         self.statistiche = {"memoria": 0, "puliti": 0, "regole": 0, "ner": 0, "ner_caratteri": 0}
         self._testo_norm = ""
         self._versione = 0
-        self._cache_noti = None
-        self._cache_finti = None
+        self._ind: _Indici | None = None   # indici di ricerca sulla mappa: solo in memoria, si rifanno da soli
+        self._impronte: dict = {}          # ultimi testi «piegati» (solo in memoria)
+        self._cache_stessa_data: dict = {}  # esiti di _stessa_data (solo in memoria)
         self.convenzione = "DMY"   # date numeriche: «DMY» (Italia, Regno Unito) o «MDY» (Stati Uniti); serve al ripristino
         self.inglese = False       # la sessione ha visto testi in inglese: il ripristino cerca anche gli schemi US/UK
         self._lingua = "it"
@@ -341,13 +602,34 @@ class Sessione:
 
     def _toccata(self):
         self._versione += 1
-        self._cache_noti = None
-        self._cache_finti = None
+
+    def _indici(self) -> _Indici:
+        """Indici di ricerca aggiornati alla mappa di adesso (si aggiungono solo le voci nuove)."""
+        ind = self._ind
+        if ind is None or not ind.valido(self):
+            ind = self._ind = _Indici(self)
+        ind.aggiorna(self)
+        return ind
+
+    def _impronta(self, testo: str) -> _Impronta:
+        imp = self._impronte.get(testo)
+        if imp is None:
+            if len(self._impronte) >= 4:
+                self._impronte.pop(next(iter(self._impronte)))
+            imp = self._impronte[testo] = _Impronta(testo)
+        return imp
 
     def _usati_finti(self) -> set:
-        s = set(self.unita_finte)
-        s.update(k.split("|", 1)[1] for k in self.valori_finti)
-        return s
+        """Forme finte già prese (alias e valori). L'insieme è tenuto in memoria e cresce con le sole voci nuove;
+        si aggiorna soltanto qui, così chi lo ha chiesto lo vede fermo come la copia che si faceva prima."""
+        ind = self._indici()
+        if len(self.unita_finte) > ind.n_usati_finte:
+            ind.usati.update(itertools.islice(self.unita_finte, ind.n_usati_finte, None))
+            ind.n_usati_finte = len(self.unita_finte)
+        if len(self.valori_finti) > ind.n_usati_valori:
+            ind.usati.update(k.split("|", 1)[1] for k in itertools.islice(self.valori_finti, ind.n_usati_valori, None))
+            ind.n_usati_valori = len(self.valori_finti)
+        return ind.usati
 
     # ------------------------------------------------------------------ persone
     def _alias_unita(self, ruolo: str, genere: str | None, vietati: set) -> str:
@@ -386,6 +668,8 @@ class Sessione:
                 break
         voce = {"ruolo": ruolo, "r": forma, "f": alias, "g": genere}
         self.unita[n] = voce
+        if norm(alias) in self.unita_finte:
+            self._ind = None  # un alias ripetuto riscrive una voce già vista: gli indici si rifanno da capo
         self.unita_finte[norm(alias)] = n
         self._registrazioni.append((self._versione + 1, forma.lower()))
         self._toccata()
@@ -517,7 +801,7 @@ class Sessione:
 
         def crea():  # gli insiemi da evitare si calcolano una volta sola per città (non a ogni tentativo)
             if "v" not in cache:
-                cache["v"] = {nome} | {self.valori[k]["f"] for k in self.valori if k.startswith("CITTA|")}
+                cache["v"] = {nome} | self._indici().citta_finte
             vietate = cache["v"]
             origine = self._origine_luogo(nome, contesto)
             if origine in ("uk", "us") or (origine is None and self._lingua != "it" and norm(nome) not in dati.LUOGHI_IT):
@@ -611,6 +895,7 @@ class Sessione:
             if len(self._cache_esiti) > 4096:
                 self._cache_esiti.pop(next(iter(self._cache_esiti)))
             self._cache_esiti[chiave] = (self._versione, e)
+            self._impronte.clear()  # i testi piegati servono solo durante la chiamata
             return e
         p = PF.esamina(testo, frozenset(self.unita))
         if p["pulito"] and (not (self.unita or self.valori or self.date_sup or self.segnaposti)
@@ -623,6 +908,7 @@ class Sessione:
         if len(self._cache_esiti) > 4096:
             self._cache_esiti.pop(next(iter(self._cache_esiti)))
         self._cache_esiti[chiave] = (self._versione, e)
+        self._impronte.clear()
         return e
 
     def _a_blocchi(self, testo: str, usa_ner, ner_massimo) -> Esito:
@@ -1190,37 +1476,26 @@ class Sessione:
         return m.group(1) + nuovo_host + resto
 
     # ------------------------------------------------------------------ occorrenze note
-    def _regex_noti(self):
-        if self._cache_noti is not None:
-            return self._cache_noti
-        voci = []
-        for n, u in self.unita.items():
-            voci.append((u["r"], "NOME" if u["ruolo"] == "nome" else "COGNOME", n))
-        for k, v in self.valori.items():
-            tipo = k.split("|", 1)[0]
-            if tipo in ("CITTA", "VIA", "AZIENDA", "PRATICA", "DOCUMENTO", "CODICE", "EMAIL", "NUMERO", "TARGA", "SANITARIO", "CAP") + TIPI_EN:
-                if len(v["r"]) >= 3 and not (tipo in TIPI_EN + ("CODICE",) and len(canon(tipo, v["r"])) < 5):
-                    voci.append((v["r"], tipo, k))
-        voci.sort(key=lambda x: -len(x[0]))
-        if not voci:
-            self._cache_noti = (None, {})
-            return self._cache_noti
-        indice = {}
-        parti = []
-        for i, (sup, tipo, k) in enumerate(voci):
+    def _schema_noti(self, testo: str):
+        """Schema dei valori veri già noti, compilato con le sole voci che possono comparire in `testo`.
+        Rende (schema o None, indice dei gruppi, voci candidate)."""
+        ind = self._indici()
+        voci = ind.noti.voci
+        candidate = [voci[i] for i in ind.noti.per_schema(self._impronta(testo))]
+        indice, parti = {}, []
+        for i, (_, sup, tipo, k) in enumerate(candidate):
             pat = r"\s+".join(re.escape(w) for w in sup.split())
             parti.append((sup[:1], False, f"(?P<g{i}>{pat})"))
             indice[f"g{i}"] = (tipo, k)
-        rx = re.compile(r"(?<![\w@.])(?:" + _alternanza(parti) + r")(?![\w])", re.I)
-        self._cache_noti = (rx, indice)
-        return self._cache_noti
+        if not parti:
+            return None, indice, candidate
+        rx = re.compile(r"(?<![\w@.])(?:" + _alternanza(parti, ind.rango_noti) + r")(?![\w])", re.I)
+        return rx, indice, candidate
 
     def _occorrenze_note(self, testo: str) -> list:
-        rx, indice = self._regex_noti()
+        rx, indice, candidate = self._schema_noti(testo)
         out = []
-        if rx is None:
-            return out
-        for m in rx.finditer(testo):
+        for m in (rx.finditer(testo) if rx is not None else ()):
             tipo, k = indice[m.lastgroup]
             w = m.group(0)
             if tipo in ("NOME", "COGNOME", "CITTA", "VIA", "AZIENDA") and w.islower():
@@ -1246,9 +1521,9 @@ class Sessione:
             else:
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": applica_caso(w, self.valori[k]["f"])}))
         # Iniziali: «M. Rossi», «Rossi M.»
-        cognomi = {n: u for n, u in self.unita.items() if u["ruolo"] == "cognome"}
+        cognomi = [sup for _, sup, tipo, _ in candidate if tipo == "COGNOME"]  # già dal più lungo, come lo schema intero
         if cognomi:
-            alt = "|".join(r"\s+".join(re.escape(w) for w in u["r"].split()) for u in sorted(cognomi.values(), key=lambda u: -len(u["r"])))
+            alt = "|".join(r"\s+".join(re.escape(w) for w in sup.split()) for sup in cognomi)
             for m in re.finditer(rf"(?<![\w.])([A-Z])\.\s?(?=(?:{alt})(?![\w]))", testo, re.I):
                 cg = re.match(rf"(?:{alt})", testo[m.end():], re.I).group(0)
                 ini = self._iniziale(m.group(1), cg)
@@ -1280,10 +1555,12 @@ class Sessione:
     def _finti_presenti(self, testo: str) -> list:
         """Alias della sessione che compaiono, maiuscoli, nel testo originale."""
         trovati = []
-        for nf in self.unita_finte:
-            u = self.unita[self.unita_finte[nf]]
-            if re.search(rf"(?<![\w]){re.escape(u['f'])}(?![\w])", testo):
-                trovati.append(u["f"])
+        ind = self._indici()
+        voci = ind.finti.voci
+        alias = [voci[i] for i in ind.finti.candidati(self._impronta(testo)) if voci[i][2] == "UNITA"]
+        for _, f, _, _ in sorted(alias, key=lambda v: v[0][2]):  # nell'ordine in cui gli alias sono nati
+            if re.search(rf"(?<![\w]){re.escape(f)}(?![\w])", testo):
+                trovati.append(f)
         return trovati
 
     def controlla_fughe(self, originale: str, uscita: str, rilevati: list | None = None) -> list:
@@ -1294,16 +1571,21 @@ class Sessione:
             c = re.sub(r"[\s\-.]", "", val).upper()
             if len(c) >= 6 and c in piatto:
                 fughe.append(tipo)
-        for k, v in self.valori.items():
-            tipo, c = k.split("|", 1)
-            if tipo in ("CF", "IBAN", "CARTA", "PIVA") and len(c) >= 8 and c.upper() in re.sub(r"[\s\-.]", "", originale).upper():
-                if c.upper() in piatto:
-                    fughe.append(tipo)
-            elif tipo == "EMAIL" and v["r"].lower() in originale.lower() and v["r"].lower() in uscita.lower():
-                fughe.append(tipo)
-            elif tipo == "TELEFONO" and len(c) >= 8 and c in re.sub(r"\D", "", originale) and c in re.sub(r"\D", "", uscita):
-                fughe.append(tipo)
-        for n, u in self.unita.items():
+        ind = self._indici()
+        if ind.fughe:  # le forme «appiattite» dei due testi si calcolano una volta sola, e solo se servono
+            forme_u = (piatto, uscita.lower(), re.sub(r"\D", "", uscita))
+            forme_o = [None, None, None]
+            for tipo, c, classe in ind.fughe:
+                if c in forme_u[classe]:
+                    if forme_o[classe] is None:
+                        forme_o[classe] = (re.sub(r"[\s\-.]", "", originale).upper() if classe == 0 else
+                                           originale.lower() if classe == 1 else re.sub(r"\D", "", originale))
+                    if c in forme_o[classe]:
+                        fughe.append(tipo)
+        voci = ind.noti.voci
+        nomi = [voci[i] for i in ind.noti.candidati(self._impronta(uscita)) if voci[i][0][1] == 0]
+        for _, _, _, n in sorted(nomi, key=lambda v: v[0][2]):  # solo i nomi che possono comparire, nell'ordine di prima
+            u = self.unita[n]
             _corpo = r"\s+".join(re.escape(w) for w in u["r"].split())  # fuori dalla f-string: compatibile con Python 3.11
             pat = rf"(?<![\w]){_corpo}(?![\w])"
             for m in re.finditer(pat, uscita, re.I):
@@ -1315,27 +1597,13 @@ class Sessione:
         return fughe
 
     # ------------------------------------------------------------------ ripristino
-    def _regex_finti(self):
-        if self._cache_finti is not None:
-            return self._cache_finti
-        voci = []
-        for nf, nr in self.unita_finte.items():
-            u = self.unita[nr]
-            voci.append((u["f"], "UNITA", nr))
-        for k, v in self.valori.items():
-            tipo = k.split("|", 1)[0]
-            if tipo in ("CITTA", "VIA", "AZIENDA", "EMAIL", "DOMINIO", "PRATICA", "SANITARIO", "NUMERO", "IP", "CAP", "DOCUMENTO", "CODICE", "TARGA") + TIPI_EN:
-                if tipo in TIPI_EN + ("CODICE",) and len(canon(tipo, v["f"])) < 5:
-                    continue  # numeri corti (foglio 12, lotto 7): solo con il loro contesto, non ovunque
-                voci.append((v["f"], tipo, k))
-        voci.sort(key=lambda x: -len(x[0]))
-        if not voci:
-            self._cache_finti = (None, {})
-            return self._cache_finti
+    def _schema_finti(self, testo: str, ind: _Indici):
+        """Schema degli alias e dei valori finti, compilato con le sole voci che possono comparire in `testo`."""
+        voci = ind.finti.voci
         indice, parti = {}, []
-        for i, (sup, tipo, k) in enumerate(voci):
+        for i, (_, sup, tipo, k) in enumerate(voci[j] for j in ind.finti.per_schema(self._impronta(testo))):
             pat = r"\s+".join(re.escape(w) for w in sup.split())
-            if tipo in ("DOCUMENTO", "CODICE", "TARGA") + TIPI_EN:  # il modello può rimettere o togliere spazi e trattini
+            if tipo in _TIPI_A_CARATTERI:  # il modello può rimettere o togliere spazi e trattini
                 pat = r"[\s\-./]?".join(re.escape(c) for c in sup)
             if tipo == "VIA" and self.valori[k].get("en"):
                 pat = r"(?:(?P<pc{0}>\d{{1,6}}[A-Za-z]?)[ \t]+(?:(?:N|S|E|W|NE|NW|SE|SW|North|South|East|West)\.?[ \t]+)?)?".format(i) + pat
@@ -1345,9 +1613,9 @@ class Sessione:
                 pat = r"(?:(?P<cp{0}>\d{{5}})[ \t]*[-–]?[ \t]*)?".format(i) + f"(?P<nm{i}>{pat})" + (r"(?:[ \t]*\((?P<pv{0}>[A-Z]{{2}})\)|,?[ \t]+(?P<st{0}>[A-Z]{{2}}|" + _NOMI_STATI + r")(?![\w]))?").format(i)
             parti.append((sup[:1], tipo == "CITTA" or (tipo == "VIA" and bool(self.valori[k].get("en"))), f"(?P<g{i}>{pat})"))
             indice[f"g{i}"] = (tipo, k, i)
-        rx = re.compile(r"(?<![\w])(?:" + _alternanza(parti) + r")(?![\w])", re.I)
-        self._cache_finti = (rx, indice)
-        return self._cache_finti
+        if not parti:
+            return None, indice
+        return re.compile(r"(?<![\w])(?:" + _alternanza(parti, ind.rango_finti) + r")(?![\w])", re.I), indice
 
     def ripristina(self, testo: str, contesto_anno: int | None = None, controllo: bool = False) -> Esito:
         self._controlla_scadenza()
@@ -1379,14 +1647,14 @@ class Sessione:
                 spans.append(R.Span(s.inizio, s.fine, s.tipo, s.testo, 1.0, {"nuovo": nuovo}))
             elif not controllo and s.tipo in ("CF", "IBAN", "CARTA", "PIVA", "TELEFONO", "SSN", "NHS", "NINO", "ROUTING"):
                 c = canon(s.tipo, s.testo)
-                vicini = [kk for kk in self.valori_finti if kk.startswith(s.tipo + "|") and _lev(kk.split("|", 1)[1], c, 2) <= 2]
-                if vicini:
+                if any(_lev(cf, c, 2) <= 2 for cf in self._indici().finti_per_tipo.get(s.tipo, ())):
                     incerti.append({"testo": s.testo, "inizio": s.inizio, "fine": s.fine,
                                     "motivo": f"{s.tipo} simile a un dato finto ma non identico: non ripristinato"})
         # b) alias e valori finti esatti
-        rx, indice = self._regex_finti()
-        if rx is not None:
-            for m in rx.finditer(testo):
+        ind = self._indici()
+        if ind.finti.voci:
+            rx, indice = self._schema_finti(testo, ind)
+            for m in (rx.finditer(testo) if rx is not None else ()):
                 tipo, k, i = indice[m.lastgroup]
                 w = m.group(0)
                 if tipo == "UNITA":
@@ -1457,9 +1725,13 @@ class Sessione:
                 else:
                     spans.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": applica_caso(w, self.valori[k]["r"])}))
             # Iniziali davanti o dopo un cognome finto
-            cognomi_f = {norm(u["f"]): nr for nr, u in self.unita.items() if u["ruolo"] == "cognome"}
-            if cognomi_f:
-                alt = "|".join(re.escape(self.unita[nr]["f"]) for nr in cognomi_f.values())
+            cognomi_f = ind.cognomi_f
+            if ind.cognomi_f_doppi or not SCELTA_VELOCE:
+                presenti = list(cognomi_f.values())
+            else:  # solo i cognomi finti che possono comparire nel testo, nell'ordine di prima
+                presenti = [cognomi_f[ind.ind_cognomi_f.voci[i][1]] for i in ind.ind_cognomi_f.per_schema(self._impronta(testo))]
+            if presenti:
+                alt = "|".join(re.escape(self.unita[nr]["f"]) for nr in presenti)
                 for m in re.finditer(rf"(?<![\w.])([A-Z])\.\s?(?=(?:{alt})(?![\w]))", testo, re.I):
                     cg = re.match(rf"(?:{alt})", testo[m.end():], re.I).group(0)
                     self._iniziale_inversa(m, cg, cognomi_f, spans, incerti)
@@ -1481,6 +1753,7 @@ class Sessione:
         out.append(testo[cur:])
         if not controllo:  # il controllo di ritorno guarda solo il testo, non gli avvisi
             incerti += self._sospetti(testo, finali)
+            self._impronte.clear()
         log.info("ripristina sessione=%s ripristinati=%d incerti=%d", self.id, len(finali), len(incerti))
         return Esito("".join(out), sostituzioni, conteggi, [], incerti)
 
@@ -1628,27 +1901,35 @@ class Sessione:
     def _stessa_data(self, originale: str, d, delta: int) -> bool:
         """La forma originale salvata indica la stessa data del calcolo inverso? (evita di riusarla a sproposito)"""
         attesa = d.data + dt.timedelta(days=delta)
+        # la stessa forma si controlla a ogni ripristino (tre o più per documento): l'esito dipende solo da questi dati
+        # (trova_date guarda anche il mese di oggi) e si tiene in memoria
+        chiave = (originale, attesa, d.granularita, self.config.anni_contesto, self.convenzione, dt.date.today())
+        esito = self._cache_stessa_data.get(chiave)
+        if esito is None:
+            if len(self._cache_stessa_data) > 8192:
+                self._cache_stessa_data.clear()
+            esito = self._cache_stessa_data[chiave] = self._stessa_data_calcolo(originale, d.granularita, attesa)
+        return esito
+
+    def _stessa_data_calcolo(self, originale: str, granularita: str, attesa: dt.date) -> bool:
         trovate = trova_date(originale, attesa.year, self.config.anni_contesto, self.convenzione)
-        if len(trovate) != 1 or trovate[0].granularita != d.granularita:
+        if len(trovate) != 1 or trovate[0].granularita != granularita:
             return False
         t = trovate[0].data
-        if d.granularita == "giorno":
+        if granularita == "giorno":
             return t == attesa
-        if d.granularita == "giorno_senza_anno":
+        if granularita == "giorno_senza_anno":
             return (t.month, t.day) == (attesa.month, attesa.day)
-        if d.granularita == "mese":
+        if granularita == "mese":
             return (t.year, t.month) == ((attesa.replace(day=15)).year, attesa.month)
         return t.year == attesa.year
 
     def _sospetti(self, testo: str, finali: list) -> list:
         """Parole simili a un alias ma non identiche (alias riscritti o storpiati dal modello)."""
         coperti = [(s.inizio, s.fine) for s in finali]
-        alias = {norm(u["f"]) for u in self.unita.values() if len(u["f"]) >= 5}
-        alias |= {norm(v["f"]) for k, v in self.valori.items() if k.startswith(("CITTA|", "AZIENDA|")) and len(v["f"]) >= 5}
+        ind = self._indici()
+        alias = ind.alias_simili  # tenuti in un indice: il confronto non scorre più tutti gli alias a ogni parola
         out = []
-        per_lung: dict = {}
-        for a in alias:
-            per_lung.setdefault(len(a), []).append(a)
         occ = Intervalli()
         for a, b in coperti:
             occ.aggiungi(a, b)
@@ -1661,14 +1942,10 @@ class Sessione:
                 continue
             if w in visti and not visti[w]:
                 continue
-            vicini = [a for n in range(len(w) - 2, len(w) + 2) for a in per_lung.get(n, ())]
-            visti[w] = False
-            for a in vicini:
-                if (w.startswith(a) and len(w) - len(a) <= 2) or _lev(w, a, 1) <= 1:
-                    visti[w] = True
-                    out.append({"testo": m.group(0), "inizio": m.start(), "fine": m.end(),
-                                "motivo": "parola simile a un alias: forse riscritta dal modello, non ripristinata"})
-                    break
+            visti[w] = ind.simile(w)
+            if visti[w]:
+                out.append({"testo": m.group(0), "inizio": m.start(), "fine": m.end(),
+                            "motivo": "parola simile a un alias: forse riscritta dal modello, non ripristinata"})
         return out
 
     def flusso(self, trattieni: int | None = None) -> "RipristinoFlusso":

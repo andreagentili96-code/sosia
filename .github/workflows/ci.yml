@@ -42,6 +42,7 @@ jobs:
   installer:
     name: Windows installer
     runs-on: windows-latest
+    timeout-minutes: 15
     defaults:
       run:
         shell: powershell

@@ -55,7 +55,7 @@ function Install-Sosia {
     }
     Write-Host "Installo Sosia da $Pacchetto"
     & $uv tool install --force --python 3.12 "sosia-pii[proxy,pdf,xlsx] @ $Pacchetto"
-    if ($LASTEXITCODE -ne 0) { throw 'Installazione di Sosia non riuscita. Se la finestra "Sosia (proxy)" e'' aperta, chiudila e riprova.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Installazione di Sosia non riuscita. Se la finestra del proxy (sosia.exe) e'' aperta, chiudila e riprova.' }
     if (-not $SenzaPath) { & $uv tool update-shell }
     $sosia = Join-Path $bin 'sosia.exe'
     if (-not (Test-Path $sosia)) { throw "Comando non trovato: $sosia" }
@@ -92,7 +92,9 @@ exit $errori
 setlocal
 set PORTA=8941
 curl -s -m 2 http://127.0.0.1:%PORTA%/salute | "%SystemRoot%\System32\find.exe" "sosia" >nul && goto pronto
-start "Sosia (proxy)" /min "%~dp0sosia.exe" proxy --porta %PORTA%
+rem Start-Process e non "start": il proxy resta acceso e non deve tenere aperta l'uscita di questo comando.
+set "SOSIA_EXE=%~dp0sosia.exe"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "Start-Process -WindowStyle Minimized -FilePath $env:SOSIA_EXE -ArgumentList 'proxy --porta %PORTA%'"
 for /l %%i in (1,1,30) do (
   curl -s -m 1 http://127.0.0.1:%PORTA%/salute | "%SystemRoot%\System32\find.exe" "sosia" >nul && goto pronto
   ping -n 2 127.0.0.1 >nul

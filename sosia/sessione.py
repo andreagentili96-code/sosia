@@ -563,6 +563,7 @@ class Sessione:
         self._testo_norm = ""
         self._versione = 0
         self._ind: _Indici | None = None   # indici di ricerca sulla mappa: solo in memoria, si rifanno da soli
+        self._basi = None                  # (mappa, voci contate, ultime parole degli alias): solo in memoria
         self._impronte: dict = {}          # ultimi testi «piegati» (solo in memoria)
         self._cache_stessa_data: dict = {}  # esiti di _stessa_data (solo in memoria)
         self.convenzione = "DMY"   # date numeriche: «DMY» (Italia, Regno Unito) o «MDY» (Stati Uniti); serve al ripristino
@@ -631,6 +632,14 @@ class Sessione:
             ind.n_usati_valori = len(self.valori_finti)
         return ind.usati
 
+    def _basi_alias(self) -> set:
+        """Ultima parola di ogni alias di persona già dato. L'insieme sta in memoria e cresce con le voci nuove; si
+        rifà da capo se la mappa non è più quella da cui è nato (sessione ricaricata)."""
+        b = self._basi
+        if b is None or b[0] is not self.unita or b[1] != len(self.unita):
+            b = self._basi = (self.unita, len(self.unita), {norm(u["f"].split()[-1]) for u in self.unita.values()})
+        return b[2]
+
     # ------------------------------------------------------------------ persone
     def _alias_unita(self, ruolo: str, genere: str | None, vietati: set) -> str:
         if ruolo == "nome":
@@ -640,15 +649,44 @@ class Sessione:
                 pool = dati.ALIAS_NOMI_F if genere == "F" else dati.ALIAS_NOMI_M
         else:
             pool = DE.ALIAS_SURNAMES if self._pool_en else dati.ALIAS_COGNOMI
-        usati = set(self.unita_finte) | set(self.unita) | vietati
-        scelte = [x for x in pool if norm(x) not in usati]
+        finte, vere = self.unita_finte, self.unita  # le mappe si interrogano dove sono: nessuna copia a ogni alias
+
+        def libero(x: str) -> bool:
+            n = norm(x)
+            return n not in finte and n not in vere and n not in vietati
+
+        scelte = [x for x in pool if libero(x)]
         if scelte:
             return self._rng.choice(scelte)
         for _ in range(200):
             x = G.sillabe_cognome(self._rng) if ruolo == "cognome" else self._rng.choice(pool) + self._rng.choice(["ina", "etto", "ino", "ella"])
-            if norm(x) not in usati:
+            if libero(x):
                 return x
-        raise RuntimeError("alias esauriti")
+        return self._alias_riserva(ruolo, genere, libero)
+
+    def _alias_riserva(self, ruolo: str, genere: str | None, libero) -> str:
+        """Elenco degli alias finito (qui prima si sollevava «alias esauriti»): si pesca dai dizionari estesi e, finiti
+        anche quelli, da forme a sillabe sempre più lunghe. Fino a questo punto nulla cambia rispetto a prima: stessi
+        alias, stesso ordine, stesso stato del generatore casuale. Gli alias della riserva stanno in mappa come gli
+        altri: il ripristino, il salvataggio e gli indici non li distinguono."""
+        rng = self._rng
+        riserva = dati.riserva_alias(ruolo, genere if ruolo == "nome" else None, self._pool_en)
+        if riserva:
+            for _ in range(30):
+                x = rng.choice(riserva)
+                if libero(x):
+                    return x
+        # forme a sillabe: tante sillabe centrali quante ne servono perché le forme possibili restino molte più
+        # delle voci in mappa (dipende solo dalla mappa, quindi vale uguale dopo salvataggio e ricarica)
+        mezzo, forme = (2, 20160) if ruolo == "cognome" else (1, 1152)
+        while forme < 8 * (len(self.unita) + 1):
+            mezzo, forme = mezzo + 1, forme * 12
+        while True:
+            for _ in range(60):
+                x = G.sillabe_cognome_lungo(rng, mezzo) if ruolo == "cognome" else G.sillabe_nome(rng, genere, mezzo)
+                if libero(x):
+                    return x
+            mezzo += 1
 
     def _registra_unita(self, testo_unita: str, ruolo: str, genere: str | None, vietati: set) -> dict:
         n = re.sub(r"\s+", " ", norm(testo_unita))
@@ -659,7 +697,7 @@ class Sessione:
         forma = " ".join(w if not w.isupper() or len(w) < 2 else w.capitalize() for w in testo_unita.split())
         forma = re.sub(r"(['’])(\w)", lambda m: m.group(1) + m.group(2).upper(), forma)
         particelle = re.match(r"((?:(?:De|Di|Del|Della|Dello|Dei|Degli|Da|Dal|Dalla|La|Lo|Li|Le|El|Van|Von|Ben)\s+)+)", forma)
-        basi = {norm(u["f"].split()[-1]) for u in self.unita.values()}
+        basi = self._basi_alias()
         for _ in range(500):
             alias = self._alias_unita(ruolo, genere, vietati)
             if ruolo == "cognome" and particelle and len(forma.split()) > 1:
@@ -668,6 +706,8 @@ class Sessione:
                 break
         voce = {"ruolo": ruolo, "r": forma, "f": alias, "g": genere}
         self.unita[n] = voce
+        basi.add(norm(alias.split()[-1]))
+        self._basi = (self.unita, len(self.unita), basi)
         if norm(alias) in self.unita_finte:
             self._ind = None  # un alias ripetuto riscrive una voce già vista: gli indici si rifanno da capo
         self.unita_finte[norm(alias)] = n

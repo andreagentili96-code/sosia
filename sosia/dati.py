@@ -291,3 +291,38 @@ _GREZZE_IT = {norm(r) for r in _righe_diz("parole_comuni_it.txt") + _righe_diz("
 NOMI_UFF = {norm(r) for r in _righe_diz("wikidata_nomi_it.txt")} - _GREZZE_IT - LUOGHI_IT - COMUNI_UFF
 COGNOMI_UFF = {norm(r) for r in _righe_diz("wikidata_cognomi_it.txt")} - _GREZZE_IT - LUOGHI_IT - COMUNI_UFF
 NON_NOMI |= {norm(x) for x in "Fg Part Sub Sez Foglio Particella Particelle Mappale Mappali Subalterno Sezione Categoria Classe Vani Rendita".split()}
+
+
+# ------------------------------------------------------------------ riserva di alias (sessioni con migliaia di persone)
+@functools.lru_cache(maxsize=None)
+def riserva_alias(ruolo: str, genere: str | None = None, en: bool = False) -> tuple:
+    """Secondo serbatoio di alias, usato solo quando gli elenchi ALIAS_* (e le loro varianti) sono finiti: nomi e
+    cognomi dei dizionari estesi, di una sola parola, tolti parole comuni, luoghi, personaggi celebri e forme ambigue.
+    Ordine fisso (alfabetico), così la scelta dipende solo dal seme. Si calcola alla prima richiesta."""
+    from . import dati_en as DE
+    luoghi = LUOGHI_IT | COMUNI_UFF | LOCALITA_UFF | AMBIGUI_LUOGHI_IT | DE._LUOGHI_TUTTI | DE.AMBIGUI_LUOGHI_EN
+    comuni = _GREZZE_IT | DE.COMMON_WORDS | DE.SURNAME_WORDS | DE.TITOLI_EN | NON_NOMI | CELEBRI | NOMI_PAROLA | COGNOMI_PAROLA | AMBIGUI_NOMI
+    nomi = {norm(x) for x in NOMI_M + NOMI_F + DE.FIRST_M + DE.FIRST_F} | NOMI_EXTRA_M | NOMI_EXTRA_F | NOMI_UFF | DE.NOMI_UFF_M | DE.NOMI_UFF_F
+    if ruolo == "cognome":
+        if en:
+            fonte = list(DE.SURNAMES) + DE._righe("census_cognomi_us.txt")
+        else:
+            fonte = _righe_diz("wikidata_cognomi_it.txt") + _righe_diz("cognomi.txt") + list(COGNOMI)
+        vietati = luoghi | comuni | nomi | {norm(x) for x in ALIAS_COGNOMI + DE.ALIAS_SURNAMES}
+    else:
+        if en:
+            righe = [r.split(";") for r in DE._righe("ons_nomi_uk.txt") if ";" in r]
+            fonte = list(DE.FIRST_F if genere == "F" else DE.FIRST_M) + [n for n, g in righe if g.strip() == (genere or "M")]
+        else:
+            fonte = list(NOMI_F if genere == "F" else NOMI_M) + [n for n, g in _NOMI_DIZ if g.strip() == (genere or "M")]
+        cognomi = {norm(x) for x in COGNOMI + DE.SURNAMES} | COGNOMI_EXTRA | COGNOMI_UFF
+        vietati = luoghi | comuni | cognomi | {norm(x) for x in ALIAS_NOMI_M + ALIAS_NOMI_F + DE.ALIAS_FIRST_M + DE.ALIAS_FIRST_F}
+        vietati |= {norm(x) for x in (NOMI_M + DE.FIRST_M if genere == "F" else NOMI_F + DE.FIRST_F)}  # mai un nome dell'altro genere
+    scelti = {}
+    for x in fonte:
+        x = x.strip()
+        if len(x) >= 4 and x.isalpha() and x[0].isupper() and x[1:].islower():
+            n = norm(x)
+            if n.isascii() and n not in vietati:
+                scelti.setdefault(n, x)
+    return tuple(scelti[n] for n in sorted(scelti))

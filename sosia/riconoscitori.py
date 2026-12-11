@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from . import dati, dati_en as _DE, validatori as V
+from . import dati, dati_en as _DE, giuridico as _GIU, validatori as V
 from .dati import norm
 from .intervalli import Intervalli
 
@@ -44,7 +44,7 @@ class PersonaCandidata:
 _UP = "A-ZÀ-ÖØ-Ý"
 _LO = "a-zß-öø-ÿ"
 PAROLA_NOME = re.compile(
-    rf"(?:(?:De|Di|Del|Della|Dello|Dei|Degli|Da|Dal|Dalla|La|Lo|Li|Le|Lu|Mac|Van|Von|El|Ben|Abu|Bin|Ould|EL|DE|DI|DEL|DELLA|DA|DAL|LA|LO|LI)\s+)?"
+    rf"(?:(?:De['’]|DE['’]|De|Di|Del|Della|Dello|Dei|Degli|Da|Dal|Dalla|La|Lo|Li|Le|Lu|Mac|Van|Von|El|Ben|Abu|Bin|Ould|EL|DE|DI|DEL|DELLA|DA|DAL|LA|LO|LI)[ \t]+)?"  # sulla stessa riga: «DA» a fine riga non apre un cognome
     rf"(?:(?:D|L|Dell|Dall|Sant|DELL|DALL)['’])?(?:[{_UP}][{_LO}]+(?:['’][{_UP}][{_LO}]+)?|[{_UP}]{{2,}}(?:['’][{_UP}]+)?)"
     rf"(?:-[{_UP}][{_LO}]+|-[{_UP}]{{2,}})?(?![\w]|['’](?!s(?![\w]))[{_LO}])")  # «Com'è», «Dov'era», «Quest'anno»: parole elise, non nomi
 # Elenchi curati (servono anche da soli) e dizionari estesi (solo accanto a un altro indizio: titolo, etichetta,
@@ -93,7 +93,7 @@ def genere_nome(parola: str) -> str | None:
 
 def _non_nome(parola: str) -> bool:
     n = norm(parola)
-    return (n in dati.NON_NOMI or n.rstrip(".") in dati.NON_NOMI or n in COMUNI or n in _DE.COMMON_WORDS
+    return (n in _GIU.PAROLE_FUNZIONE or n in dati.NON_NOMI or n.rstrip(".") in dati.NON_NOMI or n in COMUNI or n in _DE.COMMON_WORDS
             or n in _PAROLE_COMUNI)
 
 
@@ -106,6 +106,8 @@ def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = Tru
         if not m:
             break
         w = m.group(0)
+        if _GIU.abbreviazione_col_punto(testo, m.end(), w):
+            break  # «Anna Brafumardu Pres. Rel.»: «Pres.» è il presidente, non un pezzo del cognome
         if _non_nome(w) and not (parole and norm(w) in COMUNI and norm(w) in COGNOMI):
             break  # «Pasquale Ferrara»: dopo un nome, un comune che è anche cognome è il cognome
         parole.append((m.start(), m.end(), w))
@@ -262,11 +264,12 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         n = norm(w)
         if n not in NOMI or " " in w:
             continue
-        if w.isupper() and n not in NOMI_BASE and _riga_maiuscola(testo, m.start()):
-            continue  # titoli in maiuscolo («DATI CATASTALI»): solo i nomi dell'elenco curato
         dopo = leggi_parole(testo, m.end() + 1, massimo=2) if testo[m.end():m.end() + 1] == " " else []
+        if w.isupper() and n not in NOMI_BASE and _riga_maiuscola(testo, m.start()) and not (
+                dopo and re.match(r"(?:DE|DI|DEL|DELLA|DA|DAL|LA|LO|LI)[ \t]", dopo[0][2])):
+            continue  # titoli in maiuscolo («DATI CATASTALI»): solo i nomi dell'elenco curato (o «GIACINTA DE ROSA»)
         prima = None
-        pm = re.search(rf"((?:(?:De|Di|Del|Della|Lo|La|Li|Da|Dal|Dalla|DE|DI|DEL|DELLA|LO|LA|LI|DA)[ \t])?(?:D['’]|Dall['’]|Dell['’]|DALL['’]|DELL['’])?"
+        pm = re.search(rf"((?:(?:De['’]|DE['’]|De|Di|Del|Della|Lo|La|Li|Da|Dal|Dalla|DE|DI|DEL|DELLA|LO|LA|LI|DA)[ \t])?(?:D['’]|Dall['’]|Dell['’]|DALL['’]|DELL['’])?"
                        rf"(?:[{_UP}][{_LO}]+|[{_UP}]{{2,}})(?:['’][{_UP}][{_LO}]+)?)[ \t]$", testo[max(0, m.start() - 40):m.start()])
         if pm and not _non_nome(pm.group(1)):
             prima = (m.start() - len(pm.group(0)), m.start() - 1, pm.group(1))
@@ -285,6 +288,10 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         w = m.group(0)
         n = norm(w)
         if n in COGNOMI_BASE and n not in NOMI and (n not in dati.COGNOMI_PAROLA or modalita == "fuga"):
+            if n in _GIU.PAROLE_FUNZIONE or _GIU.abbreviazione_col_punto(testo, m.end(), w):
+                continue  # «Di talché», «IN NOME DEL POPOLO», «Cass.»: mai un cognome da solo
+            if n in _GIU.ABBREVIAZIONI and not RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()]):
+                continue  # «PRO-SOLVENDO», «Est»: un cognome solo con un titolo accanto
             if _inizio_frase(testo, m.start()) and n in dati.COGNOMI_PAROLA:
                 continue
             if n in dati.COGNOMI_PAROLA and not RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()]):
@@ -370,6 +377,9 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             w = m.group(0)
             if _inizio_frase(testo, m.start()) or _non_nome(w) or len(w) < 3:
                 continue
+            if _GIU.abbreviazione_col_punto(testo, m.end(), w) or (
+                    norm(w) in _GIU.ABBREVIAZIONI and not RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()])):
+                continue  # «Cass. civ.», «Presidente Est.», «PRO SOLUTO»
             if w.isupper() and (len(w) <= 4 or _riga_maiuscola(testo, m.start())):
                 continue  # sigle (ASL, INPS, RG) e intestazioni in maiuscolo («LETTERA DI DIMISSIONE»)
             ultima = re.split(r"[ '’]", w)[-1]
@@ -879,6 +889,10 @@ RE_CONTESTO_LOCALITA = re.compile(r"(?i)(?:\bCOMUNE\s+DI|\b(?-i:DI|DA|IN|A)|\bfr
                                   r"\bcomune\s+di|\bpaese\s+di|\bvive\s+a|\bsit[oa]\s+in|\d{5}[ \t]+)\s*$")
 RE_SIGLA_DOPO = re.compile(r"[ \t]*\((?:A[GLNOPQRT]|B[AGILNORSTZ]|C[AEHILNORSZT]|E[N]|F[CEGIMORU]|G[EOR]|I[MS]|K[R]|L[CEIOTU]|"
                            r"M[BCEIN-OST]|N[AOU]|O[GLRT]|P[ACDEGIN-OR-VZ]|R[AC-EGIMNOV]|S[AIOPRSUV]|T[AEOPNRS]|U[D]|V[ABCEIRTV])\)")
+# Contesto «forte» per una località che è anche una parola comune («SOCI», «Pace», «Sale»): una preposizione sola non basta.
+RE_CONTESTO_LOCALITA_FORTE = re.compile(r"(?i)(?:\bcomune\s+di|\bfrazione(?:\s+di)?|\bfraz\.|\blocalit[àa]|\bloc\.|\bborgo|\bcontrada|"
+                                        r"\bc\.da|\bnat[oaie]\s+(?:a|in)|\bresident[ei]\s+(?:a|in)|\bdomiciliat[oaie]\s+(?:a|in)|"
+                                        r"\babita(?:nte)?\s+a|\bvive\s+a|\bsit[oa]\s+in|\d{5}[ \t]+)\s*$")
 RE_PREP_LUOGO_IT = re.compile(r"(?i)\b(?:a|ad|di|da|in|presso|verso|per|tra|fra|nel|nei|comune|frazione|località|loc\.)\s+$")
 
 
@@ -915,6 +929,11 @@ def luoghi_it(testo: str) -> list[Span]:
                                or len(n) < 4 or n in _LESSICO_PRE)
                     if ambiguo and not RE_PREP_LUOGO_IT.search(testo[max(0, a - 12):a]):
                         continue
+                    if ((n in _PAROLE_COMUNI or n in dati._GREZZE_IT) and n not in dati.COMUNI_UFF
+                            and (cand.isupper() or _inizio_frase(testo, a))
+                            and not RE_CONTESTO_LOCALITA_FORTE.search(testo[max(0, a - 30):a])
+                            and not RE_SIGLA_DOPO.match(testo, a + len(cand))):
+                        continue  # «DEBITI DEI SOCI»: una parola comune è una località solo con «nato a», «frazione», il CAP…
                 out.append(Span(a, a + len(cand), "CITTA", cand, 0.75))
                 cap = re.match(r"[ \t]*,?[ \t]*\(?(\d{5})(?![\d/.,]\d|\d)", testo[a + len(cand):])  # «Treviso 31100», «Carpi (41012)»
                 if cap:

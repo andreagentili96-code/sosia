@@ -6,6 +6,27 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Italian legal language is never touched, by default, without configuration: abbreviations ("Cass. civ.", "Pres.", "Est.",
+  "Cron.", "Ill.mo", "Sigg.ri", "c.p.c.", "d.P.R."), statutes in every form ("decreto legislativo numero 231 del 2002",
+  "legge 23 dicembre 1994, n. 724", "art. 8 quater, comma 2", "decreto del Presidente della Repubblica 29 settembre 1973,
+  n. 600", which was read as an address) and case-law citations used as precedents (court, section, number, date and year:
+  "Cass. civ., Sez. 3, n. 9270 del 18/03/2008", "Trib. Milano, 5 aprile 2016, n. 4321", also split across lines by OCR).
+  Before, "Cass." became a first name, "Pres." was glued to the surname before it, citation numbers and dates were replaced
+  and "Sez. 3" was read as a cadastral section. A citation stays replaced when it is our own case: its number was seen after
+  "R.G.", "Cron.", "Rep.", "causa n.", "Sentenza n."; it is followed by "tra le parti"; or it is the decision appealed
+  ("avverso la sentenza del Tribunale di …"). A merit court told as "la sentenza del Tribunale di X n. …" is treated as ours.
+  Citations and statutes read in the originals come back unchanged even when their city is also an alias.
+- "Di", "Del", "De", "Della" are in the surname list: after "Antonio Di Marzio" the word "Di" alone was registered as a
+  surname and then replaced everywhere ("IN NOME DEL POPOLO", "Di talché"). Prepositions, articles and conjunctions, also in
+  upper case and as OCR writes them ("Dl", "lN"), are never a name on their own; entries already in a saved map stop
+  spreading and old texts still restore. A legal abbreviation without the dot ("Pro", "Est") is a surname only next to a
+  title or a first name. Compound surnames ("Di Marzio", "DE' MEDICI") are replaced as before.
+- "DA" at the end of a line was joined to the name on the next line as one surname; a party written alone on an upper-case
+  line with a particle surname ("GIACINTA DE ROSA") was left in clear.
+- A word that is both a common word and a hamlet ("DEI SOCI") is a place in upper case or at the start of a sentence only
+  with a strong context ("nato a", "residente in", "Comune di", "frazione", postcode, province).
+- The same number of our case got different aliases depending on how it was written ("n. 812/2023", "n. 812/23",
+  "n. 812 del 2023", "n. 812 del 10/03/2023"): it now has one alias in every form, also with maps saved earlier.
 - A common word or an acronym that had entered the map as a surname ("COM" next to a first name, "Cassazione",
   "Sentenza") was then replaced everywhere: "Com'è finita" became "<alias>'è finita", "La Cassazione rigetta" got a
   surname, "SENTENZA N. 3" lost its "N." as an initial. Such an entry is now replaced only where a title or a first

@@ -59,3 +59,24 @@ def test_seconda_data_di_un_intervallo_uguale_al_resto_del_testo():
         assert (lungo and (lungo.span(), lungo.groupdict())) == (corto and (corto.span(), corto.groupdict()))
         n += 1
     assert n > 1000
+
+
+def test_schemi_del_ripristino_uguali_a_tutti_gli_schemi_filtrati():
+    """Il ripristino chiede a trova_schemi solo i riconoscitori dei tipi che usa: stesso elenco, ordine compreso, che
+    filtrando il risultato completo (CATASTO compreso: dimenticarlo rompeva test_invarianza)."""
+    from sosia import riconoscitori as R
+    from sosia import sessione as S
+    from test_mappa_grande import documento
+    testi = [documento(i) for i in range(25)] + [
+        "Immobile in Catasto Fg. 211 Part. 1042 Sub. 18, particelle 48, 49 e 50, sezione B foglio 3.",
+        "Carta 5412 75** **** 3390, passaporto YA1234567, targa AB123CD, tel. +39 333 1234567, n. verde 800 123456.",
+        "IBAN it60x0542811101000000123456, P.IVA 12345678903, C.F. RSS MRA 80A01 H501U, pratica n. 12/2024-B.",
+        "Dear John, SSN 123-45-6789, NINO AB123456C, sort code 12-34-56, account 12345678, VIN 1HGCM82633A004352.",
+        "Sede: Piacenza, via Emilia 97, 29121 Piacenza (PC), https://esempio.it, mario.rossi@esempio.it, 10.0.0.1.",
+    ]
+    for t in testi:
+        tutti = [(s.inizio, s.fine, s.tipo, s.testo, s.confidenza, s.meta) for s in R.trova_schemi(t, "bilanciata", sanitari=False)
+                 if s.tipo in S._TIPI_RITORNO]
+        solo = [(s.inizio, s.fine, s.tipo, s.testo, s.confidenza, s.meta)
+                for s in R.trova_schemi(t, "bilanciata", sanitari=False, solo_ritorno=True)]
+        assert [x for x in solo if x[2] in S._TIPI_RITORNO] == tutti

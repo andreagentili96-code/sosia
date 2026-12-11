@@ -36,6 +36,8 @@ log = logging.getLogger("sosia")
 _NOMI_STATI = "|".join(sorted(DE.US_STATES.values(), key=len, reverse=True)).replace("{", "{{").replace("}", "}}")
 TIPI_EN = ("SSN", "ITIN", "NINO", "NHS", "ROUTING", "SORTCODE", "CONTO", "PASSAPORTO", "PATENTE", "VIN", "CATASTO")
 TIPI_SCHEMA = ("CF", "IBAN", "PIVA", "CARTA", "TELEFONO", "IP", "TARGA", "DOCUMENTO", "CODICE", "PRATICA", "NUMERO", "CAP") + TIPI_EN
+# tipi degli schemi che il ripristino legge (trova_schemi con solo_ritorno=True deve produrli tutti)
+_TIPI_RITORNO = ("CF", "IBAN", "PIVA", "CARTA", "TELEFONO", "TARGA", "DOCUMENTO", "PRATICA", "CODICE") + TIPI_EN
 _CIFRE = {"PIVA", "CARTA", "NUMERO", "SSN", "ITIN", "NHS", "ROUTING", "SORTCODE"}
 _FONTI_EN = {"title", "cue", "label", "last-first", "dictionary", "first-name", "surname"}
 _SANTI = {"san", "santa", "santo", "sant'", "s.", "ss.", "beata", "beato", "madonna"}
@@ -2169,13 +2171,13 @@ class Sessione:
             if m.group(0) in self.segnaposti:
                 spans.append(R.Span(m.start(), m.end(), "CALCOLO", m.group(0), 1.0, {"nuovo": self.segnaposti[m.group(0)]}))
         # a) schemi con controllo: si normalizza e si cerca il finto
-        schemi = R.trova_schemi(testo, "bilanciata", sanitari=False)
+        schemi = R.trova_schemi(testo, "bilanciata", sanitari=False, solo_ritorno=True)
         if self.inglese:
             schemi += EN.trova_schemi_en(testo)
         else:
             schemi += EN.trova_telefoni_esteri(testo)
         for s in schemi:
-            if s.tipo not in ("CF", "IBAN", "PIVA", "CARTA", "TELEFONO", "TARGA", "DOCUMENTO", "PRATICA", "CODICE") + TIPI_EN:
+            if s.tipo not in _TIPI_RITORNO:
                 continue
             k = self.valori_finti.get(f"{s.tipo}|{canon(s.tipo, s.testo)}")
             if k:

@@ -261,22 +261,25 @@ frattura del femore""".replace("\n", "").split("|")
 
 
 # ------------------------------------------------------------------ dizionari estesi (sosia/dizionari), solo per riconoscere
+_nc = norm.__wrapped__  # al caricamento: stessa funzione, senza riempire la memoria di norm
+
+
 def _righe_diz(nome: str) -> list[str]:
     from pathlib import Path
     p = Path(__file__).with_name("dizionari") / nome
     if not p.exists():
         return []
-    return [r.strip() for r in p.read_text(encoding="utf-8").splitlines() if r.strip() and not r.startswith("#")]
+    return [t for r in p.read_text(encoding="utf-8").splitlines() if (t := r.strip()) and not r.startswith("#")]
 
 
-LUOGHI_IT = {norm(r.split(";")[0]) for f in ("comuni_it.txt", "frazioni_it.txt", "citta_mondo_it.txt") for r in _righe_diz(f)}
-LUOGHI_IT |= {norm(c[0]) for c in COMUNI}
-AMBIGUI_LUOGHI_IT = {norm(x) for x in _righe_diz("ambigui_it.txt")}
+LUOGHI_IT = {_nc(r.split(";")[0]) for f in ("comuni_it.txt", "frazioni_it.txt", "citta_mondo_it.txt") for r in _righe_diz(f)}
+LUOGHI_IT |= {_nc(c[0]) for c in COMUNI}
+AMBIGUI_LUOGHI_IT = {_nc(x) for x in _righe_diz("ambigui_it.txt")}
 _NOMI_DIZ = [r.split(";") for f in ("nomi.txt", "diminutivi.txt") for r in _righe_diz(f) if ";" in r]
-NOMI_EXTRA_M = {norm(n) for n, g in _NOMI_DIZ if g.strip() in ("M", "U")}
-NOMI_EXTRA_F = {norm(n) for n, g in _NOMI_DIZ if g.strip() in ("F", "U")}
-COGNOMI_EXTRA = {norm(r) for r in _righe_diz("cognomi.txt")}
-AMBIGUI_NOMI = {norm(r) for r in _righe_diz("ambigui_nomi.txt")}
+NOMI_EXTRA_M = {_nc(n) for n, g in _NOMI_DIZ if g.strip() in ("M", "U")}
+NOMI_EXTRA_F = {_nc(n) for n, g in _NOMI_DIZ if g.strip() in ("F", "U")}
+COGNOMI_EXTRA = {_nc(r) for r in _righe_diz("cognomi.txt")}
+AMBIGUI_NOMI = {_nc(r) for r in _righe_diz("ambigui_nomi.txt")}
 NOMI_PAROLA |= AMBIGUI_NOMI & (NOMI_EXTRA_M | NOMI_EXTRA_F)
 COGNOMI_PAROLA |= AMBIGUI_NOMI
 LUOGHI_IT -= set()  # (i luoghi restano separati dai nomi: «Ferrara» è città e cognome)
@@ -284,13 +287,13 @@ LUOGHI_IT -= set()  # (i luoghi restano separati dai nomi: «Ferrara» è città
 # SEPARATI dagli elenchi di prima: valgono solo con un contesto (preposizione, «frazione», «nato a», CAP, sigla), così
 # «Re», «Ponte», «Calendasco» non diventano luoghi ovunque e le parole comuni del prefiltro non cambiano.
 ISTAT_COMUNI = [tuple(r.split(";")) for r in _righe_diz("istat_comuni.txt") if r.count(";") == 2]
-COMUNI_UFF = {norm(c[0]) for c in ISTAT_COMUNI} - LUOGHI_IT
+COMUNI_UFF = {_nc(c[0]) for c in ISTAT_COMUNI} - LUOGHI_IT
 CATASTALE_COMUNE = {c[2]: (c[0], c[1]) for c in ISTAT_COMUNI}
-LOCALITA_UFF = {norm(r.split(";")[0]) for r in _righe_diz("istat_localita.txt")} - LUOGHI_IT - COMUNI_UFF
-_GREZZE_IT = {norm(r) for r in _righe_diz("parole_comuni_it.txt") + _righe_diz("parole_comuni_en.txt")}
-NOMI_UFF = {norm(r) for r in _righe_diz("wikidata_nomi_it.txt")} - _GREZZE_IT - LUOGHI_IT - COMUNI_UFF
-COGNOMI_UFF = {norm(r) for r in _righe_diz("wikidata_cognomi_it.txt")} - _GREZZE_IT - LUOGHI_IT - COMUNI_UFF
-NON_NOMI |= {norm(x) for x in "Fg Part Sub Sez Foglio Particella Particelle Mappale Mappali Subalterno Sezione Categoria Classe Vani Rendita".split()}
+LOCALITA_UFF = {_nc(r.split(";")[0]) for r in _righe_diz("istat_localita.txt")} - LUOGHI_IT - COMUNI_UFF
+_GREZZE_IT = {_nc(r) for r in _righe_diz("parole_comuni_it.txt") + _righe_diz("parole_comuni_en.txt")}
+NOMI_UFF = {_nc(r) for r in _righe_diz("wikidata_nomi_it.txt")} - _GREZZE_IT - LUOGHI_IT - COMUNI_UFF
+COGNOMI_UFF = {_nc(r) for r in _righe_diz("wikidata_cognomi_it.txt")} - _GREZZE_IT - LUOGHI_IT - COMUNI_UFF
+NON_NOMI |= {_nc(x) for x in "Fg Part Sub Sez Foglio Particella Particelle Mappale Mappali Subalterno Sezione Categoria Classe Vani Rendita".split()}
 
 # Lessico giuridico e amministrativo: parole e sigle che negli atti compaiono in maiuscolo o a inizio frase («SENTENZA»,
 # «Rigetta l'appello», «LA CTU», «Cassazione», «D.lgs.») e che il dizionario delle parole comuni non ha. Non sono nomi

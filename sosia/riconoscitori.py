@@ -363,12 +363,18 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         if parole and not (len(parole) == 1 and norm(parole[0][2]) in _DE.COMMON_WORDS):
             aggiungi(parole, "indizio", 0.85)
     # saluti e firme su una riga da sola: «Mo,» in apertura, «Rhi» dopo «Cheers,»
+    lung_senza_coda = None  # len(testo.rstrip()), calcolata una volta sola e solo se serve
     for m in RE_RIGA_UNA_PAROLA.finditer(testo):
         w = m.group("n")
         if _non_nome(w) or norm(w) in _DE.COMMON_WORDS or norm(w) in _LESSICO_PRE:
             continue
-        precedente = testo[:m.start()].rstrip().rsplit("\n", 1)[-1]
-        if m.group("virgola") or RE_CONGEDO.search(precedente) or (len(w) <= 4 and m.end() >= len(testo.rstrip()) - 2):
+        e = m.start()  # la riga prima, senza copiare tutto il testo che precede (prima: una copia per ogni riga)
+        while e > 0 and testo[e - 1].isspace():
+            e -= 1
+        precedente = testo[testo.rfind("\n", 0, e) + 1:e]
+        if lung_senza_coda is None and len(w) <= 4:
+            lung_senza_coda = len(testo.rstrip())
+        if m.group("virgola") or RE_CONGEDO.search(precedente) or (len(w) <= 4 and m.end() >= lung_senza_coda - 2):
             aggiungi([(m.start("n"), m.end("n"), w)], "firma", 0.8)
     for m in RE_CONGEDO_IN_RIGA.finditer(testo):  # «Cheers, Mo», «Un saluto, Fede»
         w = m.group("n")

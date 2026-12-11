@@ -136,6 +136,13 @@ s = Sessione(Configurazione(intoccabili=("Villa dei Fiori", "Casa di Cura Villa 
 Italian courts and public bodies ("Tribunale di …", "Corte d'Appello di …", "T.A.R. … - …", "ASL …") keep their name;
 the city is replaced as a city, with the same alias in every form ("TRIBUNALE DI …", "Trib. …", "C.d.A. …").
 
+Italian legal language is protected by default, with no configuration: abbreviations ("Cass. civ.", "Pres.", "Ill.mo",
+"c.p.c."), statutes in every form ("decreto legislativo numero 231 del 2002", "art. 8 quater, comma 2") and case-law
+citations used as precedents ("Cass. civ., Sez. 3, n. 9270 del 18/03/2008", "Trib. Milano, 5 aprile 2016, n. 4321") are
+never replaced. A citation of your own case (its number already seen after "R.G.", "Cron.", "Sentenza n."…, "tra le parti",
+the decision appealed) is replaced like the rest. Limit: a decision of your own case cited only in precedent form, with no
+such sign, stays in clear.
+
 ### Proxy (Anthropic and OpenAI SDKs, CLI agents)
 
 ```bash

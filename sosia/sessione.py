@@ -21,6 +21,7 @@ from dataclasses import asdict, dataclass, field
 
 from . import dati, generatori as G, validatori as V
 from . import dati_en as DE
+from . import giuridico as GIU
 from . import inglese as EN
 from . import prefiltro as PF
 from . import riconoscitori as R
@@ -112,6 +113,22 @@ RE_MARCATORE = re.compile(r"⟦\s*(?P<tipo>OGGI|ETA|ETÀ|GIORNI|SCADENZA|TERMINE
 RE_SEGNAPOSTO = re.compile(r"⟦S\d+⟧")
 RE_ANNOTAZIONE_ETA = re.compile(r" ?\[(?:età \d{1,3} ann[oi]|age \d{1,3})\]")
 RE_CONTESTO_NASCITA = re.compile(r"(?i)\b(?:nat[oa]|nascita|classe|born|birth|dob|d\.o\.b\.?|birthday|birthdate)\b[^\n]{0,30}$")
+
+
+def _fuori_dai_fermi(persone: list, fermi: list) -> list:
+    """Le parole di una persona che cadono in una zona intoccabile si tolgono («Anna Brafumardu Pres.»: resta
+    «Anna Brafumardu»); la persona resta se le rimane almeno una parola."""
+    out = []
+    for p in persone:
+        if not any(a < p.fine and p.inizio < b for a, b in fermi):
+            out.append(p)
+            continue
+        if p.ruoli:
+            continue
+        parole = [w for w in p.parole if not any(a < w[1] and w[0] < b for a, b in fermi)]
+        if parole:
+            out.append(R.PersonaCandidata(parole[0][0], parole[-1][1], parole, p.genere, p.confidenza, p.fonte))
+    return out
 
 
 class FugaRilevata(RuntimeError):
@@ -596,6 +613,9 @@ class Sessione:
         self.config.schemi_intoccabili = tuple(x for x in (self.config.schemi_intoccabili or ()) if x)
         self._rx_schemi_intoccabili = [re.compile(x) for x in self.config.schemi_intoccabili]
         self._deboli: dict = {}            # vedi _debole (solo in memoria)
+        self.cause_nostre: set = set()     # numeri delle nostre cause («812/2023»): una citazione che li contiene non si congela
+        self._zone_giu = (None, [])        # ultimo testo e sue zone giuridiche (solo in memoria)
+        self.zone_viste: set = set()       # impronte delle citazioni e leggi lette negli originali (non il testo)
         self._minuscole_doc = None         # parole minuscole del documento in corso (solo in memoria)
         self._esauriti: set = set()        # elenchi di finti già trovati pieni (solo in memoria): si va subito alla riserva
         self.convenzione = "DMY"   # date numeriche: «DMY» (Italia, Regno Unito) o «MDY» (Stati Uniti); serve al ripristino
@@ -1193,10 +1213,21 @@ class Sessione:
         luoghi = [(x.inizio, x.fine) for x in schemi if x.tipo in ("CITTA", "CAP_CITTA", "UFFICIO") and x.confidenza >= 0.75]
         if luoghi:
             persone = [x for x in persone if not (x.fonte in ("fuga", "cognome") and any(a <= x.inizio and x.fine <= b for a, b in luoghi))]
+        nuove = GIU.numeri_nostri(testo)
+        if not nuove <= self.cause_nostre:
+            self.cause_nostre |= nuove
+            self._zone_giu = (None, [])
+            self._toccata()
         fermi = self._fermi(testo)
+        for a, b in self._zone_giu[1]:  # citazioni e leggi lasciate vere: al ritorno restano come sono
+            if b - a > 12:
+                imp = GIU.impronta(testo[a:b])
+                if imp not in self.zone_viste:
+                    self.zone_viste.add(imp)
+                    self._toccata()
         if fermi:  # denominazioni intoccabili: nessun dato, nessuna persona e nessun valore noto le tocca
             schemi = [x for x in schemi if not any(a < x.fine and x.inizio < b for a, b in fermi)]
-            persone = [x for x in persone if not any(a < x.fine and x.inizio < b for a, b in fermi)]
+            persone = _fuori_dai_fermi(persone, fermi)
             schemi += [R.Span(a, b, "FERMO", testo[a:b]) for a, b in fermi]
         if self.ner is not None and usa_ner and ignote is not None:
             # modalità «auto»: il modello solo sulle frasi con parole sconosciute che le regole non hanno già coperto
@@ -1257,6 +1288,8 @@ class Sessione:
                     span_date = [y for y in span_date if y is not x]
                 else:
                     schemi.remove(s)
+        if fermi:
+            persone = _fuori_dai_fermi(persone, fermi)  # anche quelle del modello
         prelim = schemi + span_date + [R.Span(p.inizio, p.fine, "PERSONA", testo[p.inizio:p.fine], p.confidenza,
                                               {"cand": p}) for p in persone]
         scelti = R.arbitra(prelim)
@@ -1276,6 +1309,12 @@ class Sessione:
                         nomi.append(testo[a:b])
                     else:
                         cognome = testo[a:b]
+                # «Di», «DEL», «Dl» da soli non sono mai un nome né un cognome
+                nomi = [x for x in nomi if norm(x) not in GIU.PAROLE_FUNZIONE]
+                if cognome and re.sub(r"\s+", " ", norm(cognome)) in GIU.PAROLE_FUNZIONE:
+                    cognome = None
+                if not nomi and not cognome:
+                    continue
                 # Alias: in un testo italiano sempre italiani; altrimenti secondo l'origine del nome («Michael Brown»
                 # inglese, «Anna Rossi» italiana) e, se l'origine è incerta, secondo la lingua della frase.
                 if lingua == "it":
@@ -1458,7 +1497,7 @@ class Sessione:
                     if pm:
                         a = parole[k - 1][1] + len(pm.group(1))
                         parole[k] = (a, parole[k][1], testo[a:parole[k][1]])
-                part = re.search(r"(?:^|[\s(])((?:De|Di|Del|Della|Da|Dal|La|Lo|Li|Le|El|DE|DI|DEL|DELLA|DA|LA|LO|LI|D'|DELL')\s?)$", testo[max(0, x["inizio"] - 8):x["inizio"]])
+                part = re.search(r"(?:^|[ \t(])((?:De|Di|Del|Della|Da|Dal|La|Lo|Li|Le|El|DE|DI|DEL|DELLA|DA|LA|LO|LI|D'|DELL')[ \t]?)$", testo[max(0, x["inizio"] - 8):x["inizio"]])
                 if parole and part and part.group(1).strip():
                     a = x["inizio"] - len(part.group(1))
                     p0 = parole[0]
@@ -1494,9 +1533,31 @@ class Sessione:
             sig = re.search(r"\(([A-Z]{2})\)\s*$", s.testo)
             self._citta(nome, sig.group(1) if sig else None, contesto="sigla" if sig else None)
 
+    def _numero_finto(self, numero: str) -> str:
+        """Finto di un numero di causa o di sentenza («812»), lo stesso in ogni forma in cui il numero compare. Se la
+        mappa (anche di una versione precedente) ha già il numero con l'anno («812/2023»), si riusa quel finto."""
+        k = f"CODICE|{canon('CODICE', numero)}"
+        if k not in self.valori:
+            prefisso = (f"PRATICA|{numero}/", f"CODICE|{numero}/")
+            for kk, vv in self.valori.items():
+                if kk.startswith(prefisso):
+                    x = re.match(r"(\d+)\s?/", str(vv["f"]))
+                    if x and len(x.group(1)) == len(numero) and f"CODICE|{x.group(1)}" not in self.valori_finti:
+                        return self._valore("CODICE", numero, lambda: x.group(1))["f"]
+        return self._valore("CODICE", numero, lambda: G.finto_numero(self._rng, numero))["f"]
+
     def _sostituto(self, testo: str, s: R.Span, avvisi: list) -> str | None:
         t, v = s.tipo, s.testo
         rng = self._rng
+        if t in ("CODICE", "PRATICA"):
+            # Numero di una causa: «812/2023», «812/23», «n. 812 del 2023» danno tutti lo stesso numero finto
+            m = re.fullmatch(r"(\d{1,6})(\s?/\s?)(\d{2}|\d{4})", v)
+            anno = GIU.anno4(m.group(3)) if m else None
+            if m and anno and 1900 <= int(anno) <= self.oggi_reale.year + 1:
+                spostato = str(int(anno) + self.delta_anni)[-len(m.group(3)):]
+                return self._valore(t, v, lambda: self._numero_finto(m.group(1)) + m.group(2) + spostato)["f"]
+            if t == "CODICE" and re.fullmatch(r"\d{1,6}", v):
+                return self._numero_finto(v)
         if t == "DATA":
             d: DataTrovata = s.meta["data"]
             if getattr(d, "ferma", False):
@@ -1713,7 +1774,10 @@ class Sessione:
         out = [(m.start(), m.end()) for m in rx.finditer(testo)] if rx is not None else []
         for rx in self._rx_schemi_intoccabili:
             out += [(m.start(), m.end()) for m in rx.finditer(testo) if m.end() > m.start()]
-        return out
+        # di serie: abbreviazioni, riferimenti di legge e citazioni di giurisprudenza (dati pubblici, mai finti)
+        if self._zone_giu[0] != testo:
+            self._zone_giu = (testo, GIU.zone(testo, self.cause_nostre))
+        return out + self._zone_giu[1]
 
     def _debole(self, k: str) -> int:
         """Quanto vale da sola un'unità già in mappa: 0 un nome come gli altri; 2 una parola della lingua o del lessico
@@ -1725,7 +1789,7 @@ class Sessione:
         if d is None:
             d = 0
             if " " not in k and "-" not in k:
-                if R.parola_debole(k):
+                if R.parola_debole(k) or k in GIU.ABBREVIAZIONI:
                     d = 2
                 elif len(k) <= 4 and k not in R.NOMI and k not in R.COGNOMI:
                     d = 1
@@ -1762,6 +1826,8 @@ class Sessione:
                          or re.match(r"[/\-.]\w", testo[m.end():m.end() + 2]))):
                 continue  # «07/2025» (pratica) dentro la data «01/07/2025»
             if tipo in ("NOME", "COGNOME"):
+                if k in GIU.PAROLE_FUNZIONE or GIU.abbreviazione_col_punto(testo, m.end(), w):
+                    continue  # «di», «del» entrati in mappa da soli: mai più sostituiti; «Cass.», «Pres.» neanche
                 if re.match(r"['’](?!s(?![\w]))[a-zà-ÿ]", testo[m.end():m.end() + 3]):
                     continue  # «Com'è», «Dov'era»: una parola elisa non è il cognome noto «Com»
                 d = self._debole(k)
@@ -2008,6 +2074,11 @@ class Sessione:
         spans += self._marcatori(testo, incerti)
         # d) date: spostamento inverso dentro la finestra della sessione
         spans += self._date_inverse(testo, incerti, contesto_anno)
+        if self.zone_viste:  # una citazione o una legge letta così negli originali torna com'è («Trib. Roma, …»)
+            ferme = [(a, b) for a, b in GIU.zone(testo, self.cause_nostre)
+                     if b - a > 12 and GIU.impronta(testo[a:b]) in self.zone_viste]
+            if ferme:
+                spans = [s for s in spans if s.tipo == "CALCOLO" or not any(a <= s.inizio and s.fine <= b for a, b in ferme)]
         finali = R.arbitra(spans)
         out, cur, sostituzioni, conteggi = [], 0, [], {}
         for s in finali:
@@ -2099,6 +2170,7 @@ class Sessione:
         # Una data futura lontana è una scadenza calcolata dal modello (prescrizione, mutuo), non un fatto storico: torna.
         lontano = hi + dt.timedelta(days=366 * 40)
         out = []
+        zone = GIU.zone(testo, self.cause_nostre)
         for d in trova_date(testo, contesto_anno or self.oggi_fittizio().year, self.config.anni_contesto, self.convenzione):
             if d.normativa:
                 continue
@@ -2117,6 +2189,9 @@ class Sessione:
                 incerti.append({"testo": d.testo, "inizio": d.inizio, "fine": d.fine,
                                 "motivo": "sentenza citata dal modello, assente dai documenti: data lasciata com'è, da verificare"})
                 continue
+            if (d.testo not in self.date_sup and d.data.isoformat() not in self.finte_note
+                    and any(a <= d.inizio and d.fine <= b for a, b in zone)):
+                continue  # data di una legge o di un precedente («Trib. Milano, 5 aprile 2016»): vera, non si tocca
             if d.granularita == "mese":
                 finto = d
                 d = self._mese_inverso(d)
@@ -2247,7 +2322,8 @@ class Sessione:
                 "oggi_reale": self.oggi_reale.isoformat(), "config": asdict(self.config), "unita": self.unita,
                 "persone": self.persone, "valori": self.valori, "civici": self.civici, "cap": self.cap,
                 "date_ferme": sorted(self.date_ferme), "date_finte": self.date_finte,
-                "date_sup": self.date_sup, "date_fidate": sorted(self.date_fidate), "finte_note": sorted(self.finte_note), "segnaposti": self.segnaposti, "iniziali": self.iniziali, "convenzione": self.convenzione, "inglese": self.inglese, "lingua": self._lingua}
+                "date_sup": self.date_sup, "date_fidate": sorted(self.date_fidate), "finte_note": sorted(self.finte_note), "segnaposti": self.segnaposti, "iniziali": self.iniziali, "convenzione": self.convenzione, "inglese": self.inglese, "lingua": self._lingua,
+                "cause_nostre": sorted(self.cause_nostre), "zone_viste": sorted(self.zone_viste)}
 
     @classmethod
     def da_dizionario(cls, d: dict, ner=None) -> "Sessione":
@@ -2270,6 +2346,8 @@ class Sessione:
         s.convenzione = d.get("convenzione", "DMY")
         s.inglese = d.get("inglese", False)
         s._lingua = d.get("lingua", "it")
+        s.cause_nostre = set(d.get("cause_nostre", []))
+        s.zone_viste = set(d.get("zone_viste", []))
         s.unita_finte = {norm(u["f"]): n for n, u in s.unita.items()}
         s.valori_finti = {f"{k.split('|', 1)[0]}|{canon(k.split('|', 1)[0], v['f'])}": k for k, v in s.valori.items()}
         s._toccata()

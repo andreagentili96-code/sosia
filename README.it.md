@@ -140,6 +140,13 @@ regolare, per esempio `Configurazione(schemi_intoccabili=(r"\[fonte:[^\]]*\]",))
 Gli uffici giudiziari e gli enti («Tribunale di …», «Corte d'Appello di …», «T.A.R. … - …», «ASL …») tengono il nome;
 la città si sostituisce come città, con lo stesso finto in ogni forma («TRIBUNALE DI …», «Trib. …», «C.d.A. …»).
 
+Il linguaggio giuridico italiano è protetto di serie, senza configurazione: le abbreviazioni («Cass. civ.», «Pres.»,
+«Ill.mo», «c.p.c.»), i riferimenti di legge in ogni forma («decreto legislativo numero 231 del 2002», «art. 8 quater,
+comma 2») e le citazioni di giurisprudenza usate come precedenti («Cass. civ., Sez. 3, n. 9270 del 18/03/2008», «Trib.
+Milano, 5 aprile 2016, n. 4321») non si sostituiscono mai. Una citazione della propria causa (numero già visto dopo
+«R.G.», «Cron.», «Sentenza n.»…, «tra le parti», la sentenza impugnata) si sostituisce come il resto. Limite: una decisione
+della propria causa citata solo come un precedente, senza nessuno di questi segni, resta in chiaro.
+
 ### Proxy (SDK di Anthropic e OpenAI, agenti da riga di comando)
 
 ```bash

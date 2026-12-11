@@ -49,6 +49,19 @@ All notable changes to this project are documented here. Format based on
   back to UTF-8 with BOM, with a warning.
 - JSON: keys that are data (a codice fiscale, an e-mail, an IBAN used as an index) were left in clear; schema keys
   are unchanged.
+- Options given for a session that already exists (CLI `pseudonimizza --sessione`, proxy, `sessione_bloccata`) were
+  silently ignored: `--fuga` on an open matter still let uncertain names out. Options that protect more (`--fuga`,
+  `--aziende`, `--sanitari sostituisci`, random IBAN bank, a shorter `--scadenza-ore`, not declaring today) are now
+  applied to the session and kept; weaker ones keep the saved setting with a warning; a different `--date` stops with
+  a clear error (it would change what the map means). Restoring is not affected.
+- Proxy: tool and output schemas now protect every string except structure and field names, so `title`, `pattern`,
+  `$comment` and the web search `user_location` (city, region) no longer reach the provider in clear.
+- Proxy streaming: when the provider sends an `error` event mid-stream, closes the stream without the closing events,
+  or drops the connection, the text held back for restoring is now sent (restored) instead of being lost; a dropped
+  connection ends with an error event.
+- Session names: Windows device names with superscript digits («COM¹», «LPT²») no longer crash CLI and proxy; an empty
+  `X-Sosia-Sessione` header gets a 400 with a clear message instead of a 500.
+- `--scadenza-ore` above ten years is refused with an argument error instead of an `OverflowError` traceback.
 - «nessun valore finto libero per il tipo CF»: two real codici fiscali of the same person (an omocodia variant, or a
   wrong check character in the document) were mapped to the same fake, so the second document could not be saved.
   When the computed fake is taken, Sosia now invents another valid codice fiscale (same sex and birth year while

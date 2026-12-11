@@ -31,7 +31,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from .cassaforte import BloccoOccupato, CassaforteIllegibile, ConflittoSessione
+from .cassaforte import (BloccoOccupato, CassaforteIllegibile, ConfigurazioneIncompatibile, ConflittoSessione,
+                         allinea_configurazione)
 from .sessione import Configurazione, FugaRilevata, Sessione, SessioneScaduta
 
 log = logging.getLogger("sosia.proxy")
@@ -58,12 +59,19 @@ class ErroreScudo(Exception):
         self.stato = stato
 
 
+def _nome_valido(nome):
+    if not isinstance(nome, str) or not nome.strip():
+        raise ErroreScudo("Nome di sessione vuoto (intestazione X-Sosia-Sessione o campo «sessione»): indicarne uno, "
+                          "oppure togliere l'intestazione per usare la sessione predefinita", 400)
+
+
 class Scudo:
     """Sessioni del proxy, una per nome (intestazione X-Sosia-Sessione), salvate cifrate se c'è una cassaforte."""
 
-    def __init__(self, cassaforte=None, config: Configurazione | None = None, ner=None):
+    def __init__(self, cassaforte=None, config: Configurazione | None = None, ner=None, esplicite=None):
         self.cassaforte = cassaforte
         self.config = config or Configurazione()
+        self.esplicite = esplicite  # opzioni chieste davvero (None = tutta la configurazione): vedi allinea_configurazione
         self.ner = ner
         self.stato_ner = "pronto" if ner is not None else "nessuno"
         self._sessioni: dict[str, Sessione] = {}
@@ -81,7 +89,10 @@ class Scudo:
         """Blocco del file della sessione (anche verso altri processi) per un carica-modifica-salva."""
         return self.cassaforte.blocco(nome) if self.cassaforte is not None else contextlib.nullcontext()
 
-    def sessione(self, nome: str) -> Sessione:
+    def sessione(self, nome: str, per_scrivere: bool = True) -> Sessione:
+        """La sessione di quel nome. `per_scrivere`: prima di pseudonimizzare, le opzioni del proxy si confrontano con
+        quelle salvate (più protezione si applica, date diverse danno errore); per il solo ripristino no."""
+        _nome_valido(nome)
         s = self._sessioni.get(nome)
         if s is not None and (s.scaduta() or (self.cassaforte is not None and self.cassaforte.cambiata(s, nome))):
             s = None  # scaduta, oppure il file è stato cambiato da un altro processo: si rilegge
@@ -96,9 +107,18 @@ class Scudo:
                     raise ErroreScudo(str(e), 500) from e
             if s is None:
                 s = Sessione(self.config, ner=self.ner)
+                s.__dict__["_allineata"] = True  # nata con la configurazione del proxy
             s.ner_atteso = self.ner is None and self.stato_ner == "caricamento"
             s.config.ner_modo = self.config.ner_modo  # una sessione salvata con la 0.1.0 prende la modalità attuale
             self._sessioni[nome] = s
+        if per_scrivere and not s.__dict__.get("_allineata"):
+            try:
+                avvisi = allinea_configurazione(s, self.config, self.esplicite, nome)
+            except ConfigurazioneIncompatibile as e:
+                raise ErroreScudo(str(e), 409) from e
+            for a in avvisi:
+                log.warning("%s", a)
+            s.__dict__["_allineata"] = True
         return s
 
     def salva_ora(self, nome: str):
@@ -113,6 +133,7 @@ class Scudo:
     def lavora(self, nome: str, lavoro):
         """carica (o rilegge) → lavoro(sessione) → salva, sotto il blocco del file. Se un altro scrittore ha dato alla
         stessa voce un finto diverso vale il suo: la mappa si è già unita e il lavoro si rifà una volta."""
+        _nome_valido(nome)
         for tentativo in (1, 2):
             with self.blocco(nome):
                 s = self.sessione(nome)
@@ -164,18 +185,34 @@ def _profondo(v, f, opaco, campi=frozenset()):
     return out
 
 
+# Negli strumenti e negli schemi JSON: parole chiave e impostazioni che il fornitore deve ricevere identiche
+# (nomi, tipi, formati, riferimenti, indirizzi e credenziali dei server MCP, domini ammessi, paese e fuso orario).
+STRUTTURA_SCHEMI = STRUTTURA | {
+    "format", "$ref", "$schema", "$id", "$anchor", "$dynamicRef", "$dynamicAnchor", "contentEncoding", "contentMediaType",
+    "strict", "required", "server_url", "url", "authorization", "authorization_token", "headers", "allowed_tools",
+    "allowed_domains", "blocked_domains", "file_ids", "vector_store_ids", "require_approval", "country", "timezone",
+    "verbosity", "effort"}
+# Chiavi i cui figli sono nomi di campi (dati dallo schema, non dall'utente) seguiti da uno schema.
+CAMPI_SCHEMI = {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
+
+
 def _schema(v, f):
-    """Definizioni di strumenti e schemi JSON: si trasformano descrizioni e valori, mai i nomi dei campi."""
+    """Definizioni di strumenti e schemi JSON: nel dubbio si protegge. Si trasforma ogni stringa (descrizioni, «title»,
+    «pattern», «$comment», «user_location» della ricerca web…) tranne la struttura e i nomi dei campi."""
+    if isinstance(v, str):
+        return f(v)
     if isinstance(v, list):
         return [_schema(x, f) for x in v]
     if not isinstance(v, dict):
         return v
     out = {}
     for k, x in v.items():
-        if k == "properties" and isinstance(x, dict):
+        if k in CAMPI_SCHEMI and isinstance(x, dict):
             out[k] = {n: _schema(y, f) for n, y in x.items()}
-        elif k == "description" and isinstance(x, str) or k in ("enum", "const", "default", "example", "examples", "input_examples"):
+        elif k in ("enum", "const", "default", "example", "examples", "input_examples"):
             out[k] = _ricorsivo(x, f, _campi(v))
+        elif k in STRUTTURA_SCHEMI or k.endswith("_id") or k.startswith("encrypted"):
+            out[k] = _schema(x, f) if k == "format" and isinstance(x, dict) else x  # «format» di Responses: uno schema
         else:
             out[k] = _schema(x, f)
     return out
@@ -410,21 +447,52 @@ def _sse(evento: str | None, dati: dict | str) -> bytes:
 async def _eventi(righe):
     """Raggruppa le righe SSE in eventi (nome, dati)."""
     nome, dati = None, []
-    async for riga in righe:
-        if riga == "":
-            if dati or nome:
-                yield nome, "\n".join(dati)
-            nome, dati = None, []
-        elif riga.startswith("event:"):
-            nome = riga[6:].strip()
-        elif riga.startswith("data:"):
-            dati.append(riga[5:].lstrip())
+    try:
+        async for riga in righe:
+            if riga == "":
+                if dati or nome:
+                    yield nome, "\n".join(dati)
+                nome, dati = None, []
+            elif riga.startswith("event:"):
+                nome = riga[6:].strip()
+            elif riga.startswith("data:"):
+                dati.append(riga[5:].lstrip())
+    except httpx.TransportError as e:
+        # Connessione con il fornitore caduta a metà: chi legge svuota il testo trattenuto e il client riceve un errore
+        # (mai una risposta tagliata che sembra completa).
+        log.warning("flusso interrotto dal fornitore (%s)", type(e).__name__)
+        if dati or nome:
+            yield nome, "\n".join(dati)
+        yield "error", json.dumps({"type": "error", "error": {"type": "api_error", "message":
+                                   f"Sosia: connessione con il fornitore interrotta ({type(e).__name__})"}})
+        return
     if dati or nome:
         yield nome, "\n".join(dati)
 
 
 async def flusso_anthropic(s: Sessione, righe):
     blocchi: dict[int, dict] = {}
+
+    def svuota(indice, b) -> list[bytes]:
+        """Il testo trattenuto (o gli argomenti raccolti) di un blocco, ripristinato, come ultimo delta."""
+        if b["tipo"] == "text":
+            resto = b["flusso"].chiudi()
+            return [_sse("content_block_delta", {"type": "content_block_delta", "index": indice,
+                                                 "delta": {"type": "text_delta", "text": resto}})] if resto else []
+        if b["json"].strip():
+            testo = _json_stringa(b["json"], lambda x: s.ripristina(x).testo)
+            if testo:
+                return [_sse("content_block_delta", {"type": "content_block_delta", "index": indice,
+                                                     "delta": {"type": "input_json_delta", "partial_json": testo}})]
+        return []
+
+    def svuota_tutti() -> list[bytes]:
+        """Flusso interrotto (evento «error» a metà o connessione chiusa): quanto è già arrivato non si perde."""
+        out = []
+        for i in sorted(blocchi):
+            out += svuota(i, blocchi.pop(i))
+        return out
+
     async for nome, dati in _eventi(righe):
         try:
             d = json.loads(dati)
@@ -457,22 +525,22 @@ async def flusso_anthropic(s: Sessione, righe):
                 yield _sse(nome, d)
         elif t == "content_block_stop":
             b = blocchi.pop(d["index"], None)
-            if b and b["tipo"] == "text":
-                resto = b["flusso"].chiudi()
-                if resto:
-                    yield _sse("content_block_delta", {"type": "content_block_delta", "index": d["index"],
-                                                       "delta": {"type": "text_delta", "text": resto}})
-            elif b and b["json"].strip():
-                testo = _json_stringa(b["json"], lambda x: s.ripristina(x).testo)
-                if testo:
-                    yield _sse("content_block_delta", {"type": "content_block_delta", "index": d["index"],
-                                                       "delta": {"type": "input_json_delta", "partial_json": testo}})
+            for x in svuota(d["index"], b) if b else []:
+                yield x
             yield _sse(nome, d)
-        elif t == "error" and isinstance(d.get("error"), dict):
-            d["error"]["message"] = s.ripristina(str(d["error"].get("message", ""))).testo
+        elif t == "error":
+            for x in svuota_tutti():
+                yield x
+            if isinstance(d.get("error"), dict):
+                d["error"]["message"] = s.ripristina(str(d["error"].get("message", ""))).testo
             yield _sse(nome, d)
         else:
+            if t == "message_stop":  # un blocco mai chiuso dal fornitore
+                for x in svuota_tutti():
+                    yield x
             yield _sse(nome, d)
+    for x in svuota_tutti():
+        yield x
 
 
 async def flusso_chat(s: Sessione, righe):
@@ -498,18 +566,31 @@ async def flusso_chat(s: Sessione, righe):
         delta = resto_di(indice)
         return [_sse(None, {**meta, "choices": [{"index": indice, "delta": delta, "finish_reason": None}]})] if delta else []
 
+    def code() -> list[bytes]:
+        """I resti trattenuti di tutte le scelte ancora aperte (fine regolare, errore a metà o connessione chiusa)."""
+        out = []
+        for i in sorted(set(testo) | set(strumenti)):
+            out += coda(ultimo or {"object": "chat.completion.chunk"}, i)
+        return out
+
     async for _, dati in _eventi(righe):
         if dati.strip() == "[DONE]":
-            if ultimo:
-                for i in list(set(testo) | set(strumenti)):
-                    for b in coda(ultimo, i):
-                        yield b
+            for b in code():
+                yield b
             yield _sse(None, "[DONE]")
             continue
         try:
             d = json.loads(dati)
         except ValueError:
             yield _sse(None, dati)
+            continue
+        if not isinstance(d, dict):
+            yield _sse(None, dati)
+            continue
+        if "error" in d and not d.get("choices"):  # errore a metà flusso: prima il testo già arrivato
+            for b in code():
+                yield b
+            yield _sse(None, d)
             continue
         meta = {k: v for k, v in d.items() if k != "choices"}
         ultimo = meta
@@ -540,21 +621,42 @@ async def flusso_chat(s: Sessione, righe):
         if nuove or not d.get("choices"):
             d["choices"] = nuove
             yield _sse(None, d)
+    for b in code():  # flusso finito senza [DONE] né finish_reason
+        yield b
 
 
 async def flusso_responses(s: Sessione, righe):
     testi: dict[tuple, object] = {}
     argomenti: dict[str, str] = {}
+    dove: dict[tuple, dict] = {}  # chiave -> item_id, output_index, content_index (per l'ultimo delta)
     f = lambda t: s.ripristina(t).testo  # noqa: E731
+
+    def svuota_tutti() -> list[bytes]:
+        """Flusso interrotto o chiuso senza «done»: il testo trattenuto esce come ultimo delta."""
+        out = []
+        for k in list(testi):
+            resto = testi.pop(k).chiudi()
+            if resto:
+                out.append(_sse("response.output_text.delta", {"type": "response.output_text.delta", **dove.get(k, {}),
+                                                               "delta": resto}))
+        return out
+
     async for nome, dati in _eventi(righe):
         try:
             d = json.loads(dati)
         except ValueError:
             yield _sse(nome, dati)
             continue
+        if not isinstance(d, dict):
+            yield _sse(nome, dati)
+            continue
         t = d.get("type", nome)
         chiave = (d.get("item_id"), d.get("content_index"))
+        if t in ("error", "response.failed", "response.incomplete", "response.completed", "response.done"):
+            for b in svuota_tutti():
+                yield b
         if t == "response.output_text.delta":
+            dove.setdefault(chiave, {k: d[k] for k in ("item_id", "output_index", "content_index") if k in d})
             fl = testi.setdefault(chiave, s.flusso())
             out = fl.scrivi(d.get("delta", ""))
             if out:
@@ -597,6 +699,8 @@ async def flusso_responses(s: Sessione, righe):
             yield _sse(nome, d)
         else:
             yield _sse(nome, d)
+    for b in svuota_tutti():
+        yield b
 
 
 # ------------------------------------------------------------------ applicazione
@@ -754,7 +858,7 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
                 s, e = scudo.lavora(nome, lambda s: s.pseudonimizza(str(j.get("testo", ""))))
                 return JSONResponse({"testo": e.testo, "conteggi": e.conteggi, "avvisi": e.avvisi,
                                      "nota_oggi": s.istruzioni_oggi()})
-            e = scudo.sessione(nome).ripristina(str(j.get("testo", "")))
+            e = scudo.sessione(nome, per_scrivere=False).ripristina(str(j.get("testo", "")))
         except (ErroreScudo, FugaRilevata, SessioneScaduta) as x:
             return JSONResponse({"errore": str(x)}, status_code=getattr(x, "stato", 422))
         except (CassaforteIllegibile, ConflittoSessione, BloccoOccupato) as x:

@@ -108,3 +108,26 @@ def test_entro_uguale_a_lev():
         assert _entro(a, b, 2) == atteso, (a, b)
         veri += atteso
     assert veri > 5000
+
+
+def test_simile_finto_uguale_alla_scansione_di_tutti_i_finti():
+    """L'indice delle forme con due lettere tolte risponde come il confronto con tutti i finti dello stesso tipo, anche
+    mentre la mappa cresce e dopo una ricarica."""
+    import json
+    from sosia import Configurazione, Sessione
+    from sosia.sessione import _lev
+    rng = random.Random(4)
+    alfabeto = "0123456789"
+    s = Sessione(Configurazione(seme=1))
+    for giro in range(4):
+        for _ in range(150):
+            s._valore("TELEFONO", f"33{rng.randint(10**7, 10**8 - 1)}", lambda: f"34{rng.randint(10**7, 10**8 - 1)}")
+        if giro == 2:
+            s = Sessione.da_dizionario(json.loads(json.dumps(s.a_dizionario())))
+        ind = s._indici()
+        finti = ind.finti_per_tipo["TELEFONO"]
+        prove = [_variante(rng, rng.choice(finti), alfabeto) for _ in range(80)] + \
+                [f"3{rng.randint(10**8, 10**9 - 1)}" for _ in range(30)]
+        for c in prove:
+            assert ind.simile_finto("TELEFONO", c) == any(_lev(f, c, 2) <= 2 for f in finti), c
+        assert not ind.simile_finto("CF", "RSSMRA80A01H501U")

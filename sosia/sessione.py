@@ -508,9 +508,38 @@ class _Indici:
         self.citta_finte: set = set()
         self.n_tipi_finti = 0
         self.finti_per_tipo: dict = {}  # tipo -> forme canoniche finte (per i dati «simili ma non identici»)
+        self.vicini: dict = {}          # tipo -> (quanti finti indicizzati, {forma con al più 2 lettere tolte -> [finti]})
         self.alias_simili: set = set()  # alias di almeno 5 lettere (vedi _sospetti)
         self.alias_meno_una: set = set()   # gli stessi con una lettera tolta
         self.alias_cambiata: set = set()   # (posto, alias senza la lettera in quel posto)
+
+    @staticmethod
+    def _tolte(x: str) -> set:
+        uno = {x[:i] + x[i + 1:] for i in range(len(x))}
+        due = {y[:i] + y[i + 1:] for y in uno for i in range(len(y))}
+        return {x} | uno | due
+
+    def simile_finto(self, tipo: str, c: str) -> bool:
+        """Come any(_lev(cf, c, 2) <= 2 for cf in finti_per_tipo[tipo]), senza scorrerli tutti: due forme a distanza
+        al più 2 hanno in comune una forma con al più due lettere tolte da ciascuna; le candidate si verificano una per
+        una. L'indice cresce con i soli finti nuovi (finti_per_tipo cresce solo in coda, e si rifà con _Indici)."""
+        elenco = self.finti_per_tipo.get(tipo, ())
+        n, tab = self.vicini.get(tipo, (0, {}))
+        if n < len(elenco):
+            for cf in elenco[n:]:
+                for k in self._tolte(cf):
+                    tab.setdefault(k, []).append(cf)
+            self.vicini[tipo] = (len(elenco), tab)
+        if not tab:
+            return False
+        viste = set()
+        for k in self._tolte(c):
+            for cf in tab.get(k, ()):
+                if cf not in viste:
+                    viste.add(cf)
+                    if _entro(cf, c, 2):
+                        return True
+        return False
 
     def valido(self, s: "Sessione") -> bool:
         return (self.unita is s.unita and self.unita_finte is s.unita_finte and self.valori is s.valori
@@ -2227,7 +2256,7 @@ class Sessione:
                 spans.append(R.Span(s.inizio, s.fine, s.tipo, s.testo, 1.0, {"nuovo": nuovo}))
             elif not controllo and s.tipo in ("CF", "IBAN", "CARTA", "PIVA", "TELEFONO", "SSN", "NHS", "NINO", "ROUTING"):
                 c = canon(s.tipo, s.testo)
-                if any(_entro(cf, c, 2) for cf in self._indici().finti_per_tipo.get(s.tipo, ())):
+                if self._indici().simile_finto(s.tipo, c):
                     incerti.append({"testo": s.testo, "inizio": s.inizio, "fine": s.fine,
                                     "motivo": f"{s.tipo} simile a un dato finto ma non identico: non ripristinato"})
         # b) alias e valori finti esatti

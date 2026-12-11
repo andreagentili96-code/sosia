@@ -15,6 +15,7 @@ import ctypes
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -26,7 +27,9 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .sessione import Sessione, SessioneScaduta
+from .sessione import Configurazione, Sessione, SessioneScaduta
+
+_log = logging.getLogger("sosia.cassaforte")
 
 
 def cartella_predefinita() -> Path:
@@ -88,7 +91,80 @@ class BloccoOccupato(TimeoutError):
     """Il file della sessione è tenuto da un altro processo oltre l'attesa consentita."""
 
 
-_RISERVATI = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10))}
+class ConfigurazioneIncompatibile(ValueError):
+    """Su una sessione già salvata si è chiesta un'opzione che cambierebbe il significato della sua mappa
+    (quali date si spostano). La sessione non si tocca: serve un'altra sessione, oppure eliminare questa."""
+
+
+_DATE = {True: "tutte", "tutte": "tutte", "nascita": "nascita", False: "nessuna", "nessuna": "nessuna", None: "nessuna"}
+_FORZA_SANITARI = {"lascia": 0, "segnala": 1, "sostituisci": 2}
+
+
+def allinea_configurazione(s: Sessione, richiesta: Configurazione, esplicite=None, nome: str = "") -> list[str]:
+    """Opzioni chieste per una sessione che esiste già (riga di comando, proxy): mai ignorate in silenzio.
+    - Quelle che proteggono di più (--fuga, --aziende, --sanitari sostituisci, IBAN con banca casuale, scadenza più
+      vicina, data di oggi non dichiarata) si applicano alla sessione e restano con lei.
+    - Quelle che proteggono di meno non tolgono la protezione già scelta: resta quella salvata, con un avviso.
+    - Le date (--date) cambiano il significato della mappa: se diverse, ConfigurazioneIncompatibile.
+    `esplicite`: i campi chiesti davvero (None = tutti, come nel proxy). Restituisce gli avvisi da mostrare."""
+    c, avvisi = s.config, []
+    chi = f"«{nome}»" if nome else s.id
+
+    def chiesto(campo):
+        return esplicite is None or campo in esplicite
+
+    def applica(campo, testo, valore):
+        setattr(c, campo, valore)
+        avvisi.append(f"Sessione {chi}: {testo} applicato anche alla sessione esistente (resta per le prossime volte).")
+
+    def resta(testo):
+        avvisi.append(f"Sessione {chi}: resta {testo}, scelto quando è stata creata (una protezione non si toglie a "
+                      "metà pratica: per farlo usare un'altra sessione).")
+
+    vecchie, nuove = _DATE.get(c.date, c.date), _DATE.get(richiesta.date, richiesta.date)
+    if chiesto("date") and nuove != vecchie:
+        raise ConfigurazioneIncompatibile(
+            f"La sessione {chi} è stata creata con le date «{vecchie}» e ora si chiedono le date «{nuove}»: cambierebbe il "
+            "significato della mappa. Usare un'altra sessione, eliminare questa, oppure ripetere senza l'opzione delle date.")
+    if chiesto("modalita") and richiesta.modalita != c.modalita:
+        if richiesta.modalita == "fuga":
+            applica("modalita", "il modo «a prova di fuga» è", "fuga")
+        elif c.modalita == "fuga":
+            resta("il modo «a prova di fuga»")
+    if chiesto("aziende") and richiesta.aziende != c.aziende:
+        if richiesta.aziende:
+            applica("aziende", "la sostituzione delle ragioni sociali è", True)
+        else:
+            resta("la sostituzione delle ragioni sociali")
+    if chiesto("sanitari") and richiesta.sanitari != c.sanitari:
+        if _FORZA_SANITARI.get(richiesta.sanitari, 0) > _FORZA_SANITARI.get(c.sanitari, 0):
+            applica("sanitari", f"il trattamento «{richiesta.sanitari}» dei dati sanitari è", richiesta.sanitari)
+        else:
+            resta(f"il trattamento «{c.sanitari}» dei dati sanitari")
+    if chiesto("iban_banca") and richiesta.iban_banca != c.iban_banca:
+        if richiesta.iban_banca == "casuale":
+            applica("iban_banca", "la banca casuale negli IBAN finti è", "casuale")
+        else:
+            resta(f"la banca «{c.iban_banca}» negli IBAN finti")
+    if chiesto("dichiara_oggi") and richiesta.dichiara_oggi != c.dichiara_oggi:
+        if not richiesta.dichiara_oggi:
+            applica("dichiara_oggi", "il silenzio sulla data di oggi è", False)
+        else:
+            resta("il silenzio sulla data di oggi")
+    if esplicite is not None and "scadenza_ore" in esplicite:  # il proxy non la chiede: vale quella della sessione
+        nuova = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=richiesta.scadenza_ore)
+        if nuova < dt.datetime.fromisoformat(s.scadenza):
+            s.scadenza = nuova.isoformat()
+            c.scadenza_ore = richiesta.scadenza_ore
+            avvisi.append(f"Sessione {chi}: la scadenza è stata anticipata a {s.scadenza[:16].replace('T', ' ')} UTC.")
+        else:
+            avvisi.append(f"Sessione {chi}: la scadenza resta {s.scadenza[:16].replace('T', ' ')} UTC "
+                          "(una sessione esistente non si allunga).")
+    return avvisi
+
+
+# Nomi di dispositivo di Windows, anche con le cifre in apice: «COM¹» è riservato quanto «COM1».
+_RISERVATI = {"CON", "PRN", "AUX", "NUL", *(f"{p}{i}" for p in ("COM", "LPT") for i in (*"0123456789", "¹", "²", "³"))}
 _RE_CON_IMPRONTA = re.compile(r"^[\w-]*~[0-9a-f]{12}$")
 _tenuti: dict[str, list] = {}  # file di blocco -> [thread, rientri, gettone] (blocco rientrante nello stesso thread)
 _tenuti_mutex = threading.Lock()
@@ -324,7 +400,8 @@ class Cassaforte:
     @contextmanager
     def sessione_bloccata(self, nome: str, ner=None, config=None):
         """`with cassa.sessione_bloccata("pratica") as s:` carica (o crea), cede la sessione e la salva, tutto sotto
-        il blocco del file: gli altri processi aspettano. Tenerla per un documento alla volta, non per un lotto intero."""
+        il blocco del file: gli altri processi aspettano. Tenerla per un documento alla volta, non per un lotto intero.
+        Con `config` su una sessione esistente vale allinea_configurazione (più protezione sì, date diverse no)."""
         f = self._file(nome)
         with self._blocco(f):
             s = None
@@ -333,6 +410,9 @@ class Cassaforte:
                     s = self.carica(nome, ner)
                 except SessioneScaduta:
                     s = None
+            if s is not None and config is not None:
+                for avviso in allinea_configurazione(s, config, nome=nome):
+                    _log.warning("%s", avviso)
             if s is None:
                 s = Sessione(config, ner=ner)
             try:

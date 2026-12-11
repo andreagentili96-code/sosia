@@ -1554,7 +1554,9 @@ class Sessione:
             m = re.fullmatch(r"(\d{1,6})(\s?/\s?)(\d{2}|\d{4})", v)
             anno = GIU.anno4(m.group(3)) if m else None
             if m and anno and 1900 <= int(anno) <= self.oggi_reale.year + 1:
-                spostato = str(int(anno) + self.delta_anni)[-len(m.group(3)):]
+                # l'anno segue le date: si sposta solo se si spostano anche le date degli atti
+                passo = self.delta_anni if self.config.date and not self._solo_nascita else 0
+                spostato = str(int(anno) + passo)[-len(m.group(3)):]
                 return self._valore(t, v, lambda: self._numero_finto(m.group(1)) + m.group(2) + spostato)["f"]
             if t == "CODICE" and re.fullmatch(r"\d{1,6}", v):
                 return self._numero_finto(v)

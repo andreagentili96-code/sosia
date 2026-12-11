@@ -634,6 +634,40 @@ def _lev(a: str, b: str, limite: int = 2) -> int:
     return prec[-1]
 
 
+def _entro(a: str, b: str, limite: int = 2) -> bool:
+    """_lev(a, b, limite) <= limite, calcolato solo nella fascia |i - j| <= limite e fermandosi appena tutta la riga
+    supera il limite (un cammino che esce dalla fascia costa già più del limite)."""
+    la, lb = len(a), len(b)
+    if abs(la - lb) > limite:
+        return False
+    fuori = limite + 1
+    prec = [j if j <= limite else fuori for j in range(lb + 1)]
+    for i in range(1, la + 1):
+        ca = a[i - 1]
+        cur = [fuori] * (lb + 1)
+        if i <= limite:
+            cur[0] = i
+        lo, hi = max(1, i - limite), min(lb, i + limite)
+        migliore = cur[0]
+        for j in range(lo, hi + 1):
+            v = prec[j - 1] + (ca != b[j - 1])
+            x = prec[j] + 1
+            if x < v:
+                v = x
+            x = cur[j - 1] + 1
+            if x < v:
+                v = x
+            if v > fuori:
+                v = fuori
+            cur[j] = v
+            if v < migliore:
+                migliore = v
+        if migliore > limite:
+            return False
+        prec = cur
+    return prec[lb] <= limite
+
+
 class Sessione:
     def __init__(self, config: Configurazione | None = None, id: str | None = None, ner=None,
                  oggi: dt.date | None = None):
@@ -2193,7 +2227,7 @@ class Sessione:
                 spans.append(R.Span(s.inizio, s.fine, s.tipo, s.testo, 1.0, {"nuovo": nuovo}))
             elif not controllo and s.tipo in ("CF", "IBAN", "CARTA", "PIVA", "TELEFONO", "SSN", "NHS", "NINO", "ROUTING"):
                 c = canon(s.tipo, s.testo)
-                if any(_lev(cf, c, 2) <= 2 for cf in self._indici().finti_per_tipo.get(s.tipo, ())):
+                if any(_entro(cf, c, 2) for cf in self._indici().finti_per_tipo.get(s.tipo, ())):
                     incerti.append({"testo": s.testo, "inizio": s.inizio, "fine": s.fine,
                                     "motivo": f"{s.tipo} simile a un dato finto ma non identico: non ripristinato"})
         # b) alias e valori finti esatti

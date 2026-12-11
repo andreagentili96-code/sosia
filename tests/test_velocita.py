@@ -80,3 +80,31 @@ def test_schemi_del_ripristino_uguali_a_tutti_gli_schemi_filtrati():
         solo = [(s.inizio, s.fine, s.tipo, s.testo, s.confidenza, s.meta)
                 for s in R.trova_schemi(t, "bilanciata", sanitari=False, solo_ritorno=True)]
         assert [x for x in solo if x[2] in S._TIPI_RITORNO] == tutti
+
+
+def _variante(rng: random.Random, x: str, alfabeto: str) -> str:
+    for _ in range(rng.randint(0, 4)):
+        i = rng.randint(0, len(x))
+        op = rng.randrange(3)
+        if op == 0:
+            x = x[:i] + rng.choice(alfabeto) + x[i:]
+        elif op == 1 and x:
+            x = x[:i] + x[i + 1:]
+        elif x:
+            x = x[:i] + rng.choice(alfabeto) + x[i + 1:]
+    return x
+
+
+def test_entro_uguale_a_lev():
+    """_entro(a, b, 2) calcola solo la fascia vicina alla diagonale: deve dire sempre _lev(a, b, 2) <= 2."""
+    from sosia.sessione import _entro, _lev
+    rng = random.Random(21)
+    alfabeto = "ABCDEFGHLMNPRSTXYZ0123456789"
+    veri = 0
+    for _ in range(30000):
+        a = "".join(rng.choice(alfabeto) for _ in range(rng.randint(0, 20)))
+        b = _variante(rng, a, alfabeto) if rng.random() < 0.8 else "".join(rng.choice(alfabeto) for _ in range(rng.randint(0, 20)))
+        atteso = _lev(a, b, 2) <= 2
+        assert _entro(a, b, 2) == atteso, (a, b)
+        veri += atteso
+    assert veri > 5000

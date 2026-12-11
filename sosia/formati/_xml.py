@@ -74,7 +74,7 @@ def trasforma_xml(xml: str, verso, testo_rx: re.Pattern, confine_rx: re.Pattern)
 
 def trasforma_core(xml: str, verso) -> str:
     """Metadati docProps/core.xml e app.xml: autore, ultimo autore, titolo, oggetto, azienda…"""
-    return re.sub(r"<(dc:creator|cp:lastModifiedBy|dc:title|dc:subject|dc:description|cp:keywords|Company|Manager)((?:\s[^>]*)?)>(.*?)</\1>",
+    return re.sub(r"<(dc:creator|cp:lastModifiedBy|dc:title|dc:subject|dc:description|cp:keywords|cp:category|cp:contentStatus|dc:identifier|Company|Manager|HyperlinkBase)((?:\s[^>]*)?)>(.*?)</\1>",
                   lambda m: _sost_core(m, verso), xml, flags=re.S)
 
 
@@ -113,3 +113,55 @@ def _sost_core(m, verso):
     else:
         nuovo = verso.stringa(val)
     return f"<{tag}{attr}>{_esc(nuovo)}</{tag}>"
+
+
+# DrawingML (SmartArt, grafici, caselle di testo dei disegni): testo in <a:t>, paragrafi <a:p>.
+TESTO_A = re.compile(r"(?P<apri><a:t(?:\s[^>]*)?>)(?P<t>[^<]*)(?P<chiudi></a:t>)")
+CONFINE_A = re.compile(r"<a:p[\s>/]|</a:p>|<a:br[\s>/]|<a:tab[\s>/]")
+RE_CV = re.compile(r"(<c:v>)([^<]*)(</c:v>)")
+RE_NUMERO = re.compile(r"\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*")
+# testo alternativo delle immagini e delle forme (wp:docPr, pic:cNvPr, xdr:cNvPr, v:shape alt=…)
+RE_TAG_ALT = re.compile(r"<(?:\w+:)?(?:docPr|cNvPr|shape|imagedata)\s[^>]*>")
+RE_ATTR_ALT = re.compile(r'(\s(?:descr|title|alt)=")([^"]*)(")')
+
+
+def _stringa_xml(val: str, verso) -> str | None:
+    """Testo XML (con entità): il nuovo testo già protetto, o None se non cambia."""
+    vero = html.unescape(val)
+    nuovo = verso.stringa(vero)
+    return None if nuovo == vero else nuovo
+
+
+def trasforma_drawingml(xml: str, verso) -> str:
+    """Testo DrawingML e valori in cache dei grafici (c:v non numerici: i numeri restano)."""
+    xml = trasforma_xml(xml, verso, TESTO_A, CONFINE_A)
+
+    def cv(m):
+        if RE_NUMERO.fullmatch(m.group(2)):
+            return m.group(0)
+        n = _stringa_xml(m.group(2), verso)
+        return m.group(0) if n is None else m.group(1) + _esc(n) + m.group(3)
+    return RE_CV.sub(cv, xml)
+
+
+def testo_alternativo(xml: str, verso) -> str:
+    def attr(a):
+        n = _stringa_xml(a.group(2), verso)
+        return a.group(0) if n is None else a.group(1) + _esc_attr(n) + a.group(3)
+    return RE_TAG_ALT.sub(lambda m: RE_ATTR_ALT.sub(attr, m.group(0)), xml)
+
+
+def proprieta_personalizzate(xml: str, verso) -> str:
+    """docProps/custom.xml: i valori di testo delle proprietà (vt:lpwstr, vt:lpstr, vt:bstr); i nomi restano."""
+    def val(m):
+        n = _stringa_xml(m.group(3), verso)
+        return m.group(0) if n is None else m.group(1) + _esc(n) + m.group(4)
+    return re.sub(r"(<vt:(lpwstr|lpstr|bstr)>)([^<]*)(</vt:\2>)", val, xml)
+
+
+def testi_xml(xml: str, verso) -> str:
+    """XML di dati senza schema noto (customXml/item*.xml): ogni nodo di testo passa dalla mappa."""
+    def nodo(m):
+        n = _stringa_xml(m.group(1), verso)
+        return m.group(0) if n is None else ">" + _esc(n) + "<"
+    return re.sub(r">([^<]*[^\s<][^<]*)<", nodo, xml)

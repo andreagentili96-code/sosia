@@ -1,4 +1,4 @@
-"""JSON: si trasformano i valori stringa (le chiavi restano). Le stringhe brevi senza contesto ricevono
+"""JSON: si trasformano i valori stringa e le chiavi che sono dati (codici fiscali, email, IBAN usati come indice). Le stringhe brevi senza contesto ricevono
 il contesto della chiave («nome», «cognome», «citta»), così «"cognome": "Rossi"» viene riconosciuto."""
 from __future__ import annotations
 
@@ -27,14 +27,38 @@ def _registra(o, s):
             _registra(x, s)
 
 
-def trasforma(o, verso):
+def trasforma(o, verso, chiavi: dict | None = None):
+    if chiavi is None:
+        chiavi = {}
     if isinstance(o, str):
         return verso.stringa(o)
     if isinstance(o, list):
-        return [trasforma(x, verso) for x in o]
+        return [trasforma(x, verso, chiavi) for x in o]
     if isinstance(o, dict):
-        return {k: trasforma(v, verso) for k, v in o.items()}
+        out = {}
+        for k, v in o.items():
+            nk = _chiave(k, verso, chiavi)
+            if nk in out:  # due chiavi sullo stesso finto: un segnaposto, che torna esatto
+                from .xlsx import _segnaposto
+                nk = _segnaposto(verso.s, k) if verso.avanti else k
+            out[nk] = trasforma(v, verso, chiavi)
+        return out
     return o
+
+
+def _chiave(k: str, verso, chiavi: dict) -> str:
+    """Le chiavi di schema («nome», «cognome»…) restano; quelle che sono dati (un codice fiscale, un'email, un IBAN
+    usati come indice) passano dalla mappa come i valori. Una volta per chiave: gli elenchi ripetono le stesse."""
+    if k not in chiavi:
+        if not k.strip() or norm(k) in CHIAVI_PERSONA or norm(k) in CHIAVI_CITTA:
+            chiavi[k] = k
+        else:
+            n = verso.stringa(k)
+            if n != k and verso.avanti and verso.s.ripristina(n).testo != k:
+                from .xlsx import _segnaposto
+                n = _segnaposto(verso.s, k)
+            chiavi[k] = n
+    return chiavi[k]
 
 
 def elabora(dati: bytes, verso, est: str):

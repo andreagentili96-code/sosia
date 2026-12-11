@@ -6,6 +6,10 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- «nessun valore finto libero per il tipo CF»: two real codici fiscali of the same person (an omocodia variant, or a
+  wrong check character in the document) were mapped to the same fake, so the second document could not be saved.
+  When the computed fake is taken, Sosia now invents another valid codice fiscale (same sex and birth year while
+  possible); the first choice is unchanged, so existing maps keep their fakes.
 - Names left in clear: surname written before the first name («Bracalenti Giuseppe»), surname followed by an
   initial («Pelavecchi R.», «ROSSI M.»), both letters of double initials («A.M. Bianchi»), a second given name after a
   first name at the start of a text («Paolo Maria Bianchi»).

@@ -974,6 +974,8 @@ class Sessione:
         if tipo == "CAP" and re.fullmatch(r"\d{5}", reale.strip()):
             return pesca([(lambda: f"{rng.randint(0, 98):02d}" + G.cifre_casuali(rng, 3), 2000)],
                          lambda n: G.cifre_casuali(rng, 4 + n))
+        if tipo == "CF" and V.RE_CF.fullmatch(canon("CF", reale)):
+            return pesca([], lambda n: self._cf_inventato(reale, 10 + n))
         if tipo in _TIPI_ALLUNGABILI:  # una cifra in più («12/2027» → «123/2027»), poi due…
 
             def allungato(n):
@@ -984,7 +986,12 @@ class Sessione:
         raise RuntimeError(f"nessun valore finto libero per il tipo {tipo}")
 
     def _finto_cf(self, reale: str) -> str:
+        tentativi = [0]
+
         def crea():
+            tentativi[0] += 1
+            if tentativi[0] > 1:
+                return self._cf_inventato(reale, tentativi[0])
             info = V.decodifica_cf(reale, self.oggi_reale)
             s = reale.upper()
             persona = None
@@ -1005,6 +1012,22 @@ class Sessione:
                 sesso, comune = self._rng.choice("MF"), self._rng.choice(dati.COMUNI)[3]
             return V.genera_cf(persona[0], persona[1], nascita, sesso, comune)
         return self._valore("CF", reale, crea)["f"]
+
+    def _cf_inventato(self, reale: str, tentativo: int) -> str:
+        """Codice fiscale finto quando quello calcolato dalla persona e dalla data è già preso. Mantiene, finché può,
+        sesso e anno di nascita del vero; dal decimo tentativo è tutto inventato. Sempre valido (cifra di controllo
+        giusta), anche se il vero non lo era."""
+        rng = self._rng
+        info = V.decodifica_cf(reale, self.oggi_reale)
+        if info and tentativo < 10:
+            nascita = info["nascita"] + dt.timedelta(days=self.delta + (rng.randint(-200, 200) if tentativo > 3 else 0))
+            sesso = info["sesso"]
+        else:
+            nascita = dt.date(rng.randint(1940, 2005), rng.randint(1, 12), rng.randint(1, 28))
+            sesso = rng.choice("MF")
+        cognome = rng.choice(dati.ALIAS_COGNOMI)
+        nome = rng.choice(dati.ALIAS_NOMI_F if sesso == "F" else dati.ALIAS_NOMI_M)
+        return V.genera_cf(cognome, nome, nascita, sesso, rng.choice(dati.COMUNI)[3])
 
     def _comune_cf(self, codice_reale: str) -> str:
         reale = next((c for c in dati.COMUNI if c[3] == codice_reale), None)

@@ -6,6 +6,24 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- EML: headers of a message forwarded as an attachment (message/rfc822), `text/calendar` and other text parts
+  without a file name, and the Organization, Resent-*, Errors-To and Return-Receipt-To headers were left in clear.
+  Non-text parts without a file name are now treated as attachments (removed when they cannot be handled).
+- DOCX: custom properties (`docProps/custom.xml`), `cp:category` and `cp:contentStatus`, `customXml/item*.xml`, the
+  glossary, SmartArt, charts (titles and text caches), embedded chart workbooks, image alt text (`descr`, `title`)
+  and `mailto:` in `w:fldSimple` were left in clear.
+- XLSX: print headers and footers (codes like `&L`, `&P` kept), text boxes and shapes in drawings, chart text caches
+  and titles, pivot cache items, `mailto:` hyperlinks in sheet relationships and the hyperlink `display`/`tooltip`
+  were left in clear.
+- XLSX: phone numbers, VAT numbers and other numbers of 9+ digits stored as numeric cells were left in clear; they
+  now get a numeric fake (the column header gives the context) and restore exactly.
+- XLSX: durations and times of day (`[h]:mm`, built-in formats 18-21 and 45-47) were shifted like dates.
+- PDF: a placeholder ⟦S…⟧ was written as «?S1?» (not in WinAnsi) and its real text was lost on restore; it is now
+  written as ‹S1› and restored. Other characters the PDF font cannot show are reported.
+- TXT/CSV/MD in cp1252: a placeholder ⟦S…⟧ stopped the whole document with UnicodeEncodeError; the output falls
+  back to UTF-8 with BOM, with a warning.
+- JSON: keys that are data (a codice fiscale, an e-mail, an IBAN used as an index) were left in clear; schema keys
+  are unchanged.
 - «nessun valore finto libero per il tipo CF»: two real codici fiscali of the same person (an omocodia variant, or a
   wrong check character in the document) were mapped to the same fake, so the second document could not be saved.
   When the computed fake is taken, Sosia now invents another valid codice fiscale (same sex and birth year while

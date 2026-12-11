@@ -15,7 +15,8 @@ import zipfile
 
 from .. import riconoscitori as R
 from ..dati import norm
-from ._xml import _esc, _esc_attr, autore, trasforma_core, trasforma_xml
+from ._xml import (_esc, _esc_attr, _stringa_xml, autore, testo_alternativo, trasforma_core, trasforma_drawingml,
+                   trasforma_xml)
 
 TESTO = re.compile(r"(?P<apri><t(?:\s[^>]*)?>)(?P<t>[^<]*)(?P<chiudi></t>)")
 CONFINE_SI = re.compile(r"<si>|</si>|<is>|</is>")
@@ -31,7 +32,18 @@ RE_PERSONE = re.compile(r"xl/persons/[^/]+\.xml")
 RE_TESTO_F = re.compile(r'"(?:[^"]|"")*"')
 RE_RIF_FOGLIO = re.compile(r"'((?:[^']|'')+)'!|(?<![\w.\]])([^\W\d][\w.]*(?::[^\W\d][\w.]*)?)!")
 CARATTERI_VIETATI = re.compile(r"[\[\]:*?/\\]")
-DATE_INCORPORATE =set(range(14, 23)) | set(range(27, 37)) | {45, 46, 47} | set(range(50, 59))
+# 18-21 sono ore del giorno, 45-47 durate (mm:ss, [h]:mm:ss, mmss.0): non sono date e non si spostano
+DATE_INCORPORATE = set(range(14, 18)) | {22} | set(range(27, 37)) | set(range(50, 59))
+RE_DURATA = re.compile(r"\[(?:h+|m+|s+)\]", re.I)
+RE_STAMPA = re.compile(r"(<(odd|even|first)(Header|Footer)(?:\s[^>]*)?>)([^<]*)(</\2\3>)")
+RE_CODICE_STAMPA = re.compile(r'(&(?:"[^"]*"|\d+|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|.))', re.S)
+RE_HYPERLINK = re.compile(r"<hyperlink\s[^>]*>")
+RE_ATTR_LINK = re.compile(r'(\s(display|tooltip|location)=")([^"]*)(")')
+RE_TARGET = re.compile(r"(\sTarget=\")(mailto:)([^\"]*)(\")", re.I)
+RE_RELS = re.compile(r"xl/(?:worksheets|drawings|chartsheets)/_rels/[^/]+\.rels")
+RE_PIVOT = re.compile(r"xl/pivotCache/pivotCache(?:Definition|Records)[^/]*\.xml")
+RE_S_PIVOT = re.compile(r'(<s\s[^>]*?\bv=")([^"]*)(")')
+RE_NUMERO_LUNGO = re.compile(r"[1-9]\d{8,}")  # telefoni, partite IVA, codici fiscali numerici scritti come numeri
 
 
 def classifica_colonne(intestazioni: dict) -> dict:
@@ -87,6 +99,9 @@ def _formati_data(styles: str) -> list[bool]:
     personalizzati = {}
     for m in re.finditer(r'<numFmt\s+numFmtId="(\d+)"\s+formatCode="([^"]*)"', styles):
         codice = html.unescape(m.group(2))
+        if RE_DURATA.search(re.sub(r'"[^"]*"|\\.', "", codice)):  # [h]:mm, [mm]:ss: una durata, non una data
+            personalizzati[int(m.group(1))] = False
+            continue
         pulito = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", codice).lower()
         personalizzati[int(m.group(1))] = bool(re.search(r"[dy]", pulito)) or ("m" in pulito and "h" not in pulito and "s" not in pulito and "0" not in pulito)
     xfs = re.search(r"<cellXfs[^>]*>(.*?)</cellXfs>", styles, re.S)
@@ -116,6 +131,7 @@ def elabora(dati: bytes, verso, est: str):
     condivise = _stringhe(contenuti["xl/sharedStrings.xml"].decode("utf-8")) if "xl/sharedStrings.xml" in contenuti else []
     fogli = sorted(n for n in nomi if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n))
     colonne_codice: dict[str, set] = {}
+    intestazioni: dict[str, tuple] = {}
     # 1) intestazioni → persone e città registrate prima di trasformare le stringhe
     for f in fogli:
         xml = contenuti[f].decode("utf-8")
@@ -141,6 +157,7 @@ def elabora(dati: bytes, verso, est: str):
         intest = next((r for r in righe if sum(1 for x in griglia[r].values() if re.search(r"[A-Za-z]", x)) >= 2), None)
         if intest is None:
             continue
+        intestazioni[f] = (intest, griglia[intest])
         col = classifica_colonne(griglia[intest])
         colonne_codice[f] = {c for c, t in col.items() if t == "codice"}
         if verso.avanti:
@@ -172,6 +189,7 @@ def elabora(dati: bytes, verso, est: str):
     for f in fogli:
         xml = contenuti[f].decode("utf-8")
         cod = colonne_codice.get(f, set())
+        riga_intest, testi_intest = intestazioni.get(f, (None, {}))
 
         def cella(m):
             attr, corpo = m.group("attr"), m.group("corpo")
@@ -181,7 +199,7 @@ def elabora(dati: bytes, verso, est: str):
             tipo = tipo.group(1) if tipo else "n"
             stile = re.search(r'\ss="(\d+)"', " " + attr)
             stile = int(stile.group(1)) if stile else 0
-            rif = re.search(r'r="([A-Z]+)\d+"', attr)
+            rif = re.search(r'r="([A-Z]+)(\d+)"', attr)
             nuovo = corpo
             if tipo == "inlineStr":
                 nuovo = trasforma_xml(nuovo, verso, TESTO, CONFINE_SI)
@@ -202,9 +220,14 @@ def elabora(dati: bytes, verso, est: str):
                         pass
                 elif v and rif and rif.group(1) in cod and re.fullmatch(r"\d{3,}", v.group(1)):
                     nuovo = nuovo[:v.start(1)] + _codice(v.group(1), verso) + nuovo[v.end(1):]
+                elif v and RE_NUMERO_LUNGO.fullmatch(v.group(1)) and not (rif and int(rif.group(2)) == riga_intest):
+                    h = testi_intest.get(rif.group(1), "") if rif else ""
+                    nuovo = nuovo[:v.start(1)] + _numero_lungo(v.group(1), h, verso) + nuovo[v.end(1):]
             return f"<c {attr}>{nuovo}</c>"
 
         xml = RE_CELLA.sub(cella, xml)
+        xml = RE_STAMPA.sub(lambda m: m.group(1) + _esc(_stampa(html.unescape(m.group(4)), verso)) + m.group(5), xml)
+        xml = RE_HYPERLINK.sub(lambda m: _collegamento(m.group(0), verso, fogli_map), xml)
         contenuti[f] = xml.encode("utf-8")
     # 4) nomi definiti, grafici e tabelle pivot (citano i fogli), metadati
     if "xl/workbook.xml" in contenuti:
@@ -217,10 +240,19 @@ def elabora(dati: bytes, verso, est: str):
             contenuti[n] = re.sub(r"(<c:f>)([^<]*)(</c:f>)", lambda m: m.group(1) + _esc(
                 _formula(html.unescape(m.group(2)), verso, 0, fogli_map)) + m.group(3),
                 contenuti[n].decode("utf-8")).encode("utf-8")
-        elif re.fullmatch(r"xl/pivotCache/pivotCacheDefinition[^/]*\.xml", n):
-            contenuti[n] = re.sub(r'(<worksheetSource\s[^>]*?sheet=")([^"]*)(")', lambda m: m.group(1) + _esc_attr(
+            # titoli e caselle (a:t), valori di testo in cache (c:v): gli stessi dati delle celle
+            contenuti[n] = trasforma_drawingml(contenuti[n].decode("utf-8"), verso).encode("utf-8")
+        elif RE_PIVOT.fullmatch(n):
+            x = re.sub(r'(<worksheetSource\s[^>]*?sheet=")([^"]*)(")', lambda m: m.group(1) + _esc_attr(
                 fogli_map.get(html.unescape(m.group(2)), html.unescape(m.group(2)))) + m.group(3),
-                contenuti[n].decode("utf-8")).encode("utf-8")
+                contenuti[n].decode("utf-8"))
+            contenuti[n] = RE_S_PIVOT.sub(lambda m: _attr(m, verso), x).encode("utf-8")
+        elif re.fullmatch(r"xl/drawings/[^/]+\.xml", n):  # caselle di testo e forme disegnate
+            x = trasforma_drawingml(contenuti[n].decode("utf-8"), verso)
+            contenuti[n] = testo_alternativo(x, verso).encode("utf-8")
+        elif RE_RELS.fullmatch(n):  # collegamenti «mailto:» delle celle e dei disegni
+            contenuti[n] = RE_TARGET.sub(lambda m: m.group(1) + m.group(2) + _esc_attr(
+                verso.stringa(html.unescape(m.group(3)))) + m.group(4), contenuti[n].decode("utf-8")).encode("utf-8")
     for n in ("docProps/core.xml", "docProps/app.xml"):
         if n in contenuti:
             x = trasforma_core(contenuti[n].decode("utf-8"), verso)
@@ -244,6 +276,63 @@ def _codice(valore: str, verso) -> str:
         return s._valore("NUMERO", valore, lambda: G.finto_numero(s._rng, valore))["f"]
     k = s.valori_finti.get(f"NUMERO|{valore}")
     return s.valori[k]["r"] if k else valore
+
+
+def _attr(m, verso) -> str:
+    n = _stringa_xml(m.group(2), verso)
+    return m.group(0) if n is None else m.group(1) + _esc_attr(n) + m.group(3)
+
+
+def _stampa(t: str, verso) -> str:
+    """Intestazione o piè di pagina di stampa: il testo di ogni sezione (&L, &C, &R) si trasforma intero; i codici
+    (&P, &D, &"Carattere,Stile", &12, &K…) restano dove sono."""
+    from ._xml import ridistribuisci
+    pezzi = RE_CODICE_STAMPA.split(t)
+    gruppi, cur = [], []
+    for i, p in enumerate(pezzi):
+        if i % 2:
+            if p in ("&L", "&C", "&R", "&l", "&c", "&r"):
+                gruppi.append(cur)
+                cur = []
+        elif p:
+            cur.append(i)
+    gruppi.append(cur)
+    for idx in gruppi:
+        blocchi = [pezzi[i] for i in idx]
+        if "".join(blocchi).strip():
+            e = verso.testo("".join(blocchi))
+            for i, n in zip(idx, ridistribuisci(blocchi, e.sostituzioni)):
+                pezzi[i] = n
+    return "".join(pezzi)
+
+
+def _collegamento(tag: str, verso, fogli: dict) -> str:
+    def attr(a):
+        val = html.unescape(a.group(3))
+        n = _rif_fogli(val, verso, fogli) if a.group(2) == "location" else verso.stringa(val)
+        return a.group(0) if n == val else a.group(1) + _esc_attr(n) + a.group(4)
+    return RE_ATTR_LINK.sub(attr, tag)
+
+
+def _numero_lungo(valore: str, intestazione: str, verso) -> str:
+    """Numero di 9 cifre o più in una cella numerica (telefono, partita IVA…): si riconosce con l'intestazione della
+    colonna come contesto. Il finto deve restare un numero (niente zero iniziale) e tornare esatto: se no, cifre a caso
+    della stessa lunghezza, come per i codici."""
+    s = verso.s
+    if not verso.avanti and f"NUMERO|{valore}" in s.valori_finti:
+        return _codice(valore, verso)
+    prefisso = f"{intestazione.strip()}: " if intestazione and intestazione.strip() else ""
+    a, b = len(prefisso), len(prefisso) + len(valore)
+    e = verso.testo(prefisso + valore)
+    tocca = [x for x in e.sostituzioni if x[0] < b and x[1] > a]
+    if not tocca:
+        return valore
+    esatta = next((x for x in tocca if x[0] == a and x[1] == b), None)
+    if not verso.avanti:
+        return esatta[2] if esatta and RE_NUMERO_LUNGO.fullmatch(esatta[2]) else valore
+    if esatta and re.fullmatch(r"[1-9]\d*", esatta[2]) and s.ripristina(esatta[2]).testo == valore:
+        return esatta[2]
+    return _codice(valore, verso)
 
 
 def _formula(f: str, verso, giorni: int, fogli: dict | None = None) -> str:
@@ -298,6 +387,9 @@ def _segnaposto(s, vero: str) -> str:
             return tok
     s._n_segnaposto += 1
     tok = f"⟦S{s._n_segnaposto}⟧"
+    while tok in s.segnaposti:
+        s._n_segnaposto += 1
+        tok = f"⟦S{s._n_segnaposto}⟧"
     s.segnaposti[tok] = vero
     s._toccata()
     return tok

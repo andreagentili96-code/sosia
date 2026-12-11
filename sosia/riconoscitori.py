@@ -306,7 +306,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
                        rf"(?:[{_UP}][{_LO}]+|[{_UP}]{{2,}})(?:['’][{_UP}][{_LO}]+)?)[ \t]$", testo[max(0, m.start() - 40):m.start()])
         if pm and not _non_nome(pm.group(1)):
             prima = (m.start() - len(pm.group(0)), m.start() - 1, pm.group(1))
-        if dopo and norm(dopo[0][2]) not in NOMI | dati.NON_NOMI:
+        if dopo and norm(dopo[0][2]) not in NOMI and norm(dopo[0][2]) not in dati.NON_NOMI:
             aggiungi([(m.start(), m.end(), w)] + dopo[:1 if norm(dopo[0][2]) in NOMI else 2][:2], "dizionario", 0.85)
         elif dopo and norm(dopo[0][2]) in NOMI and len(dopo) > 1:
             aggiungi([(m.start(), m.end(), w)] + dopo, "dizionario", 0.85)  # «Maria Grazia Esposito»

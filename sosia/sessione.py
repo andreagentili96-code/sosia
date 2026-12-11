@@ -765,6 +765,7 @@ class Sessione:
         self._cache_stessa_data: dict = {}  # esiti di _stessa_data (solo in memoria)
         self._inversi: dict = {}           # vedi _inverso (solo in memoria)
         self._cache_cf = _Crescente()      # persone per prime sei lettere del CF (solo in memoria, vedi _persona_da_cf)
+        self._cache_minuscolo = _Crescente()  # schema dei nomi in minuscolo (vedi _sostituisci_in_minuscolo)
         self.config.intoccabili = tuple(x for x in (self.config.intoccabili or ()) if x and x.strip())
         voci = sorted({re.sub(r"\s+", " ", x.strip()) for x in self.config.intoccabili}, key=len, reverse=True)
         self._rx_intoccabili = re.compile(r"(?<![\w])(?:" + "|".join(r"\s+".join(re.escape(w) for w in x.split()) for x in voci)
@@ -1260,9 +1261,12 @@ class Sessione:
         """Sostituisce le unità di nome note dentro stringhe minuscole (mario.rossi → luca.galimberti)."""
         if not self.unita:
             return s
-        unita = sorted(self.unita.items(), key=lambda kv: -len(kv[0]))
-        rx = re.compile("|".join(re.escape(k.replace(" ", "")) for k, _ in unita if len(k) >= 3), re.I)
-        mappa = {k.replace(" ", ""): norm(v["f"]).replace(" ", "").replace("'", "") for k, v in unita}
+        c = self._cache_minuscolo  # schema e mappa si rifanno solo quando le unità cambiano (prima: a ogni email)
+        if c.nuove(self.unita, lambda: None) or c.dati is None:
+            unita = sorted(self.unita.items(), key=lambda kv: -len(kv[0]))
+            c.dati = (re.compile("|".join(re.escape(k.replace(" ", "")) for k, _ in unita if len(k) >= 3), re.I),
+                      {k.replace(" ", ""): norm(v["f"]).replace(" ", "").replace("'", "") for k, v in unita})
+        rx, mappa = c.dati
         return rx.sub(lambda m: mappa.get(norm(m.group(0)), m.group(0)), s) if rx.pattern else s
 
     # ------------------------------------------------------------------ pseudonimizzazione

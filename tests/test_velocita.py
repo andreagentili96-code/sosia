@@ -182,6 +182,9 @@ def test_cache_della_mappa_uguali_alla_scansione():
     for i in range(12):
         s.pseudonimizza(documento(300 + i), usa_ner=False)
         _controlla_cache(s)
+    schema = s._cache_minuscolo.dati[0]  # con la mappa ferma lo schema non si ricompila
+    s._sostituisci_in_minuscolo("mario.rossi@esempio.it")
+    assert s._cache_minuscolo.dati[0] is schema
     s2 = Sessione.da_dizionario(json.loads(json.dumps(s.a_dizionario())))
     _controlla_cache(s2)
     for i in range(4):

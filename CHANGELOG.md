@@ -6,6 +6,21 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Names left in clear: surname written before the first name («Bracalenti Giuseppe»), surname followed by an
+  initial («Pelavecchi R.», «ROSSI M.»), both letters of double initials («A.M. Bianchi»), a second given name after a
+  first name at the start of a text («Paolo Maria Bianchi»).
+- A known name written another way is now found: without accents or with an apostrophe accent («Nicolo», «NICOLO'»
+  for «Nicolò»), with the other apostrophe («D’Amico» / «D'Amico»), in lower case next to the other half of the name
+  («mario rossi»), and inside file names («Zampetti_Elvio_referto.pdf»).
+- Codice fiscale and IBAN written in groups or in lower case («FRR CRL 85M41 G482X», «it60 x054 2811…») are replaced.
+- The first name in an e-mail address whose surname was already known («ubaldo.desantorio@…») is replaced too.
+- The short-year form of a known case number («812/23» after «812/2023») gets the matching fake.
+- Left unchanged as they should be: «SS.UU.», EU Court case numbers («C-311/18»), hospitals and clinics
+  («Ospedale Maria Vittoria», «Clinica Villa Serena»), wards («Medicina Interna»), «Fraz.», «Piano Terra», and the
+  ABI/CAB bank codes.
+- A cached result is reused only if it still restores identically: a fake created later could match a real word of
+  an earlier text («Il fiume Ottolini») and change it on restore.
+- The same piece of text always gets the same placeholder ⟦S…⟧, also after saving and reopening the session.
 - XLSX comments were left in clear: legacy comments (`xl/comments*.xml`, text and `<author>`), threaded comments and
   their people (`xl/persons/*.xml`, display name and user id) are now replaced, with the same alias as the cells, and
   restore exactly.

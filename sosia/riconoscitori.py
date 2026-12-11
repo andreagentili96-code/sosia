@@ -95,11 +95,21 @@ def genere_nome(parola: str) -> str | None:
     return None
 
 
+_SALUTI = {"caro", "cara", "cari", "care", "carissimo", "carissima", "carissimi", "carissime", "gentile", "gentili",
+           "gentilissimo", "gentilissima", "egregio", "egregia", "egregi", "spettabile", "buongiorno", "buonasera",
+           "ciao", "salve", "grazie", "bravo", "brava", "complimenti", "auguri"}
+
+
+def _testo_inglese(testo: str) -> bool:
+    from .inglese import lingua  # qui e non in cima: inglese.py importa questo modulo
+    return lingua(testo[:20000]) == "en"
+
+
 def _cognome_sconosciuto(parola: str, minuscole=frozenset()) -> bool:
     """«Bracalenti» davanti a «Giuseppe»: una parola che non è italiana né un luogo né una sigla vale come cognome."""
     ultima = re.split(r"[ \t'’]", parola)[-1]
     n = norm(ultima)
-    return (len(n) >= 4 and not ultima.isupper() and not _non_nome(ultima) and n not in dati._GREZZE_IT
+    return (len(n) >= 4 and not ultima.isupper() and ultima[:1].isupper() and n not in _SALUTI and not _non_nome(ultima) and n not in dati._GREZZE_IT
             and n not in minuscole and n not in _GIU.ABBREVIAZIONI and n not in dati.LUOGHI_IT)
 
 
@@ -403,9 +413,9 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             continue
         if n in dati.COGNOMI_PAROLA and re.search(rf"(?<![\w]){re.escape(n)}(?![\w])", testo):
             continue  # «Villa A.» quando il testo parla anche di una «villa»: nel dubbio la parola
-        if not ((n in COGNOMI and (n in dati.COGNOMI_PAROLA or not _non_nome(c.split()[-1])))
-                or _cognome_sconosciuto(c, minuscole)):
-            continue
+        noto = n in COGNOMI and (n in dati.COGNOMI_PAROLA or not _non_nome(c.split()[-1]))
+        if not noto and (not _cognome_sconosciuto(c, minuscole) or _testo_inglese(testo)):
+            continue  # «Coverage A.», «Exhibit B.»: in inglese «Parola X.» non indica una persona
         out.append(PersonaCandidata(m.start("c"), m.end("c"), [(m.start("c"), m.end("c"), c)], None, 0.8, "iniziale",
                                     [("cognome", m.start("c"), m.end("c"), None)]))
     if modalita == "fuga":

@@ -135,3 +135,32 @@ def test_indirizzi_web_ed_elenchi(modo, t, veri):
     u = _giro(_s(modo), t)
     for v in veri:
         assert v not in u.lower() if v.islower() else v not in u, (v, u)
+
+
+@pytest.mark.parametrize("modo", list(MODI))
+def test_email_nome_mai_visto_prima(modo):
+    s = _s(modo)
+    _giro(s, "Avv. Arnaldo De Santorio, studio in Roma.")
+    u = _giro(s, "Scrivere a ubaldo.desantorio@esempio.it per la pratica.")
+    assert "ubaldo" not in u.lower() and "desantorio" not in u.lower()
+
+
+def test_stesso_pezzo_stesso_segnaposto_anche_dopo_la_riapertura():
+    import json
+    s = Sessione(Configurazione(seme=3))
+    a = s._segnaposto("il 20/02/2023")
+    assert s._segnaposto("il 20/02/2023") == a and s._segnaposto("altro") != a
+    s2 = Sessione.da_dizionario(json.loads(json.dumps(s.a_dizionario())))
+    assert s2._segnaposto("il 20/02/2023") == a
+    assert s2._segnaposto("nuovo") not in (a, s._segnaposto("altro"))
+
+
+@pytest.mark.parametrize("t", [
+    "Carissimo Giuseppe, ti scrivo per la riunione.",
+    "L'educatrice Anna ha seguito il bambino.",
+    "The policy includes Coverage A. and the dwelling limits stated in the declarations page.",
+])
+def test_parole_comuni_davanti_a_nome_o_iniziale(t):
+    s = _s()
+    e = s.pseudonimizza(t, usa_ner=False)
+    assert not any(x[3] == "COGNOME" for x in e.sostituzioni), e.sostituzioni

@@ -338,7 +338,7 @@ _PIEGA = _Piega()
 
 def _varianti() -> dict:
     out: dict = {}
-    for o in range(0xC0, 0x250):
+    for o in range(0xC0, 0x180):
         c = chr(o).lower()
         b = unicodedata.normalize("NFD", c)[0]
         if b != c and b.isascii() and b.isalpha():
@@ -360,7 +360,9 @@ def schema_flessibile(superficie: str) -> str:
                 out.append("['’]")
                 continue
             b = unicodedata.normalize("NFD", c.lower())[0]
-            if b in _VARIANTI:
+            # varianti solo dove l'accento cade davvero: ultima lettera («Bertè») o lettera già accentata («Müller»);
+            # classi su ogni lettera rallenterebbero la costruzione dello schema
+            if b in _VARIANTI and (i == len(w) - 1 or b != c.lower()):
                 out.append("[" + "".join(sorted(_VARIANTI[b])) + "]")
                 if b != c.lower() and i == len(w) - 1:
                     out.append("['’]?")  # «BERTE'» per «Bertè»
@@ -1102,6 +1104,12 @@ class Sessione:
             nuovo_locale = self._sostituisci_in_minuscolo(locale)
             if nuovo_locale == locale:
                 nuovo_locale = G.come_classi(self._rng, locale).lower()
+            else:  # «ubaldo.desantorio»: il cognome era noto, il nome no; un nome o cognome rimasto vero si cambia lo stesso
+                pezzi = re.split(r"([._\-+0-9]+)", nuovo_locale)
+                vecchi = set(re.split(r"[._\-+0-9]+", locale.lower()))
+                nuovo_locale = "".join(
+                    G.come_classi(self._rng, p).lower() if p and p.lower() in vecchi and len(p) >= 3
+                    and (norm(p) in R.NOMI or norm(p) in R.COGNOMI) else p for p in pezzi)
             return f"{nuovo_locale}@{self._finto_dominio(dominio)}"
         return self._valore("EMAIL", reale, crea)["f"]
 
@@ -1571,9 +1579,7 @@ class Sessione:
                 for x in sostituzioni:  # un segnaposto copre per intero le sostituzioni che tocca
                     if a < x[1] and x[0] < b:
                         a, b = min(a, x[0]), max(b, x[1])
-                self._n_segnaposto += 1
-                tok = f"⟦S{self._n_segnaposto}⟧"
-                self.segnaposti[tok] = originale[a:b]
+                tok = self._segnaposto(originale[a:b])
                 nuove.append((a, b, tok, "SEGNAPOSTO"))
                 usati += 1
             nuove.sort()
@@ -1593,11 +1599,23 @@ class Sessione:
             finto = "".join(out)
             self._toccata()
         # ultima difesa: tutto il testo come segnaposto (non succede sui banchi, ma il testo alterato non deve uscire)
-        self._n_segnaposto += 1
-        tok = f"⟦S{self._n_segnaposto}⟧"
-        self.segnaposti[tok] = originale
+        tok = self._segnaposto(originale)
         log.warning("controllo di invarianza: testo intero sostituito da un segnaposto")
         return tok, [(0, len(originale), tok, "SEGNAPOSTO")], usati + 1
+
+    def _segnaposto(self, pezzo: str) -> str:
+        """Segnaposto di un pezzo di testo: lo stesso pezzo ha sempre lo stesso segnaposto, anche dopo aver salvato e
+        riaperto la sessione (altrimenti lo stesso testo uscirebbe ogni volta diverso)."""
+        for tok, v in self.segnaposti.items():
+            if v == pezzo:
+                return tok
+        self._n_segnaposto += 1
+        tok = f"⟦S{self._n_segnaposto}⟧"
+        while tok in self.segnaposti:
+            self._n_segnaposto += 1
+            tok = f"⟦S{self._n_segnaposto}⟧"
+        self.segnaposti[tok] = pezzo
+        return tok
 
     def ner_memorizzato(self, testo: str) -> bool:
         import hashlib

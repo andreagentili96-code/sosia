@@ -2355,6 +2355,55 @@ class Sessione:
         s._toccata()
         return s
 
+    def unisci(self, d: dict) -> list[dict]:
+        """Unisce alla mappa in memoria quella salvata nel frattempo da un altro scrittore (`d`, da a_dizionario, stessa
+        sessione). Le voci che mancano da una parte si aggiungono; se la stessa voce ha valori diversi, o lo stesso finto
+        indicherebbe due dati veri, vale `d` (già su disco) e la voce di questa copia finisce nei conflitti restituiti
+        ({"campo", "chiave"}): mai scartata in silenzio. Le cache in memoria si rifanno."""
+        if d.get("id") != self.id:
+            raise ValueError("si uniscono solo due copie della stessa sessione")
+        mio, out = self.a_dizionario(), copy.deepcopy(d)
+        conflitti: list[dict] = []
+        finti = {"unita": lambda k, v: norm(v["f"]),
+                 "valori": lambda k, v: f"{k.split('|', 1)[0]}|{canon(k.split('|', 1)[0], v['f'])}"}
+        for campo, finto in finti.items():  # dato vero -> voce con il suo finto «f»
+            a = out.setdefault(campo, {})
+            presi = {finto(k, v): k for k, v in a.items()}
+            for k, v in mio[campo].items():
+                if k in a:
+                    if finto(k, a[k]) != finto(k, v):
+                        conflitti.append({"campo": campo, "chiave": k})
+                elif presi.get(finto(k, v), k) != k:
+                    conflitti.append({"campo": campo, "chiave": k})
+                else:
+                    a[k] = v
+                    presi[finto(k, v)] = k
+        for campo in ("civici", "cap", "date_sup", "segnaposti", "iniziali"):
+            a = out.setdefault(campo, {})
+            for k, v in mio[campo].items():
+                if k not in a:
+                    a[k] = v
+                elif a[k] != v:
+                    conflitti.append({"campo": campo, "chiave": k})
+        out.setdefault("persone", [])
+        out["persone"] += [p for p in mio["persone"] if p not in out["persone"]]
+        for campo in ("date_ferme", "date_fidate", "finte_note", "cause_nostre", "zone_viste"):
+            out[campo] = sorted(set(out.get(campo, [])) | set(mio[campo]))
+        estremi = list(out.get("date_finte") or []) + list(mio["date_finte"])
+        out["date_finte"] = [min(estremi), max(estremi)] if estremi else []
+        out["inglese"] = bool(out.get("inglese")) or mio["inglese"]
+        nuova = type(self).da_dizionario(out, self.ner)
+        for k in ("creata", "scadenza", "delta", "unita", "unita_finte", "persone", "valori", "valori_finti", "civici",
+                  "cap", "date_ferme", "date_finte", "date_sup", "date_fidate", "finte_note", "segnaposti", "iniziali",
+                  "convenzione", "inglese", "_lingua", "cause_nostre", "zone_viste"):
+            setattr(self, k, getattr(nuova, k))
+        self._n_segnaposto = max(self._n_segnaposto, nuova._n_segnaposto)
+        self._ind, self._basi, self._zone_giu = None, None, (None, [])
+        self._impronte, self._cache_stessa_data, self._inversi, self._deboli, self._cache_esiti = {}, {}, {}, {}, {}
+        self._esauriti = set()
+        self._toccata()
+        return conflitti
+
     def riepilogo(self) -> dict:
         """Solo conteggi: si può registrare senza rivelare nulla."""
         tipi = {}

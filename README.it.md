@@ -152,6 +152,23 @@ Milano, 5 aprile 2016, n. 4321») non si sostituiscono mai. Una citazione della 
 «R.G.», «Cron.», «Sentenza n.»…, «tra le parti», la sentenza impugnata) si sostituisce come il resto. Limite: una decisione
 della propria causa citata solo come un precedente, senza nessuno di questi segni, resta in chiaro.
 
+Più programmi possono usare la stessa sessione salvata (per esempio un lavoro a lotti e il proxy). Si apre con
+`sessione_bloccata`: caricamento, lavoro e salvataggio avvengono sotto un blocco del file, gli altri programmi aspettano e
+nessuna voce va persa. Va tenuta per un documento alla volta, non per un lotto intero.
+
+```python
+from sosia.cassaforte import Cassaforte
+
+cassa = Cassaforte()
+for doc in documenti:
+    with cassa.sessione_bloccata("pratica-2024-1") as s:
+        finto = s.pseudonimizza(doc)
+```
+
+Anche un semplice `salva` unisce ciò che un altro programma ha salvato nel frattempo; se le due copie hanno dato finti
+diversi allo stesso dato tiene quello già salvato e solleva `ConflittoSessione`. Un file che non si apre (altra parola
+d'ordine o altro utente Windows, file troncato) non si sovrascrive né si elimina mai: `CassaforteIllegibile`.
+
 ### Proxy (SDK di Anthropic e OpenAI, agenti da riga di comando)
 
 ```bash

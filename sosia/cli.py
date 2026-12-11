@@ -12,13 +12,14 @@ La mappa vive solo nella cassaforte locale cifrata (DPAPI su Windows, oppure SOS
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import sys
 from pathlib import Path
 
-from .cassaforte import Cassaforte
-from .sessione import Configurazione, FugaRilevata, Sessione
+from .cassaforte import BloccoOccupato, Cassaforte, CassaforteIllegibile, ConflittoSessione
+from .sessione import Configurazione, FugaRilevata, Sessione, SessioneScaduta
 
 
 INGLESE = {"pseudonymize": "pseudonimizza", "pseudonymise": "pseudonimizza", "restore": "ripristina", "sessions": "sessioni", "today": "oggi"}
@@ -40,12 +41,24 @@ def _config(a) -> Configurazione:
                           date={"tutte": True, "nascita": "nascita", "nessuna": False}[getattr(a, "date", "tutte")])
 
 
+def _ore(x: str) -> int:
+    n = int(x)
+    if n < 1:
+        raise argparse.ArgumentTypeError("almeno 1 ora")
+    return n
+
+
 def _sessione(a, cassa: Cassaforte, crea: bool) -> tuple[Sessione, str]:
     from .ner import carica
     ner = carica(getattr(a, "ner", None))
     nome = a.sessione
     if nome and cassa.esiste(nome):
-        return cassa.carica(nome, ner), nome
+        try:
+            return cassa.carica(nome, ner), nome
+        except SessioneScaduta:
+            if not crea:
+                sys.exit(f"Sessione «{nome}» scaduta: la mappa è stata eliminata, i dati finti non si possono più ripristinare.")
+            print(f"La sessione «{nome}» era scaduta ed è stata eliminata: ne inizio una nuova con lo stesso nome.", file=sys.stderr)
     if not crea:
         sys.exit(f"Sessione «{nome}» inesistente o scaduta.")
     s = Sessione(_config(a), ner=ner)
@@ -79,7 +92,7 @@ def principale(argv=None):
     a.add_argument("--iban-banca", choices=["casuale", "mantieni"], default="casuale")
     a.add_argument("--date", "--dates", type=_valore, choices=["tutte", "nascita", "nessuna"], default="tutte",
                    help="«nascita»: le date degli atti restano vere (termini legali da calcolare), si spostano solo quelle di nascita")
-    a.add_argument("--scadenza-ore", "--expiry-hours", type=int, default=168)
+    a.add_argument("--scadenza-ore", "--expiry-hours", type=_ore, default=168)
     a.add_argument("--ner", help="riconoscitore a modello facoltativo: gliner[:cartella] o spacy[:modello]")
     a.add_argument("--dichiara-oggi", "--declare-today", action="store_true", help="dichiara al modello la data di oggi spostata (Δ ricavabile dal fornitore)")
 
@@ -118,15 +131,27 @@ def principale(argv=None):
     a_.comando = INGLESE.get(a_.comando, a_.comando)
     logging.basicConfig(level=logging.INFO if a_.verboso else logging.WARNING, format="%(levelname)s %(name)s %(message)s")
     cassa = Cassaforte(a_.cassaforte)
+    try:
+        _esegui(a_, cassa)
+    except (CassaforteIllegibile, BloccoOccupato, ConflittoSessione) as err:
+        sys.exit(f"ERRORE: {err}")
 
+
+def _esegui(a_, cassa: Cassaforte):
     if a_.comando == "pseudonimizza":
         from .formati import elabora_file
-        s, nome = _sessione(a_, cassa, crea=True)
-        try:
-            uscita, rapporto = elabora_file(a_.file, a_.uscita, s, "pseudonimizza")
-        except FugaRilevata as err:
-            sys.exit(f"BLOCCATO: {err}. Nessun file scritto.")
-        cassa.salva(s, nome)
+        # carica-modifica-salva sotto il blocco del file: un altro processo sulla stessa sessione aspetta
+        with (cassa.blocco(a_.sessione) if a_.sessione else contextlib.nullcontext()):
+            s, nome = _sessione(a_, cassa, crea=True)
+            try:
+                uscita, rapporto = elabora_file(a_.file, a_.uscita, s, "pseudonimizza")
+            except FugaRilevata as err:
+                sys.exit(f"BLOCCATO: {err}. Nessun file scritto.")
+            try:
+                cassa.salva(s, nome)
+            except ConflittoSessione as err:
+                Path(uscita).unlink(missing_ok=True)
+                sys.exit(f"ERRORE: {err} File finto eliminato: rifare la pseudonimizzazione.")
         print(f"File finto: {uscita}")
         print(f"Sessione: {nome} (scade {s.scadenza[:16].replace('T', ' ')} UTC)")
         print("Sostituzioni: " + ", ".join(f"{k} {v}" for k, v in sorted(rapporto.conteggi.items())))

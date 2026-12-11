@@ -15,6 +15,7 @@ struttura (STRUTTURA); una richiesta con un corpo verso un percorso sconosciuto 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import hmac
 import json
@@ -30,6 +31,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from .cassaforte import BloccoOccupato, CassaforteIllegibile, ConflittoSessione
 from .sessione import Configurazione, FugaRilevata, Sessione, SessioneScaduta
 
 log = logging.getLogger("sosia.proxy")
@@ -75,17 +77,23 @@ class Scudo:
             s.ner = ner
             s.ner_atteso = False
 
+    def blocco(self, nome: str):
+        """Blocco del file della sessione (anche verso altri processi) per un carica-modifica-salva."""
+        return self.cassaforte.blocco(nome) if self.cassaforte is not None else contextlib.nullcontext()
+
     def sessione(self, nome: str) -> Sessione:
         s = self._sessioni.get(nome)
-        if s is not None and s.scaduta():
-            s = None
+        if s is not None and (s.scaduta() or (self.cassaforte is not None and self.cassaforte.cambiata(s, nome))):
+            s = None  # scaduta, oppure il file è stato cambiato da un altro processo: si rilegge
             self._sessioni.pop(nome, None)
         if s is None:
             if self.cassaforte is not None and self.cassaforte.esiste(nome):
                 try:
                     s = self.cassaforte.carica(nome, self.ner)
-                except Exception as e:
-                    log.warning("sessione %s non caricata (%s): ne creo una nuova", nome, type(e).__name__)
+                except SessioneScaduta:
+                    log.warning("sessione %s scaduta ed eliminata: ne creo una nuova", nome)
+                except CassaforteIllegibile as e:  # mai una sessione nuova al suo posto: la sovrascriverebbe
+                    raise ErroreScudo(str(e), 500) from e
             if s is None:
                 s = Sessione(self.config, ner=self.ner)
             s.ner_atteso = self.ner is None and self.stato_ner == "caricamento"
@@ -93,10 +101,28 @@ class Scudo:
             self._sessioni[nome] = s
         return s
 
+    def salva_ora(self, nome: str):
+        if self.cassaforte is not None:
+            self.cassaforte.salva(self._sessioni[nome], nome)
+
     async def salva(self, nome: str):
         if self.cassaforte is not None:
             async with self._lock:
-                self.cassaforte.salva(self._sessioni[nome], nome)
+                self.salva_ora(nome)
+
+    def lavora(self, nome: str, lavoro):
+        """carica (o rilegge) → lavoro(sessione) → salva, sotto il blocco del file. Se un altro scrittore ha dato alla
+        stessa voce un finto diverso vale il suo: la mappa si è già unita e il lavoro si rifà una volta."""
+        for tentativo in (1, 2):
+            with self.blocco(nome):
+                s = self.sessione(nome)
+                esito = lavoro(s)
+                try:
+                    self.salva_ora(nome)
+                    return s, esito
+                except ConflittoSessione:
+                    if tentativo == 2:
+                        raise
 
 
 # ------------------------------------------------------------------ visita delle richieste
@@ -188,6 +214,11 @@ class Visitatore:
         for k in ("tools", "functions", "response_format", "output_format", "output_config", "text"):
             if k in c:
                 c[k] = _schema(c[k], f)
+        for k in ("stop_sequences", "stop"):  # il finto deve fermare il modello come avrebbe fatto il vero
+            if isinstance(c.get(k), str):
+                c[k] = f(c[k])
+            elif isinstance(c.get(k), list):
+                c[k] = [f(x) if isinstance(x, str) else x for x in c[k]]
         for k in ("metadata", "user", "safety_identifier"):
             if isinstance(c.get(k), str):
                 c[k] = f(c[k])
@@ -228,6 +259,8 @@ class Visitatore:
         t = b.get("type")
         if t == "text":
             b["text"] = f(b.get("text", ""))
+            if isinstance(b.get("citations"), list):  # cited_text, document_title, title…
+                b["citations"] = _profondo(b["citations"], f, self._immagine)
         elif t == "tool_use":
             b["input"] = _ricorsivo(b.get("input", {}), f, self.campi)
         elif t == "tool_result":
@@ -272,7 +305,7 @@ class Visitatore:
         messaggi = []
         for m in c.get("messages", []):
             m = _profondo(m, f, self._immagine, self.campi)
-            if isinstance(m.get("name"), str) and m.get("role") == "user":
+            if isinstance(m.get("name"), str) and m.get("role") in ("user", "assistant", "system", "developer"):
                 m["name"] = f(m["name"])
             messaggi.append(m)
         if "messages" in c:
@@ -343,6 +376,8 @@ def ripristina_anthropic(s: Sessione, r: dict) -> dict:
     for i, b in enumerate(r.get("content") or []):
         if b.get("type") == "text":
             b["text"] = f(b["text"])
+            if isinstance(b.get("citations"), list):
+                b["citations"] = _profondo(b["citations"], f, _niente)
         else:
             r["content"][i] = _profondo(b, f, _niente)
     if isinstance(r.get("error"), dict) and isinstance(r["error"].get("message"), str):
@@ -402,6 +437,8 @@ async def flusso_anthropic(s: Sessione, righe):
             blocchi[d["index"]] = {"tipo": cb.get("type"), "flusso": s.flusso(), "json": ""}
             if cb.get("type") != "text":  # i risultati degli strumenti del fornitore arrivano interi qui
                 d["content_block"] = _profondo(cb, lambda x: s.ripristina(x).testo, _niente)
+            elif isinstance(cb.get("citations"), list):
+                cb["citations"] = _profondo(cb["citations"], lambda x: s.ripristina(x).testo, _niente)
             yield _sse(nome, d)
         elif t == "content_block_delta":
             b = blocchi.get(d["index"])
@@ -411,6 +448,9 @@ async def flusso_anthropic(s: Sessione, righe):
                 if out:
                     delta["text"] = out
                     yield _sse(nome, d)
+            elif delta.get("type") == "citations_delta" and isinstance(delta.get("citation"), dict):
+                delta["citation"] = _profondo(delta["citation"], lambda x: s.ripristina(x).testo, _niente)
+                yield _sse(nome, d)
             elif b and delta.get("type") == "input_json_delta":
                 b["json"] += delta.get("partial_json", "")
             else:
@@ -440,8 +480,7 @@ async def flusso_chat(s: Sessione, righe):
     strumenti: dict[int, dict] = {}
     ultimo = None
 
-    def coda(meta, indice):
-        out = []
+    def resto_di(indice) -> dict:
         f = testo.pop(indice, None)
         resto = f.chiudi() if f else ""
         delta = {}
@@ -453,9 +492,11 @@ async def flusso_chat(s: Sessione, righe):
             for i, x in sorted(tc.items()):
                 x["function"]["arguments"] = _json_stringa(x["function"]["arguments"], lambda t: s.ripristina(t).testo) if x["function"]["arguments"] else ""
                 delta["tool_calls"].append({"index": i, **x})
-        if delta:
-            out.append(_sse(None, {**meta, "choices": [{"index": indice, "delta": delta, "finish_reason": None}]}))
-        return out
+        return delta
+
+    def coda(meta, indice):
+        delta = resto_di(indice)
+        return [_sse(None, {**meta, "choices": [{"index": indice, "delta": delta, "finish_reason": None}]})] if delta else []
 
     async for _, dati in _eventi(righe):
         if dati.strip() == "[DONE]":
@@ -487,9 +528,12 @@ async def flusso_chat(s: Sessione, righe):
                 fn = tc.get("function", {}) or {}
                 x["function"]["name"] += fn.get("name") or ""
                 x["function"]["arguments"] += fn.get("arguments") or ""
-            if ch.get("finish_reason"):
-                for b in coda(meta, i):
-                    yield b
+            if ch.get("finish_reason"):  # il resto trattenuto segue il testo di questo stesso pezzo
+                resto = resto_di(i)
+                if resto.get("content"):
+                    delta["content"] = delta.get("content", "") + resto["content"]
+                if resto.get("tool_calls"):
+                    delta["tool_calls"] = resto["tool_calls"]
             if delta or ch.get("finish_reason") or ch.get("logprobs"):
                 ch["delta"] = delta
                 nuove.append(ch)
@@ -563,6 +607,9 @@ def _nome_host(indirizzo: str) -> str | None:
         return None
 
 
+_STATO_CASSAFORTE = {CassaforteIllegibile: 500, ConflittoSessione: 409, BloccoOccupato: 503}
+
+
 def _errore(messaggio: str, stato: int) -> JSONResponse:
     return JSONResponse({"type": "error", "error": {"type": "sosia_error", "message": messaggio}}, status_code=stato)
 
@@ -611,19 +658,23 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
     async def inoltra(req: Request, api: str):
         controlli(req)
         nome = req.headers.get("x-sosia-sessione", sessione_predefinita)
-        s = scudo.sessione(nome)
         try:
             corpo = json.loads(await req.body() or b"{}")
         except ValueError:
             corpo = None
         if not isinstance(corpo, dict):
             raise ErroreScudo("Il corpo della richiesta non è un oggetto JSON valido", 400)
-        nuovo, avvisi = pseudonimizza_corpo(s, corpo, api, immagini, ner_sistema, ner_budget)
-        if nota_oggi and s.istruzioni_oggi() and not req.url.path.endswith("count_tokens"):
-            if api == "anthropic":
-                _aggiungi_nota_anthropic(nuovo, s.istruzioni_oggi())
-            else:
-                _aggiungi_nota_openai(nuovo, s.istruzioni_oggi(), api)
+
+        def lavoro(s):
+            nuovo, avvisi = pseudonimizza_corpo(s, corpo, api, immagini, ner_sistema, ner_budget)
+            if nota_oggi and s.istruzioni_oggi() and not req.url.path.endswith("count_tokens"):
+                if api == "anthropic":
+                    _aggiungi_nota_anthropic(nuovo, s.istruzioni_oggi())
+                else:
+                    _aggiungi_nota_openai(nuovo, s.istruzioni_oggi(), api)
+            return nuovo, avvisi
+        # salvata PRIMA dell'invio: se la mappa non si può scrivere, il testo finto non parte
+        s, (nuovo, avvisi) = scudo.lavora(nome, lavoro)
         base = anthropic if api == "anthropic" else openai
         url = base.rstrip("/") + req.url.path + (("?" + req.url.query) if req.url.query else "")
         intest = {k: v for k, v in req.headers.items() if k.lower() not in ESCLUSE_RICHIESTA and not k.lower().startswith("x-sosia")}
@@ -631,7 +682,6 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
         dati = json.dumps(nuovo, ensure_ascii=False).encode("utf-8")
         if registro_uscite:
             _annota_uscita(registro_uscite, nome, api, nuovo)
-        await scudo.salva(nome)
         extra = {"x-sosia-avvisi": str(len(avvisi))}
         conta = _Conta(s)
         if nuovo.get("stream"):
@@ -674,6 +724,8 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
                 return await inoltra(req, api)
             except (ErroreScudo, FugaRilevata, SessioneScaduta) as e:
                 return _errore(str(e), getattr(e, "stato", 422))
+            except (CassaforteIllegibile, ConflittoSessione, BloccoOccupato) as e:
+                return _errore(str(e), _STATO_CASSAFORTE[type(e)])
             except httpx.RequestError as e:
                 return _errore(f"Fornitore non raggiungibile ({type(e).__name__})", 502)
         return h
@@ -686,19 +738,27 @@ def crea_app(scudo: Scudo | None = None, anthropic: str = "https://api.anthropic
             return JSONResponse({"errore": str(e)}, status_code=e.stato)
         if not token or not hmac.compare_digest(req.headers.get("x-sosia-token", ""), token):
             return JSONResponse({"errore": "gettone mancante o errato"}, status_code=401)
-        j = await req.json()
+        try:
+            j = json.loads(await req.body())
+        except ValueError:
+            j = None
+        if not isinstance(j, dict):
+            return JSONResponse({"errore": "il corpo deve essere un oggetto JSON"}, status_code=400)
         nome = str(j.get("sessione") or "servizio")
-        if req.url.path.endswith("distruggi"):
-            scudo._sessioni.pop(nome, None)
-            eliminata = scudo.cassaforte.elimina(nome) if scudo.cassaforte is not None else False
-            return JSONResponse({"distrutta": True, "file_eliminato": eliminata})
-        s = scudo.sessione(nome)
-        if req.url.path.endswith("pseudonimizza"):
-            e = s.pseudonimizza(str(j.get("testo", "")))
-            await scudo.salva(nome)
-            return JSONResponse({"testo": e.testo, "conteggi": e.conteggi, "avvisi": e.avvisi,
-                                 "nota_oggi": s.istruzioni_oggi()})
-        e = s.ripristina(str(j.get("testo", "")))
+        try:
+            if req.url.path.endswith("distruggi"):
+                scudo._sessioni.pop(nome, None)
+                eliminata = scudo.cassaforte.elimina(nome) if scudo.cassaforte is not None else False
+                return JSONResponse({"distrutta": True, "file_eliminato": eliminata})
+            if req.url.path.endswith("pseudonimizza"):
+                s, e = scudo.lavora(nome, lambda s: s.pseudonimizza(str(j.get("testo", ""))))
+                return JSONResponse({"testo": e.testo, "conteggi": e.conteggi, "avvisi": e.avvisi,
+                                     "nota_oggi": s.istruzioni_oggi()})
+            e = scudo.sessione(nome).ripristina(str(j.get("testo", "")))
+        except (ErroreScudo, FugaRilevata, SessioneScaduta) as x:
+            return JSONResponse({"errore": str(x)}, status_code=getattr(x, "stato", 422))
+        except (CassaforteIllegibile, ConflittoSessione, BloccoOccupato) as x:
+            return JSONResponse({"errore": str(x)}, status_code=_STATO_CASSAFORTE[type(x)])
         return JSONResponse({"testo": e.testo, "incerti": [{"motivo": x["motivo"], "inizio": x["inizio"], "fine": x["fine"]} for x in e.incerti]})
 
     async def inoltro_trasparente(req: Request):

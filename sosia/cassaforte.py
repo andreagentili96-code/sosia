@@ -16,8 +16,12 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import secrets
 import sys
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -66,7 +70,38 @@ def _scrypt(parola: str, sale: bytes) -> bytes:
     return hashlib.scrypt(parola.encode("utf-8"), salt=sale, n=2 ** 15, r=8, p=1, maxmem=64 * 1024 * 1024, dklen=32)
 
 
+class CassaforteIllegibile(RuntimeError):
+    """Il file della sessione esiste ma non si apre (parola d'ordine o utente Windows diversi, file troncato o guasto).
+    Il file resta com'è: non si sovrascrive e non si elimina."""
+
+
+class ConflittoSessione(RuntimeError):
+    """Un altro scrittore ha salvato la stessa sessione con voci diverse: vale quella già su disco.
+    `conflitti` elenca campo e chiave di ogni voce in disaccordo (il messaggio non contiene dati)."""
+
+    def __init__(self, messaggio: str, conflitti=()):
+        super().__init__(messaggio)
+        self.conflitti = list(conflitti)
+
+
+class BloccoOccupato(TimeoutError):
+    """Il file della sessione è tenuto da un altro processo oltre l'attesa consentita."""
+
+
+_RISERVATI = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10))}
+_RE_CON_IMPRONTA = re.compile(r"^[\w-]*~[0-9a-f]{12}$")
+_tenuti: dict[str, list] = {}  # file di blocco -> [thread, rientri, gettone] (blocco rientrante nello stesso thread)
+_tenuti_mutex = threading.Lock()
+
+
+def _impronta(dati: bytes) -> str:
+    return hashlib.sha256(dati).hexdigest()
+
+
 class Cassaforte:
+    attesa_blocco = 60.0    # secondi di attesa massima per il file di blocco di una sessione
+    blocco_vecchio = 300.0  # un blocco non rinnovato da tanto è di un processo morto: si rompe
+
     def __init__(self, cartella: str | Path | None = None, metodo: str | None = None, parola: str | None = None):
         self.cartella = Path(cartella) if cartella else cartella_predefinita()
         self.parola = parola if parola is not None else os.environ.get("SOSIA_PAROLA")
@@ -77,54 +112,246 @@ class Cassaforte:
             raise ValueError("La parola d'ordine deve avere almeno 12 caratteri")
 
     def _file(self, nome: str) -> Path:
-        sicuro = "".join(c for c in nome if c.isalnum() or c in "-_")[:64]
-        if not sicuro:
+        """Un nome, un file. I nomi già sicuri (lettere, cifre, «-», «_», al massimo 64) restano come prima; gli altri
+        tengono un prefisso leggibile più un'impronta del nome intero («pratica-2024/1» → «pratica-20241~…»)."""
+        if not nome:
             raise ValueError("nome di sessione non valido")
-        return self.cartella / f"{sicuro}.sosia"
+        sicuro = "".join(c for c in nome if c.isalnum() or c in "-_")
+        if sicuro == nome and len(nome) <= 64 and nome.upper() not in _RISERVATI:
+            return self.cartella / f"{nome}.sosia"
+        f = self.cartella / f"{sicuro[:40]}~{_impronta(nome.encode('utf-8'))[:12]}.sosia"
+        if not f.exists() and _RE_CON_IMPRONTA.match(nome) and (self.cartella / f"{nome}.sosia").exists():
+            return self.cartella / f"{nome}.sosia"  # nome preso dall'elenco (il nome del file stesso)
+        return f
+
+    # ------------------------------------------------------------------ blocco tra processi
+    @contextmanager
+    def blocco(self, nome: str):
+        """Tiene il file di blocco della sessione (anche fra processi diversi) per un carica-modifica-salva."""
+        with self._blocco(self._file(nome)):
+            yield
+
+    @contextmanager
+    def _blocco(self, f: Path):
+        lock = f.with_name(f.name + ".lock")
+        chiave = os.path.normcase(os.path.abspath(lock))
+        io = threading.get_ident()
+        with _tenuti_mutex:
+            t = _tenuti.get(chiave)
+            rientro = bool(t and t[0] == io)
+            if rientro:
+                t[1] += 1
+        if rientro:
+            try:
+                os.utime(lock)  # chi lavora a lungo lo tiene vivo
+            except OSError:
+                pass
+        else:
+            gettone = self._prendi(lock)
+            with _tenuti_mutex:
+                _tenuti[chiave] = [io, 1, gettone]
+        try:
+            yield
+        finally:
+            with _tenuti_mutex:
+                t = _tenuti[chiave]
+                t[1] -= 1
+                if t[1] == 0:
+                    del _tenuti[chiave]
+            if t[1] == 0:
+                try:
+                    if lock.read_text(encoding="utf-8") == t[2]:  # solo il proprio (se fosse stato rotto e ripreso)
+                        lock.unlink()
+                except OSError:
+                    pass
+
+    def _prendi(self, lock: Path) -> str:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        gettone = f"{os.getpid()} {threading.get_ident()} {secrets.token_hex(8)}"
+        limite = time.monotonic() + self.attesa_blocco
+        while True:
+            try:
+                fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except (FileExistsError, PermissionError):  # Windows: PermissionError se il blocco sta per sparire
+                try:
+                    eta = time.time() - lock.stat().st_mtime
+                except OSError:
+                    eta = None
+                if eta is not None and eta > self.blocco_vecchio:
+                    try:
+                        lock.unlink()
+                    except OSError:
+                        pass
+                    continue
+                if time.monotonic() > limite:
+                    raise BloccoOccupato(f"Il file della sessione «{lock.name[:-5]}» è in uso da un altro processo: "
+                                         "riprovare più tardi") from None
+                time.sleep(0.02)
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8") as h:
+                h.write(gettone)
+            return gettone
+
+    # ------------------------------------------------------------------ lettura e scrittura
+    @staticmethod
+    def _leggi(f: Path) -> bytes:
+        for i in range(40):
+            try:
+                return f.read_bytes()
+            except PermissionError:  # Windows: file appena sostituito da un altro processo
+                if i == 39:
+                    raise
+                time.sleep(0.05)
+
+    def _decifra(self, dati: bytes, nome: str, f: Path) -> tuple[dict, dict]:
+        try:
+            j = json.loads(dati.decode("utf-8"))
+            testa = j["testa"]
+            if testa["metodo"] == "dpapi":
+                chiave = _dpapi(base64.b64decode(testa["chiave"]), False)
+            else:
+                if not self.parola:
+                    raise ValueError("serve la parola d'ordine (SOSIA_PAROLA)")
+                chiave = _scrypt(self.parola, base64.b64decode(testa["sale"]))
+            aad = json.dumps(testa, sort_keys=True).encode()
+            chiaro = AESGCM(chiave).decrypt(base64.b64decode(j["nonce"]), base64.b64decode(j["dati"]), aad)
+            d = json.loads(chiaro.decode("utf-8"))
+            dt.datetime.fromisoformat(testa["scadenza"])
+            return d, testa
+        except Exception as e:
+            motivo = type(e).__name__ + (f": {e}" if str(e) and not isinstance(e, (KeyError, json.JSONDecodeError)) else "")
+            raise CassaforteIllegibile(
+                f"Il file della sessione «{nome}» ({f.name}) non si apre ({motivo}): parola d'ordine o utente Windows "
+                "diversi, oppure file troncato o guasto. Il file non è stato modificato.") from e
+
+    @staticmethod
+    def _annota(s: Sessione, f: Path, dati: bytes):
+        """Ricorda sulla sessione com'era il file quando lo si è letto o scritto (per riconoscere chi l'ha cambiato)."""
+        st = f.stat()
+        s.__dict__.setdefault("_origini_cassaforte", {})[os.path.normcase(os.path.abspath(f))] = (
+            (st.st_mtime_ns, st.st_size), _impronta(dati))
+
+    @staticmethod
+    def _origine(s: Sessione, f: Path):
+        return s.__dict__.get("_origini_cassaforte", {}).get(os.path.normcase(os.path.abspath(f)))
+
+    def cambiata(self, sessione: Sessione, nome: str) -> bool:
+        """Vero se il file su disco non è più quello letto o scritto da questa sessione (o è sparito)."""
+        f = self._file(nome)
+        o = self._origine(sessione, f)
+        try:
+            st = f.stat()
+        except FileNotFoundError:
+            return o is not None
+        if o is None:
+            return True
+        if (st.st_mtime_ns, st.st_size) == o[0]:
+            return False
+        try:
+            return _impronta(self._leggi(f)) != o[1]
+        except FileNotFoundError:
+            return True
 
     def salva(self, sessione: Sessione, nome: str | None = None) -> Path:
+        """Salva sotto blocco. Se il file è cambiato da quando la sessione è stata letta, prima si uniscono le voci
+        dell'altro scrittore (ConflittoSessione, dopo il salvataggio, se qualche voce era in disaccordo).
+        Un file che non si apre non si sovrascrive mai (CassaforteIllegibile)."""
         self.cartella.mkdir(parents=True, exist_ok=True)
-        chiaro = json.dumps(sessione.a_dizionario(), ensure_ascii=False).encode("utf-8")
-        testa = {"versione": 1, "id": sessione.id, "scadenza": sessione.scadenza, "metodo": self.metodo}
-        if self.metodo == "dpapi":
-            chiave = secrets.token_bytes(32)
-            testa["chiave"] = base64.b64encode(_dpapi(chiave, True)).decode()
-        else:
-            sale = secrets.token_bytes(16)
-            testa["sale"] = base64.b64encode(sale).decode()
-            chiave = _scrypt(self.parola, sale)
-        aad = json.dumps(testa, sort_keys=True).encode()
-        nonce = secrets.token_bytes(12)
-        cifrato = AESGCM(chiave).encrypt(nonce, chiaro, aad)
-        f = self._file(nome or sessione.id)
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"testa": testa, "nonce": base64.b64encode(nonce).decode(),
-                                   "dati": base64.b64encode(cifrato).decode()}), encoding="utf-8")
-        os.replace(tmp, f)
+        nome = nome or sessione.id
+        f = self._file(nome)
+        conflitti = []
+        with self._blocco(f):
+            if f.exists():
+                dati = self._leggi(f)
+                o = self._origine(sessione, f)
+                if o is None or o[1] != _impronta(dati):
+                    disco, _ = self._decifra(dati, nome, f)
+                    if disco.get("id") != sessione.id:
+                        raise ConflittoSessione(f"Con il nome «{nome}» è già salvata un'altra sessione: non la sovrascrivo "
+                                                "(caricarla, oppure eliminarla prima)")
+                    conflitti = sessione.unisci(disco)
+            chiaro = json.dumps(sessione.a_dizionario(), ensure_ascii=False).encode("utf-8")
+            testa = {"versione": 1, "id": sessione.id, "scadenza": sessione.scadenza, "metodo": self.metodo}
+            if self.metodo == "dpapi":
+                chiave = secrets.token_bytes(32)
+                testa["chiave"] = base64.b64encode(_dpapi(chiave, True)).decode()
+            else:
+                sale = secrets.token_bytes(16)
+                testa["sale"] = base64.b64encode(sale).decode()
+                chiave = _scrypt(self.parola, sale)
+            aad = json.dumps(testa, sort_keys=True).encode()
+            nonce = secrets.token_bytes(12)
+            cifrato = AESGCM(chiave).encrypt(nonce, chiaro, aad)
+            nuovo = json.dumps({"testa": testa, "nonce": base64.b64encode(nonce).decode(),
+                                "dati": base64.b64encode(cifrato).decode()}).encode("utf-8")
+            tmp = f.with_name(f"{f.name}.{secrets.token_hex(6)}.tmp")  # nome unico: due scrittori non si pestano
+            try:
+                tmp.write_bytes(nuovo)
+                for i in range(100):
+                    try:
+                        os.replace(tmp, f)
+                        break
+                    except PermissionError:  # Windows: qualcuno sta leggendo il file proprio adesso
+                        if i == 99:
+                            raise
+                        time.sleep(0.05)
+            finally:
+                if tmp.exists():
+                    tmp.unlink()
+            self._annota(sessione, f, nuovo)
+        if conflitti:
+            raise ConflittoSessione(f"La sessione «{nome}» è stata cambiata anche da un altro processo e {len(conflitti)} voci "
+                                    "non concordano: vale la versione già salvata. I testi pseudonimizzati da questa copia "
+                                    "dopo il caricamento vanno rifatti.", conflitti)
         return f
 
     def carica(self, nome: str, ner=None) -> Sessione:
         f = self._file(nome)
-        j = json.loads(f.read_text(encoding="utf-8"))
-        testa = j["testa"]
-        if dt.datetime.now(dt.timezone.utc) > dt.datetime.fromisoformat(testa["scadenza"]):
-            self.elimina(nome)
-            raise SessioneScaduta(f"Sessione «{nome}» scaduta: file eliminato")
-        if testa["metodo"] == "dpapi":
-            chiave = _dpapi(base64.b64decode(testa["chiave"]), False)
-        else:
-            if not self.parola:
-                raise ValueError("Serve la parola d'ordine (SOSIA_PAROLA)")
-            chiave = _scrypt(self.parola, base64.b64decode(testa["sale"]))
-        aad = json.dumps(testa, sort_keys=True).encode()
-        chiaro = AESGCM(chiave).decrypt(base64.b64decode(j["nonce"]), base64.b64decode(j["dati"]), aad)
-        return Sessione.da_dizionario(json.loads(chiaro.decode("utf-8")), ner)
+        with self._blocco(f):
+            dati = self._leggi(f)
+            d, testa = self._decifra(dati, nome, f)
+            if dt.datetime.now(dt.timezone.utc) > dt.datetime.fromisoformat(testa["scadenza"]):
+                self._elimina_file(f)  # solo dopo la decifratura: la scadenza è quella autentica della sessione
+                raise SessioneScaduta(f"Sessione «{nome}» scaduta: file eliminato")
+            try:
+                s = Sessione.da_dizionario(d, ner)
+            except Exception as e:
+                raise CassaforteIllegibile(f"Il file della sessione «{nome}» ({f.name}) ha un contenuto non valido "
+                                           f"({type(e).__name__}). Il file non è stato modificato.") from e
+            self._annota(s, f, dati)
+            return s
+
+    @contextmanager
+    def sessione_bloccata(self, nome: str, ner=None, config=None):
+        """`with cassa.sessione_bloccata("pratica") as s:` carica (o crea), cede la sessione e la salva, tutto sotto
+        il blocco del file: gli altri processi aspettano. Tenerla per un documento alla volta, non per un lotto intero."""
+        f = self._file(nome)
+        with self._blocco(f):
+            s = None
+            if f.exists():
+                try:
+                    s = self.carica(nome, ner)
+                except SessioneScaduta:
+                    s = None
+            if s is None:
+                s = Sessione(config, ner=ner)
+            try:
+                yield s
+            finally:
+                self.salva(s, nome)
 
     def esiste(self, nome: str) -> bool:
         return self._file(nome).exists()
 
     def elimina(self, nome: str) -> bool:
         f = self._file(nome)
+        if not f.exists():
+            return False
+        with self._blocco(f):
+            return self._elimina_file(f)
+
+    @staticmethod
+    def _elimina_file(f: Path) -> bool:
         if not f.exists():
             return False
         try:  # sovrascrittura prima della cancellazione (utile su dischi tradizionali, non garantita su SSD)

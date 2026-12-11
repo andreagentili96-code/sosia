@@ -6,6 +6,78 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Names left in clear: surname written before the first name («Bracalenti Giuseppe»), surname followed by an
+  initial («Pelavecchi R.», «ROSSI M.»), both letters of double initials («A.M. Bianchi»), a second given name after a
+  first name at the start of a text («Paolo Maria Bianchi»).
+- A known name written another way is now found: without accents or with an apostrophe accent («Nicolo», «NICOLO'»
+  for «Nicolò»), with the other apostrophe («D’Amico» / «D'Amico»), in lower case next to the other half of the name
+  («mario rossi»), and inside file names («Zampetti_Elvio_referto.pdf»).
+- Codice fiscale and IBAN written in groups or in lower case («FRR CRL 85M41 G482X», «it60 x054 2811…») are replaced.
+- The first name in an e-mail address whose surname was already known («ubaldo.desantorio@…») is replaced too.
+- The short-year form of a known case number («812/23» after «812/2023») gets the matching fake.
+- Left unchanged as they should be: «SS.UU.», EU Court case numbers («C-311/18»), hospitals and clinics
+  («Ospedale Maria Vittoria», «Clinica Villa Serena»), wards («Medicina Interna»), «Fraz.», «Piano Terra», and the
+  ABI/CAB bank codes.
+- A cached result is reused only if it still restores identically: a fake created later could match a real word of
+  an earlier text («Il fiume Ottolini») and change it on restore.
+- The same piece of text always gets the same placeholder ⟦S…⟧, also after saving and reopening the session.
+- XLSX comments were left in clear: legacy comments (`xl/comments*.xml`, text and `<author>`), threaded comments and
+  their people (`xl/persons/*.xml`, display name and user id) are now replaced, with the same alias as the cells, and
+  restore exactly.
+- DOCX: authors of tracked changes and comments (`w:author`, `w:initials` on `w:ins`, `w:del`, `w:comment`…),
+  `word/people.xml`, `mailto:` targets in `word/_rels/*.rels` and `HYPERLINK "mailto:…"` fields were left in clear. They
+  now get the same alias as the body text; initials follow the alias when they were the initials of the real name.
+- XLSX formulas kept the real sheet names after the sheets were renamed (a leak and a `#REF!`), and unquoted references
+  (`Bianchetti!A1`) were never handled. Sheet names are now decided first; quoted, unquoted and 3-D references in cell
+  formulas, defined names, chart series, pivot sources and `docProps/app.xml` follow the same table.
+- XLSX sheet names were cut to 31 characters, so a long alias restored as a different name. A fake name Excel would
+  refuse (over 31 characters, `[]:*?/\`, a duplicate) becomes a short session placeholder `⟦Sn⟧` that restores the
+  exact original name.
+- Date markers (`⟦TERMINE:…⟧`, `⟦SCADENZA:…⟧`, `⟦GIORNI:…⟧`, `⟦ETA:…⟧`) undid the session shift on every date: with
+  `date="nascita"` or `date=False` a deadline on a real date came back off by the shift. The shift is now undone only on
+  shifted dates (with `date="nascita"`, only on fake birth dates).
+- `date=False`: dates were no longer recognised, so "il 03/04/2026" could be replaced as a phone number. Dates are
+  recognised again, and left real.
+- Relative dates in texts without personal data ("Il 2 u.s.", "Entro il 15 p.v.", "lunedì 14.", "the 3rd of next
+  month") came back altered: the text was returned unchanged but the restore shifted them. Restore of the output is now
+  always identical, also in a session with a map. Relative dates written by the model are read against the fake today.
+- A birth keyword ("nato", "Data di nascita", "DOB", "classe") now applies only to the first date after it, with no other
+  date or sentence end in between: "Data di nascita: …. Data visita: 03/04/2026" no longer shifts the visit with
+  `date="nascita"` nor gets an age note. More birth forms are recognised: "(n. il …)", "D.N. …", "n. a Roma il …", a long
+  place name ("nato a San Giovanni in Persiceto (BO) il …"), "il giorno …".
+- "14 marzo del 1961", "il giorno 14 del mese di marzo 2026", Roman months ("14 III 2026", "14.III.2026") and numeric
+  ranges ("3-5/03/2026", before replaced as a case number with month 25) are read as whole dates. "29 febbraio" without a
+  year no longer becomes the 28th.
+- The date of our own judgment inside a citation ("Sentenza n. 1234/2026 del Tribunale di Roma del 14 marzo 2026") was
+  left real while its number was replaced; it now follows the shift of the other dates.
+- Two spellings of the same date ("14/3/2026" and "14/03/2026") no longer collide into a placeholder: numeric dates keep
+  the original zero-padding style.
+- `date="nascita"`: a fake birth date could equal a real date seen in another text, and restoring that text then changed
+  the real date. Fake birth dates now skip real dates already seen (by whole weeks), the same birth date always gets the
+  same fake, and both are saved with the session.
+- A session file that could not be opened (another passphrase or Windows user, truncated or damaged file) was silently
+  replaced by an empty session in the proxy and then saved over the original: the map was lost and old fake text came
+  back with the wrong real data. Now the request fails with a clear JSON error (HTTP 500), the CLI stops with a message,
+  and the file is never overwritten nor deleted (`CassaforteIllegibile`). An expired session is deleted only after it has
+  been decrypted (its own authenticated expiry), never when it fails to open.
+- Two programs saving the same session (a batch job and the proxy, or two CLI runs) lost each other's entries, and the
+  proxy never re-read a file changed by someone else. Load, change and save now run under a per-session lock file
+  (works across processes, a stale lock is broken after 5 minutes); `salva` merges what is on disk when the file
+  changed since it was loaded, keeps the saved entry when the two copies disagree and raises `ConflittoSessione`
+  instead of dropping it; the proxy re-reads a session whose file changed and saves before forwarding. New
+  `Cassaforte.sessione_bloccata(name)` context manager and `Cassaforte.blocco(name)`.
+- Similar session names shared one file ("pratica-20241" and "pratica-2024/1"; names cut at 64 characters). Names that
+  are not already safe now get a readable prefix plus a hash of the full name; files saved under safe names keep their
+  name. Names made only of symbols ("...") work.
+- Concurrent saves on Windows failed with `PermissionError` (shared `.tmp` file): unique temporary names and retries.
+- OpenAI chat streaming: when the last chunk carried both text and `finish_reason`, the held-back tail came out before
+  that chunk's text.
+- Proxy fields that went to the provider in clear: Anthropic `stop_sequences`, OpenAI `stop`, `name` of assistant,
+  system and developer messages, `citations` (`cited_text`, `document_title`) of text blocks sent back in the history.
+  Citations in responses (also `citations_delta` while streaming) are restored.
+- CLI: `ripristina` and `oggi` on an expired session print a clear message instead of a traceback; `pseudonimizza` with
+  the name of an expired session starts a new one; `--scadenza-ore 0` is refused by the argument parser.
+- `/sosia/*` endpoints answer 400 instead of 500 to a body that is not a JSON object.
 - With `date="nascita"` (real dates, only birth dates shifted) the year inside a case number was still shifted:
   "sentenza n. 1184/2026, pubblicata il 14 marzo 2026" became "n. 4044/2023, pubblicata il 14 marzo 2026". The year
   now stays real; the number is still replaced, with the same alias in every form. Maps saved earlier keep their

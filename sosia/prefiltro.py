@@ -50,7 +50,7 @@ _COMUNI = {norm(c[0]) for c in dati.COMUNI}
 NOTI = _NOMI | _COGNOMI | _COMUNI | dati.LUOGHI_IT  # nomi dei dizionari estesi: restano «ignoti», li guarda il modello
 
 RE_MAIUSCOLA = re.compile(r"(?<![\w'’])[A-ZÀ-Ý][\w'’-]{1,}")
-RE_SCHEMA = re.compile(r"\d[\d\s./-]{3,}\d|@|[(\[] ?at ?[)\]]|https?://|\b[A-Z]{2}\d{2}[A-Z0-9]{4}|\b[A-Za-z]{6}\d{2}[A-Za-z]\d{2}|\b\d{5}\b|\b[A-Z]{2}\s?\d{3}\s?[A-Z]{2}\b")
+RE_SCHEMA = re.compile(r"\d[\d\s./-]{3,}\d|@|[(\[] ?at ?[)\]]|https?://|\b[A-Z]{2}\d{2}[A-Z0-9]{4}|\b[A-Za-z]{6}\d{2}[A-Za-z]\d{2}|\d{2}[A-Za-z]\d{2}|\b\d{5}\b|\b[A-Z]{2}\s?\d{3}\s?[A-Z]{2}\b")
 # date e numeri che contano anche in minuscolo: mesi, «u.s.», «corr.», trimestri, anni
 RE_DATE_MINUSCOLE = re.compile(r"(?i)\b(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|"
                                r"dicembre|january|february|march|april|june|july|august|september|october|november|december|"

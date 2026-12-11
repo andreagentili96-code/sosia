@@ -1,6 +1,10 @@
-"""XLSX: stringhe condivise, stringhe in linea, formule, date numeriche e nomi dei fogli, senza openpyxl
-(che perderebbe grafici e immagini). Le intestazioni di colonna guidano il riconoscimento:
-una cella «Rossi» sotto «Cognome» è un cognome anche senza contesto."""
+"""XLSX: stringhe condivise, stringhe in linea, formule, date numeriche, nomi dei fogli e commenti (anche a
+thread, con autori e persone), senza openpyxl (che perderebbe grafici e immagini). Le intestazioni di colonna
+guidano il riconoscimento: una cella «Rossi» sotto «Cognome» è un cognome anche senza contesto.
+
+I nomi dei fogli si decidono prima delle formule e i riferimenti ('Foglio uno'!A1, Foglio!A1, Uno:Tre!A1) seguono
+la stessa tabella: niente #RIF. Un nome finto che Excel non accetterebbe (oltre 31 caratteri, caratteri vietati,
+doppione) diventa un segnaposto ⟦Sn⟧ della sessione, che al ritorno ridà il nome esatto: mai un nome troncato."""
 from __future__ import annotations
 
 import datetime as dt
@@ -11,14 +15,23 @@ import zipfile
 
 from .. import riconoscitori as R
 from ..dati import norm
-from ._xml import _esc, trasforma_core, trasforma_xml
+from ._xml import _esc, _esc_attr, autore, trasforma_core, trasforma_xml
 
 TESTO = re.compile(r"(?P<apri><t(?:\s[^>]*)?>)(?P<t>[^<]*)(?P<chiudi></t>)")
 CONFINE_SI = re.compile(r"<si>|</si>|<is>|</is>")
 RE_CELLA = re.compile(r"<c\s(?P<attr>[^>]*?)(?:/>|>(?P<corpo>.*?)</c>)", re.S)
 RE_V = re.compile(r"<v>([^<]*)</v>")
 RE_F = re.compile(r"(<f(?:\s[^>]*)?>)([^<]*)(</f>)")
-DATE_INCORPORATE = set(range(14, 23)) | set(range(27, 37)) | {45, 46, 47} | set(range(50, 59))
+RE_COMMENTI = re.compile(r"xl/comments[^/]*\.xml|xl/comments/[^/]+\.xml")
+CONFINE_COMMENTO = re.compile(r"<comment[\s>]|</comment>")
+RE_TC = re.compile(r"xl/threadedComments/[^/]+\.xml")
+TESTO_TC = re.compile(r"(?P<apri><text(?:\s[^>]*)?>)(?P<t>[^<]*)(?P<chiudi></text>)")
+CONFINE_TC = re.compile(r"<threadedComment[\s>]|</threadedComment>")
+RE_PERSONE = re.compile(r"xl/persons/[^/]+\.xml")
+RE_TESTO_F = re.compile(r'"(?:[^"]|"")*"')
+RE_RIF_FOGLIO = re.compile(r"'((?:[^']|'')+)'!|(?<![\w.\]])([^\W\d][\w.]*(?::[^\W\d][\w.]*)?)!")
+CARATTERI_VIETATI = re.compile(r"[\[\]:*?/\\]")
+DATE_INCORPORATE =set(range(14, 23)) | set(range(27, 37)) | {45, 46, 47} | set(range(50, 59))
 
 
 def classifica_colonne(intestazioni: dict) -> dict:
@@ -138,6 +151,22 @@ def elabora(dati: bytes, verso, est: str):
     if "xl/sharedStrings.xml" in contenuti:
         contenuti["xl/sharedStrings.xml"] = trasforma_xml(contenuti["xl/sharedStrings.xml"].decode("utf-8"), verso,
                                                           TESTO, CONFINE_SI).encode("utf-8")
+    # 2b) commenti (autori prima del testo, così il nome è già in mappa) e persone dei commenti a thread
+    for n in nomi:
+        if RE_PERSONE.fullmatch(n):
+            contenuti[n] = _persone(contenuti[n].decode("utf-8"), verso).encode("utf-8")
+    for n in nomi:
+        if RE_COMMENTI.fullmatch(n):
+            x = re.sub(r"(<author>)([^<]*)(</author>)", lambda m: m.group(1) + _esc(
+                _autore_commento(html.unescape(m.group(2)), verso)) + m.group(3), contenuti[n].decode("utf-8"))
+            contenuti[n] = trasforma_xml(x, verso, TESTO, CONFINE_COMMENTO).encode("utf-8")
+        elif RE_TC.fullmatch(n):
+            contenuti[n] = trasforma_xml(contenuti[n].decode("utf-8"), verso, TESTO_TC, CONFINE_TC).encode("utf-8")
+    # 2c) nomi dei fogli: prima delle formule, che li citano
+    fogli_map: dict[str, str] = {}
+    if "xl/workbook.xml" in contenuti:
+        wb, fogli_map = _nomi_fogli(contenuti["xl/workbook.xml"].decode("utf-8"), verso)
+        contenuti["xl/workbook.xml"] = wb.encode("utf-8")
     # 3) fogli: stringhe in linea, formule, date numeriche, codici numerici
     giorni = verso.giorni()
     for f in fogli:
@@ -156,7 +185,8 @@ def elabora(dati: bytes, verso, est: str):
             nuovo = corpo
             if tipo == "inlineStr":
                 nuovo = trasforma_xml(nuovo, verso, TESTO, CONFINE_SI)
-            nuovo = RE_F.sub(lambda x: x.group(1) + _esc(_formula(html.unescape(x.group(2)), verso, giorni)) + x.group(3), nuovo)
+            nuovo = RE_F.sub(lambda x: x.group(1) + _esc(_formula(html.unescape(x.group(2)), verso, giorni, fogli_map))
+                             + x.group(3), nuovo)
             if tipo == "str":
                 nuovo = RE_V.sub(lambda x: "<v>" + _esc(verso.stringa(html.unescape(x.group(1)))) + "</v>", nuovo)
             if tipo == "n":
@@ -176,15 +206,28 @@ def elabora(dati: bytes, verso, est: str):
 
         xml = RE_CELLA.sub(cella, xml)
         contenuti[f] = xml.encode("utf-8")
-    # 4) nomi dei fogli e nomi definiti, metadati
+    # 4) nomi definiti, grafici e tabelle pivot (citano i fogli), metadati
     if "xl/workbook.xml" in contenuti:
         wb = contenuti["xl/workbook.xml"].decode("utf-8")
-        wb = re.sub(r'(<sheet\s[^>]*?name=")([^"]*)(")', lambda m: m.group(1) + _esc(verso.stringa(html.unescape(m.group(2)))[:31]) + m.group(3), wb)
-        wb = re.sub(r"(<definedName[^>]*>)([^<]*)(</definedName>)", lambda m: m.group(1) + _esc(verso.noti(html.unescape(m.group(2)))) + m.group(3), wb)
+        wb = re.sub(r"(<definedName[^>]*>)([^<]*)(</definedName>)",
+                    lambda m: m.group(1) + _esc(_formula(html.unescape(m.group(2)), verso, 0, fogli_map)) + m.group(3), wb)
         contenuti["xl/workbook.xml"] = wb.encode("utf-8")
+    for n in nomi:
+        if re.fullmatch(r"xl/charts/[^/]+\.xml", n):
+            contenuti[n] = re.sub(r"(<c:f>)([^<]*)(</c:f>)", lambda m: m.group(1) + _esc(
+                _formula(html.unescape(m.group(2)), verso, 0, fogli_map)) + m.group(3),
+                contenuti[n].decode("utf-8")).encode("utf-8")
+        elif re.fullmatch(r"xl/pivotCache/pivotCacheDefinition[^/]*\.xml", n):
+            contenuti[n] = re.sub(r'(<worksheetSource\s[^>]*?sheet=")([^"]*)(")', lambda m: m.group(1) + _esc_attr(
+                fogli_map.get(html.unescape(m.group(2)), html.unescape(m.group(2)))) + m.group(3),
+                contenuti[n].decode("utf-8")).encode("utf-8")
     for n in ("docProps/core.xml", "docProps/app.xml"):
         if n in contenuti:
-            contenuti[n] = trasforma_core(contenuti[n].decode("utf-8"), verso).encode("utf-8")
+            x = trasforma_core(contenuti[n].decode("utf-8"), verso)
+            if n == "docProps/app.xml":  # i titoli delle parti elencano i fogli
+                x = re.sub(r"(<vt:lpstr>)([^<]*)(</vt:lpstr>)", lambda m: m.group(1) + _esc(
+                    _titolo_parte(html.unescape(m.group(2)), verso, fogli_map)) + m.group(3), x)
+            contenuti[n] = x.encode("utf-8")
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
         for info in zin.infolist():
@@ -203,8 +246,9 @@ def _codice(valore: str, verso) -> str:
     return s.valori[k]["r"] if k else valore
 
 
-def _formula(f: str, verso, giorni: int) -> str:
-    """DATE(aaaa;mm;gg) costanti si spostano; nomi di fogli e testi tra virgolette passano dalla mappa."""
+def _formula(f: str, verso, giorni: int, fogli: dict | None = None) -> str:
+    """DATE(aaaa;mm;gg) costanti si spostano; i testi tra virgolette passano dalla mappa; i riferimenti ai fogli
+    ('Foglio uno'!A1, Foglio!A1, 'Uno:Tre'!A1) prendono il nome nuovo del foglio."""
     def data(m):
         try:
             d = dt.date(int(m.group(2)), int(m.group(3)), int(m.group(4))) + dt.timedelta(days=giorni)
@@ -213,9 +257,103 @@ def _formula(f: str, verso, giorni: int) -> str:
         sep = m.group(5)
         return f"{m.group(1)}({d.year}{sep}{d.month}{sep}{d.day})"
     f = re.sub(r"(DATE|DATA)\((\d{4})\s*([,;])?\s*(\d{1,2})\s*[,;]\s*(\d{1,2})\)", lambda m: data(_fix(m)), f, flags=re.I)
-    f = re.sub(r'"([^"]*)"', lambda m: '"' + verso.noti(m.group(1)) + '"', f)
-    f = re.sub(r"'([^']+)'!", lambda m: "'" + verso.noti(m.group(1)) + "'!", f)
-    return f
+    out, cur = [], 0
+    for m in RE_TESTO_F.finditer(f):
+        out += [_rif_fogli(f[cur:m.start()], verso, fogli or {}), '"' + verso.noti(m.group(0)[1:-1]) + '"']
+        cur = m.end()
+    out.append(_rif_fogli(f[cur:], verso, fogli or {}))
+    return "".join(out)
+
+
+def _serve_apice(nome: str) -> bool:
+    return not re.fullmatch(r"[^\W\d][\w.]*", nome) or bool(re.fullmatch(r"[A-Za-z]{1,3}\d+|[RrCc]|[Rr]\d*[Cc]\d*", nome))
+
+
+def _rif_fogli(f: str, verso, fogli: dict) -> str:
+    def rif(m):
+        tra_apici = m.group(1) is not None
+        vecchio = m.group(1).replace("''", "'") if tra_apici else m.group(2)
+        if vecchio.startswith("["):  # cartella esterna: i suoi fogli non sono questi
+            return m.group(0)
+        parti = vecchio.split(":")
+        nuove = [fogli[p] if p in fogli else verso.noti(p) if tra_apici else p for p in parti]
+        nuovo = ":".join(nuove)
+        if nuovo == vecchio:
+            return m.group(0)
+        # apici se servono; quelli superflui dell'originale restano (così il ritorno è esatto)
+        apici = any(_serve_apice(p) for p in nuove) or (tra_apici and not any(_serve_apice(p) for p in parti))
+        return ("'" + nuovo.replace("'", "''") + "'!") if apici else nuovo + "!"
+    return RE_RIF_FOGLIO.sub(rif, f)
+
+
+def _nome_valido(nome: str, usati: set) -> bool:
+    return (0 < len(nome) <= 31 and not CARATTERI_VIETATI.search(nome) and nome[0] != "'" and nome[-1] != "'"
+            and nome.lower() != "history" and nome.lower() not in usati)
+
+
+def _segnaposto(s, vero: str) -> str:
+    """Forma corta che torna esatta (la mappa della sessione la conosce): per i nomi di foglio impossibili."""
+    for tok, v in s.segnaposti.items():
+        if v == vero:
+            return tok
+    s._n_segnaposto += 1
+    tok = f"⟦S{s._n_segnaposto}⟧"
+    s.segnaposti[tok] = vero
+    s._toccata()
+    return tok
+
+
+def _nomi_fogli(wb: str, verso) -> tuple[str, dict]:
+    """Nomi nuovi dei fogli: validi per Excel (31 caratteri, niente []:*?/\\, unici) e con ritorno esatto."""
+    rx = re.compile(r'(<sheet\s[^>]*?name=")([^"]*)(")')
+    vecchi = [html.unescape(m.group(2)) for m in rx.finditer(wb)]
+    proposti = [verso.stringa(v) for v in vecchi]
+    mappa: dict[str, str] = {}
+    if verso.avanti:
+        usati = {v.lower() for v, p in zip(vecchi, proposti) if p == v}  # chi non cambia tiene il suo nome
+        for v, p in zip(vecchi, proposti):
+            if p == v:
+                continue
+            if not _nome_valido(p, usati) or verso.s.ripristina(p).testo != v:
+                p = _segnaposto(verso.s, v)
+            usati.add(p.lower())
+            mappa[v] = p
+    else:
+        mappa = {v: p for v, p in zip(vecchi, proposti) if p != v}
+    wb = rx.sub(lambda m: m.group(1) + _esc_attr(mappa.get(html.unescape(m.group(2)), html.unescape(m.group(2))))
+                + m.group(3), wb)
+    return wb, mappa
+
+
+def _titolo_parte(t: str, verso, fogli: dict) -> str:
+    if t in fogli:
+        return fogli[t]
+    return _rif_fogli(t, verso, fogli) if "!" in t else t
+
+
+def _autore_commento(a: str, verso) -> str:
+    if a.startswith("tc="):  # autore tecnico di un commento a thread (un identificativo)
+        return a
+    return autore(a, verso)
+
+
+def _persone(xml: str, verso) -> str:
+    def persona(m):
+        t = m.group(0)
+        nome = re.search(r'\sdisplayName="([^"]*)"', t)
+        vero = html.unescape(nome.group(1)) if nome else None
+
+        def attr(a):
+            val = html.unescape(a.group(3))
+            if not val.strip():
+                return a.group(0)
+            if a.group(2) == "displayName" or val == vero or re.fullmatch(r"[^\W\d_]+(?:[ '’.-]+[^\W\d_]+)*", val):
+                n = autore(val, verso)
+            else:
+                n = verso.stringa(val)
+            return a.group(1) + _esc_attr(n) + a.group(4)
+        return re.sub(r'(\s(displayName|userId)=")([^"]*)(")', attr, t)
+    return re.sub(r"<person\s[^>]*>", persona, xml)
 
 
 class _fix:

@@ -85,14 +85,31 @@ def _dividi(valore: str):
     return None, valore
 
 
+def _esc_attr(s: str) -> str:
+    return _esc(s).replace('"', "&quot;")
+
+
+def autore(val: str, verso) -> str:
+    """Un nome d'autore (metadati, revisioni, commenti) non ha contesto: all'andata si registra come persona."""
+    if not val.strip():
+        return val
+    if verso.avanti:
+        n, c = _dividi(val.strip())
+        if re.fullmatch(r"[\w'’ .-]+", val.strip()) and val.strip()[:1].isupper():
+            verso.s.registra_persona(n, c)
+    return verso.stringa(val)
+
+
+def iniziali(nome: str) -> str:
+    return "".join(p[0] for p in re.findall(r"[^\W\d_][\w'’-]*", nome)).upper()
+
+
 def _sost_core(m, verso):
     tag, attr, val = m.group(1), m.group(2) or "", html.unescape(m.group(3))
     if not val.strip():
         return m.group(0)
-    if verso.avanti and tag in ("dc:creator", "cp:lastModifiedBy", "Manager"):
-        # Un nome da solo nei metadati non ha contesto: si registra come persona.
-        n, c = _dividi(val.strip())
-        if re.fullmatch(r"[\w'’ .-]+", val.strip()) and val.strip()[:1].isupper():
-            verso.s.registra_persona(n, c)
-    nuovo = verso.stringa(val)
+    if tag in ("dc:creator", "cp:lastModifiedBy", "Manager"):
+        nuovo = autore(val, verso)
+    else:
+        nuovo = verso.stringa(val)
     return f"<{tag}{attr}>{_esc(nuovo)}</{tag}>"

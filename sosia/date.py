@@ -141,7 +141,10 @@ def numero_in_lettere(n: int) -> str:
     if n >= 1000:
         base = "duemila" if n >= 2000 else "millenovecento"
         resto = n - (2000 if n >= 2000 else 1900)
-        return base + (numero_in_lettere(resto) if resto else "")
+        coda = numero_in_lettere(resto) if resto else ""
+        if base.endswith("o") and coda.startswith("ott"):
+            base = base[:-1]  # «millenovecentottanta», «millenovecentotto»: «cento» perde la «o» davanti a «otto»
+        return base + coda
     if n < 20:
         return _UNITA_IT[n]
     d, u = divmod(n, 10)
@@ -155,6 +158,11 @@ _LETTERE_NUMERO = {numero_in_lettere(i): i for i in range(1, 100)}
 _LETTERE_NUMERO.update({k.replace("tré", "tre"): v for k, v in list(_LETTERE_NUMERO.items())})
 _LETTERE_NUMERO["primo"] = 1
 _LETTERE_ANNO = {numero_in_lettere(a): a for a in range(1900, 2100)}
+for _a in range(1901, 2000):  # si leggono anche le forme con e senza elisione («millenovecentoottanta», «millenovecentuno»)
+    _coda = numero_in_lettere(_a - 1900)
+    if _coda[:1] in "aeiou":
+        _LETTERE_ANNO.setdefault("millenovecento" + _coda, _a)
+        _LETTERE_ANNO.setdefault("millenovecent" + _coda, _a)
 _LETTERE_ANNO.update({k.replace("tré", "tre"): v for k, v in list(_LETTERE_ANNO.items())})
 _GIORNI_LETTERE = "|".join(sorted((k for k, v in _LETTERE_NUMERO.items() if v <= 31), key=len, reverse=True))
 _ANNI_LETTERE = "|".join(sorted(_LETTERE_ANNO, key=len, reverse=True))

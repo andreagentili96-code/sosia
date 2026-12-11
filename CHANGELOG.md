@@ -6,6 +6,31 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Names with Eastern European letters (Latin Extended-A/B: «Ştefan Rădulescu», «Wiśniewski», «Petrović», «Yılmaz»,
+  «Łęcka») were not recognised at all, also in «fuga» mode.
+- The prefilter declared clean a short text with a first name in lower case after a greeting or a relative
+  («ciao marco», «zia carmela»), or with a known person written in lower case («mario rossi»): they went out in clear.
+- Texts over 6000 characters: a sentence split after a title («Ieri il sig. | Brafumi…») separated the title from an
+  unknown surname, which stayed in clear.
+- Surnames that are also common words are read after a title and a first name («il sig. Mario Gamba», «la sig.ra Anna
+  Inglese», «il sig. Paolo Sabato»); a first name followed by a listed surname that is also a word is a person at the
+  start of a sentence too («Ilaria Esposito», «Pierpaolo Romano»). Such a surname still spreads only with a title, a
+  first name or an initial next to it, and the leak check in «fuga» mode now follows the same rule.
+- A known surname that is also a word is replaced next to an initial («L. Verdi», «M.T. Verdi», «Verdi L.»).
+- Known first name and surname with different case («mario ROSSI», «Mario rossi»): the lower-case half stayed real.
+- Irish surnames with «O'» («O'Connor», «O'Brien») are read as one surname.
+- A known first name that is also a word no longer replaces set phrases («In Fede», «Buon Natale»).
+- Years in words: 1980s and 19x8 years are written with the elision («millenovecentottanta») and read in both forms;
+  before, the real year of birth stayed.
+- Number plates after «targa», «targato», «tg.»: motorcycles («AB 12345»), mopeds («X2B4CD»), old plates with the
+  province («MI 5A1234»), lower case and hyphens («ab123cd», «AB-123-CD»).
+- Initial after the surname with a comma («Rossi, M.»): the real initial stayed, and «Bortolin, G.» was restored with
+  the fake initial.
+- Regional laws cited with the region («legge regionale Veneto n. 12/2005», «L.R. Lombardia», «legge della Regione
+  Campania») are left unchanged, like the other law references.
+- date="nascita": a fake birth date rewritten by the model in another form («18 luglio 1973», «1973-07-18») is restored.
+- `Sessione.unisci` (concurrent saves) lost the other writer's birth dates (`nascite`) and seen real dates
+  (`date_vere`); they are now merged, and two different fakes for the same birth date are reported as a conflict.
 - «nessun valore finto libero per il tipo CF»: two real codici fiscali of the same person (an omocodia variant, or a
   wrong check character in the document) were mapped to the same fake, so the second document could not be saved.
   When the computed fake is taken, Sosia now invents another valid codice fiscale (same sex and birth year while

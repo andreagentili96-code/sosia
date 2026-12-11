@@ -148,6 +148,23 @@ never replaced. A citation of your own case (its number already seen after "R.G.
 the decision appealed) is replaced like the rest. Limit: a decision of your own case cited only in precedent form, with no
 such sign, stays in clear.
 
+Several programs can share one saved session (a batch job and the proxy, for example). Open it with
+`sessione_bloccata`: load, work and save happen under a file lock, so the other programs wait and no entry is lost.
+Hold it for one document at a time, not for a whole batch.
+
+```python
+from sosia.cassaforte import Cassaforte
+
+vault = Cassaforte()
+for doc in documents:
+    with vault.sessione_bloccata("case-2024-1") as s:
+        fake = s.pseudonymize(doc)
+```
+
+A plain `salva` also merges what another program saved in the meantime; if the two copies gave different aliases to
+the same value it keeps the saved one and raises `ConflittoSessione`. A file that cannot be opened (another passphrase or
+Windows user, truncated) is never overwritten nor deleted: `CassaforteIllegibile`.
+
 ### Proxy (Anthropic and OpenAI SDKs, CLI agents)
 
 ```bash

@@ -40,6 +40,29 @@ All notable changes to this project are documented here. Format based on
 - `date="nascita"`: a fake birth date could equal a real date seen in another text, and restoring that text then changed
   the real date. Fake birth dates now skip real dates already seen (by whole weeks), the same birth date always gets the
   same fake, and both are saved with the session.
+- A session file that could not be opened (another passphrase or Windows user, truncated or damaged file) was silently
+  replaced by an empty session in the proxy and then saved over the original: the map was lost and old fake text came
+  back with the wrong real data. Now the request fails with a clear JSON error (HTTP 500), the CLI stops with a message,
+  and the file is never overwritten nor deleted (`CassaforteIllegibile`). An expired session is deleted only after it has
+  been decrypted (its own authenticated expiry), never when it fails to open.
+- Two programs saving the same session (a batch job and the proxy, or two CLI runs) lost each other's entries, and the
+  proxy never re-read a file changed by someone else. Load, change and save now run under a per-session lock file
+  (works across processes, a stale lock is broken after 5 minutes); `salva` merges what is on disk when the file
+  changed since it was loaded, keeps the saved entry when the two copies disagree and raises `ConflittoSessione`
+  instead of dropping it; the proxy re-reads a session whose file changed and saves before forwarding. New
+  `Cassaforte.sessione_bloccata(name)` context manager and `Cassaforte.blocco(name)`.
+- Similar session names shared one file ("pratica-20241" and "pratica-2024/1"; names cut at 64 characters). Names that
+  are not already safe now get a readable prefix plus a hash of the full name; files saved under safe names keep their
+  name. Names made only of symbols ("...") work.
+- Concurrent saves on Windows failed with `PermissionError` (shared `.tmp` file): unique temporary names and retries.
+- OpenAI chat streaming: when the last chunk carried both text and `finish_reason`, the held-back tail came out before
+  that chunk's text.
+- Proxy fields that went to the provider in clear: Anthropic `stop_sequences`, OpenAI `stop`, `name` of assistant,
+  system and developer messages, `citations` (`cited_text`, `document_title`) of text blocks sent back in the history.
+  Citations in responses (also `citations_delta` while streaming) are restored.
+- CLI: `ripristina` and `oggi` on an expired session print a clear message instead of a traceback; `pseudonimizza` with
+  the name of an expired session starts a new one; `--scadenza-ore 0` is refused by the argument parser.
+- `/sosia/*` endpoints answer 400 instead of 500 to a body that is not a JSON object.
 - With `date="nascita"` (real dates, only birth dates shifted) the year inside a case number was still shifted:
   "sentenza n. 1184/2026, pubblicata il 14 marzo 2026" became "n. 4044/2023, pubblicata il 14 marzo 2026". The year
   now stays real; the number is still replaced, with the same alias in every form. Maps saved earlier keep their

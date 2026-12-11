@@ -28,7 +28,7 @@ from . import riconoscitori as R
 from .dati import norm
 from .intervalli import Intervalli
 from .termini import calcola as calcola_termine
-from .date import DataTrovata, convenzione_date, formato_lungo, scegli_delta, sposta, trova_date, RE_SENTENZA
+from .date import DataTrovata, convenzione_date, formato_lungo, nascita_prima, scegli_delta, sposta, trova_date, RE_SENTENZA
 
 log = logging.getLogger("sosia")
 
@@ -112,7 +112,6 @@ ISTRUZIONI_MARCATORI = (
 RE_MARCATORE = re.compile(r"⟦\s*(?P<tipo>OGGI|ETA|ETÀ|GIORNI|SCADENZA|TERMINE)\s*(?::\s*(?P<arg>[^⟧]{1,70}))?⟧", re.I)
 RE_SEGNAPOSTO = re.compile(r"⟦S\d+⟧")
 RE_ANNOTAZIONE_ETA = re.compile(r" ?\[(?:età \d{1,3} ann[oi]|age \d{1,3})\]")
-RE_CONTESTO_NASCITA = re.compile(r"(?i)\b(?:nat[oa]|nascita|classe|born|birth|dob|d\.o\.b\.?|birthday|birthdate)\b[^\n]{0,30}$")
 
 
 def _fuori_dai_fermi(persone: list, fermi: list) -> list:
@@ -589,6 +588,8 @@ class Sessione:
         self.date_sup: dict[str, str] = {}
         self.date_fidate: set[str] = set()
         self.finte_note: set[str] = set()         # giorni, mesi e anni finti nati dai documenti («2023-07-17», «2023-07», «2023»)
+        self.date_vere: set[str] = set()          # date="nascita": giorni veri visti nei documenti (lasciati come sono)
+        self.nascite: dict[str, str] = {}         # date="nascita": data di nascita vera -> finta (ISO)
         self.segnaposti: dict[str, str] = {}   # «⟦S3⟧» -> testo vero (pezzi che con un finto non tornerebbero identici)
         self._n_segnaposto = 0
         self.iniziali: dict[str, str] = {}        # "cognome reale|lettera vera" -> lettera finta        # forma finta -> forma originale («1° ottobre», «03/10»)
@@ -1068,6 +1069,68 @@ class Sessione:
     def _solo_nascita(self) -> bool:
         return self.config.date == "nascita"
 
+    def _date_a_finestra(self, testo: str) -> bool:
+        """Il ripristino può cambiare questo testo anche con la mappa vuota? Di serie sposta le date che vi riconosce."""
+        return bool(self.config.date) and not self._solo_nascita and bool(re.search(r"\d", testo))
+
+    def _registra_date_vere(self, testo: str):
+        """date="nascita": i giorni veri lasciati come sono; una data di nascita finta non deve mai coincidere con uno di essi."""
+        if not re.search(r"\d", testo):
+            return
+        for d in trova_date(testo, self.oggi_reale.year, False, convenzione_date(testo[:30000], EN.lingua(testo[:20000]))):
+            if d.granularita == "giorno":
+                self.date_vere.add(d.data.isoformat())
+
+    def _delta_nascita(self, vera: dt.date) -> int:
+        """Spostamento di una data di nascita: quello della sessione, o di qualche settimana in più se la data finta
+        coinciderebbe con una data vera già vista o con la data finta di un'altra nascita. Sempre lo stesso per la stessa data."""
+        k = vera.isoformat()
+        if k not in self.nascite:
+            occupate = self.date_vere | set(self.nascite.values())
+            for passo in [0] + [s * 7 * n for n in range(1, 60) for s in (1, -1)]:
+                finta = vera + dt.timedelta(days=self.delta + passo)
+                if finta.isoformat() not in occupate:
+                    break
+            self.nascite[k] = finta.isoformat()
+            self._toccata()
+        return (dt.date.fromisoformat(self.nascite[k]) - vera).days
+
+    def _libera_date_nostre(self, testo: str, date: list, schemi: list) -> list:
+        """Una data dentro una citazione lasciata vera, ma nella stessa citazione di un numero della nostra causa
+        («Sentenza n. 1234/2026 del Tribunale di Roma del 14 marzo 2026»): si sposta come il numero. Toglie la data
+        dalle zone ferme e restituisce gli schemi aggiornati."""
+        fermi = [s for s in schemi if s.tipo == "FERMO"]
+        if not fermi:
+            return schemi
+        pratiche = [(s.inizio, s.fine) for s in schemi if s.tipo in ("PRATICA", "CODICE")]
+        for d in date:
+            if d.normativa or d.granularita not in ("giorno", "mese"):
+                continue
+            zona = next((s for s in fermi if s.inizio <= d.inizio and d.fine <= s.fine), None)
+            if zona is None:
+                continue
+            inizio = max(0, zona.inizio - 120)
+            prima = testo[inizio:d.inizio]
+            stacchi = list(re.finditer(r"[;\n]|[^\W\d_]{5}\.\s", prima))
+            if stacchi:
+                inizio += stacchi[-1].end()
+            nostro = any(inizio <= a and b <= d.inizio for a, b in pratiche)
+            if not nostro:
+                for m in re.finditer(r"(?<![\w/])(\d{1,6})\s?/\s?(\d{2,4})(?![\w/])|\bn\.\s*(\d{1,6})\s+del\s+(\d{4})\b", testo[inizio:d.inizio]):
+                    if GIU.chiave_numero(m.group(1) or m.group(3), m.group(2) or m.group(4)) in self.cause_nostre:
+                        nostro = True
+                        break
+            if not nostro:
+                continue
+            schemi = [s for s in schemi if s is not zona]
+            fermi = [s for s in fermi if s is not zona]
+            for a, b in ((zona.inizio, d.inizio), (d.fine, zona.fine)):
+                if b > a and testo[a:b].strip():
+                    nuovo = R.Span(a, b, "FERMO", testo[a:b])
+                    schemi.append(nuovo)
+                    fermi.append(nuovo)
+        return schemi
+
     def pseudonimizza(self, testo: str, usa_ner: bool | str = True, ner_massimo: int | None = None) -> Esito:
         """usa_ner: True = modello su tutto il testo; False = solo regole; «auto» = prefiltro e modello solo sulle frasi
         con parole maiuscole sconosciute (nomi rari, soprannomi, paesi piccoli). Gli esiti restano in memoria finché
@@ -1084,6 +1147,8 @@ class Sessione:
                 self.statistiche["memoria"] += 1
                 return voce[1]
         self._modo = self.config.modalita
+        if self._solo_nascita:
+            self._registra_date_vere(testo)
         if self.config.fuga_sensibili and self._modo != "fuga" and R.testo_sensibile(testo[:30000]):
             self._modo = "fuga"  # referti, cartelle, atti, sentenze: nel dubbio si sostituisce
         self._minuscole_doc = R.parole_minuscole(testo) if self._modo == "fuga" else None
@@ -1095,7 +1160,8 @@ class Sessione:
             self._impronte.clear()  # i testi piegati servono solo durante la chiamata
             return e
         p = PF.esamina(testo, frozenset(self.unita))
-        if p["pulito"] and (not (self.unita or self.valori or self.date_sup or self.segnaposti)
+        # senza mappa il ritorno cambia comunque le date che riconosce (date relative, «lunedì 14»): si controlla
+        if p["pulito"] and ((not (self.unita or self.valori or self.date_sup or self.segnaposti) and not self._date_a_finestra(testo))
                             or self.ripristina(testo, controllo=True).testo == testo):
             e = Esito(testo)  # niente da sostituire, e il ritorno lo lascerebbe identico
             self.statistiche["puliti"] += 1
@@ -1128,8 +1194,8 @@ class Sessione:
             sporchi.append(None if sep else not PF.esamina(testo[a:b], unita, minuscole)["pulito"])
         # un solo ripristino di prova, sui soli blocchi puliti (gli altri si analizzano comunque): quelli che il
         # ritorno cambierebbe vanno analizzati anche loro. Controllo incrementale: i blocchi sporchi non si rileggono.
-        if mappa:
-            puliti = [(a, b) for (a, b, sep), s in zip(blocchi, sporchi) if s is False and b > a]
+        if mappa or self._date_a_finestra(testo):
+            puliti =[(a, b) for (a, b, sep), s in zip(blocchi, sporchi) if s is False and b > a]
             prova, posizioni, cur = [], [], 0
             for a, b in puliti:
                 posizioni.append((cur, a))
@@ -1271,11 +1337,21 @@ class Sessione:
             for a, b in ignote:
                 if not any(x <= a and b <= y for x, y in coperti):
                     persone.append(R.PersonaCandidata(a, b, [(a, b, testo[a:b])], None, 0.5, "attesa-modello"))
-        date = trova_date(testo, self.oggi_reale.year, cfg.anni_contesto, conv) if cfg.date else []
-        if self._solo_nascita:  # solo le date di nascita si spostano; le altre restano vere ma proteggono dai falsi «telefoni»
+        # anche con date=False le date si cercano: restano vere ma proteggono dai falsi «telefoni» e codici
+        date = trova_date(testo, self.oggi_reale.year, cfg.anni_contesto, conv, oggi=self.oggi_reale)
+        if not cfg.date:
             for d in date:
-                d.ferma = not (d.granularita == "giorno" and RE_CONTESTO_NASCITA.search(testo[max(0, d.inizio - 40):d.inizio]))
+                d.ferma = True
+        elif self._solo_nascita:  # solo le date di nascita si spostano
+            for d in date:
+                d.ferma = not (d.granularita == "giorno" and nascita_prima(testo, d.inizio))
+        else:  # la data della nostra sentenza dentro una citazione («n. 1234/2026 del Tribunale di Roma del 14 marzo 2026»)
+            schemi = self._libera_date_nostre(testo, date, schemi)
         span_date = [R.Span(d.inizio, d.fine, "DATA", d.testo, 1.0, {"data": d}) for d in date]
+        # «3-5/03/2026»: un intervallo di date, non un numero di pratica
+        intervalli = [(d.speciale["fine"].inizio, d.speciale["fine"].fine, d.inizio) for d in date if d.speciale.get("tipo") == "inizio"]
+        schemi = [s for s in schemi if not (s.tipo in ("PRATICA", "CODICE", "NUMERO")
+                                            and any(g <= s.inizio and s.fine <= b for _, b, g in intervalli))]
         # Un numero che è una data valida non è un telefono (salvo indizio esplicito «tel.»).
         schemi = [s for s in schemi if not ((s.tipo == "TELEFONO" and s.confidenza < 0.95 or s.confidenza <= 0.5) and
                                             any(d.inizio < s.fine and s.inizio < d.fine for d in span_date))]
@@ -1568,19 +1644,20 @@ class Sessione:
                 if d.granularita not in ("mese_solo", "giorno_senza_anno"):
                     self.date_ferme.add(d.data.isoformat())
                 return None
-            nuovo = sposta(d, testo, self.delta, self._lingua != "it")
+            delta = self._delta_nascita(d.data) if self._solo_nascita else self.delta
+            nuovo = sposta(d, testo, delta, self._lingua != "it")
             if self.date_sup.get(nuovo, d.testo) != d.testo:  # «2/10/2025» e «02/10/2025» non devono dare la stessa forma finta
-                nuovo = sposta(d, testo, self.delta, self._lingua != "it", zeri_come_originale=True)
+                nuovo = sposta(d, testo, delta, self._lingua != "it", zeri_come_originale=True)
             if nuovo not in self.date_sup:
                 self.date_sup[nuovo] = d.testo
                 if d.speciale.get("tipo") or d.granularita == "giorno_senza_anno":
                     self.date_fidate.add(nuovo)  # forma speciale («3 u.s.», «dal 3»): si torna solo dalla forma salvata
-            finta = (d.data + dt.timedelta(days=self.delta)).isoformat()
-            self._annota_finta(d, d.data + dt.timedelta(days=self.delta))
+            finta = (d.data + dt.timedelta(days=delta)).isoformat()
+            self._annota_finta(d, d.data + dt.timedelta(days=delta))
             self.date_finte = [min(self.date_finte + [finta]), max(self.date_finte + [finta])]
             if (self.config.eta_locale and not self.config.dichiara_oggi and not self._solo_nascita and d.granularita == "giorno"
                     and d.speciale.get("tipo") not in ("tecnica", "codice")
-                    and RE_CONTESTO_NASCITA.search(testo[max(0, d.inizio - 40):d.inizio])):
+                    and nascita_prima(testo, d.inizio)):
                 anni = _anni_compiuti(d.data, dt.date.today())
                 if 0 <= anni < 125:
                     nuovo += f" [age {anni}]" if self._lingua == "en" else f" [età {anni} ann{'o' if anni == 1 else 'i'}]"
@@ -2109,7 +2186,7 @@ class Sessione:
                 incerti.append({"testo": m.group(0), "inizio": m.start(), "fine": m.end(),
                                 "motivo": "calcolo rispetto a oggi senza una data leggibile: lasciato com'è"})
                 continue
-            vera = date[0].data - dt.timedelta(days=self.delta)
+            vera = self._data_vera_marcatore(date[0])
             termine, nota = m.group("arg").partition(";")[2], ""
             if tipo == "TERMINE" or termine.strip():  # anche ⟦SCADENZA:…; +6 mesi; feriale⟧: si conta dalla fine del termine
                 fine = calcola_termine(vera, termine)
@@ -2139,6 +2216,19 @@ class Sessione:
                                  if g > 0 else f"scaduto da {-g} giorn{'o' if g == -1 else 'i'}")
             out.append(R.Span(m.start(), m.end(), "CALCOLO", m.group(0), 1.0, {"nuovo": risultato + nota}))
         return out
+
+    def _data_vera_marcatore(self, d) -> dt.date:
+        """La data vera dietro la data di un marcatore: si annulla lo spostamento solo se la data è spostata."""
+        if not self.config.date:
+            return d.data
+        if self._solo_nascita:  # solo le date di nascita finte sono spostate; le altre sono già vere
+            vere = {f: v for v, f in self.nascite.items()}
+            if d.data.isoformat() in vere:
+                return dt.date.fromisoformat(vere[d.data.isoformat()])
+            originale = self.date_sup.get(d.testo)
+            trovate = trova_date(originale, None, False, self.convenzione) if originale else []
+            return trovate[0].data if len(trovate) == 1 and trovate[0].granularita == "giorno" else d.data
+        return d.data - dt.timedelta(days=self.delta)
 
     def _iniziale_inversa(self, m, cognome_finto, cognomi_f, spans, incerti):
         nr = cognomi_f.get(norm(cognome_finto))
@@ -2173,7 +2263,9 @@ class Sessione:
         lontano = hi + dt.timedelta(days=366 * 40)
         out = []
         zone = GIU.zone(testo, self.cause_nostre)
-        for d in trova_date(testo, contesto_anno or self.oggi_fittizio().year, self.config.anni_contesto, self.convenzione):
+        # date relative senza una data del documento: rispetto all'oggi fittizio, come le ha scritte il modello
+        for d in trova_date(testo, contesto_anno or self.oggi_fittizio().year, self.config.anni_contesto, self.convenzione,
+                            oggi=None if contesto_anno else self.oggi_fittizio()):
             if d.normativa:
                 continue
             if d.granularita == "anno":
@@ -2325,7 +2417,8 @@ class Sessione:
                 "persone": self.persone, "valori": self.valori, "civici": self.civici, "cap": self.cap,
                 "date_ferme": sorted(self.date_ferme), "date_finte": self.date_finte,
                 "date_sup": self.date_sup, "date_fidate": sorted(self.date_fidate), "finte_note": sorted(self.finte_note), "segnaposti": self.segnaposti, "iniziali": self.iniziali, "convenzione": self.convenzione, "inglese": self.inglese, "lingua": self._lingua,
-                "cause_nostre": sorted(self.cause_nostre), "zone_viste": sorted(self.zone_viste)}
+                "cause_nostre": sorted(self.cause_nostre), "zone_viste": sorted(self.zone_viste),
+                "date_vere": sorted(self.date_vere), "nascite": self.nascite}
 
     @classmethod
     def da_dizionario(cls, d: dict, ner=None) -> "Sessione":
@@ -2350,6 +2443,8 @@ class Sessione:
         s._lingua = d.get("lingua", "it")
         s.cause_nostre = set(d.get("cause_nostre", []))
         s.zone_viste = set(d.get("zone_viste", []))
+        s.date_vere = set(d.get("date_vere", []))
+        s.nascite = dict(d.get("nascite", {}))
         s.unita_finte = {norm(u["f"]): n for n, u in s.unita.items()}
         s.valori_finti = {f"{k.split('|', 1)[0]}|{canon(k.split('|', 1)[0], v['f'])}": k for k, v in s.valori.items()}
         s._toccata()

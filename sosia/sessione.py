@@ -489,6 +489,30 @@ def _coda(voci, da: int) -> list:
     return list(itertools.islice(reversed(voci), quante))[::-1]
 
 
+class _Crescente:
+    """Dati ricavati da un dizionario o da una lista della mappa che cresce solo in coda: si aggiornano con le sole
+    voci nuove. Si rifanno da capo se l'oggetto non è più lo stesso (sessione ricaricata, unisci), se ha meno voci di
+    quelle già lette, se la voce letta per ultima non è più al suo posto (voci tolte o spostate) o se cambia l'oggetto
+    `legato` da cui i dati dipendono anche (per esempio la mappa delle unità). Solo in memoria."""
+    __slots__ = ("voci", "n", "ultima", "legato", "n_legato", "dati")
+
+    def __init__(self):
+        self.voci = self.ultima = self.legato = self.dati = None
+        self.n = self.n_legato = 0
+
+    def nuove(self, voci, vuoto, legato=None) -> list:
+        """Le voci (chiavi, per un dizionario) da aggiungere ai dati; `vuoto()` crea i dati quando si riparte."""
+        n_legato = len(legato) if legato is not None else 0
+        if (self.voci is not voci or len(voci) < self.n or self.legato is not legato or n_legato < self.n_legato
+                or (self.n and _coda(voci, self.n - 1)[0] is not self.ultima)):
+            self.voci, self.n, self.ultima, self.legato, self.dati = voci, 0, None, legato, vuoto()
+        self.n_legato = n_legato
+        nuove = _coda(voci, self.n)
+        if nuove:
+            self.n, self.ultima = len(voci), nuove[-1]
+        return nuove
+
+
 class _Indici:
     """Tutto ciò che si ricava dalla mappa per cercare in fretta. Sta solo in memoria: non si salva mai, e si rifà da
     sé quando la sessione viene ricaricata (da_dizionario) o quando la mappa non è più quella da cui è nato."""
@@ -740,6 +764,7 @@ class Sessione:
         self._impronte: dict = {}          # ultimi testi «piegati» (solo in memoria)
         self._cache_stessa_data: dict = {}  # esiti di _stessa_data (solo in memoria)
         self._inversi: dict = {}           # vedi _inverso (solo in memoria)
+        self._cache_cf = _Crescente()      # persone per prime sei lettere del CF (solo in memoria, vedi _persona_da_cf)
         self.config.intoccabili = tuple(x for x in (self.config.intoccabili or ()) if x and x.strip())
         voci = sorted({re.sub(r"\s+", " ", x.strip()) for x in self.config.intoccabili}, key=len, reverse=True)
         self._rx_intoccabili = re.compile(r"(?<![\w])(?:" + "|".join(r"\s+".join(re.escape(w) for w in x.split()) for x in voci)
@@ -1059,13 +1084,7 @@ class Sessione:
                 return self._cf_inventato(reale, tentativi[0])
             info = V.decodifica_cf(reale, self.oggi_reale)
             s = reale.upper()
-            persona = None
-            for p in self.persone:
-                cg = self.unita.get(p["cognome"] or "")
-                nm = self.unita.get(p["nomi"][0]) if p["nomi"] else None
-                if cg and nm and V.codice_cognome(cg["r"]) + V.codice_nome(" ".join(self.unita[n]["r"] for n in p["nomi"])) == s[:6]:
-                    persona = (cg["f"], " ".join(self.unita[n]["f"] for n in p["nomi"]))
-                    break
+            persona = self._persona_da_cf().get(s[:6])
             if persona is None:
                 persona = (self._rng.choice(dati.ALIAS_COGNOMI), self._rng.choice(dati.ALIAS_NOMI_M + dati.ALIAS_NOMI_F))
             if info:
@@ -1093,6 +1112,18 @@ class Sessione:
         cognome = rng.choice(dati.ALIAS_COGNOMI)
         nome = rng.choice(dati.ALIAS_NOMI_F if sesso == "F" else dati.ALIAS_NOMI_M)
         return V.genera_cf(cognome, nome, nascita, sesso, rng.choice(dati.COMUNI)[3])
+
+    def _persona_da_cf(self) -> dict:
+        """Prime sei lettere del codice fiscale -> alias (cognome, nomi) della prima persona registrata che le dà, come
+        la scansione di tutte le persone che si faceva per ogni CF nuovo. Cresce con le sole persone nuove."""
+        c = self._cache_cf
+        for p in c.nuove(self.persone, dict, self.unita):
+            cg = self.unita.get(p["cognome"] or "")
+            nm = self.unita.get(p["nomi"][0]) if p["nomi"] else None
+            if cg and nm:
+                k = V.codice_cognome(cg["r"]) + V.codice_nome(" ".join(self.unita[n]["r"] for n in p["nomi"]))
+                c.dati.setdefault(k, (cg["f"], " ".join(self.unita[n]["f"] for n in p["nomi"])))
+        return c.dati
 
     def _comune_cf(self, codice_reale: str) -> str:
         reale = next((c for c in dati.COMUNI if c[3] == codice_reale), None)

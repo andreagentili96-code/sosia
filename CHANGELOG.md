@@ -6,6 +6,18 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- XLSX comments were left in clear: legacy comments (`xl/comments*.xml`, text and `<author>`), threaded comments and
+  their people (`xl/persons/*.xml`, display name and user id) are now replaced, with the same alias as the cells, and
+  restore exactly.
+- DOCX: authors of tracked changes and comments (`w:author`, `w:initials` on `w:ins`, `w:del`, `w:comment`…),
+  `word/people.xml`, `mailto:` targets in `word/_rels/*.rels` and `HYPERLINK "mailto:…"` fields were left in clear. They
+  now get the same alias as the body text; initials follow the alias when they were the initials of the real name.
+- XLSX formulas kept the real sheet names after the sheets were renamed (a leak and a `#REF!`), and unquoted references
+  (`Bianchetti!A1`) were never handled. Sheet names are now decided first; quoted, unquoted and 3-D references in cell
+  formulas, defined names, chart series, pivot sources and `docProps/app.xml` follow the same table.
+- XLSX sheet names were cut to 31 characters, so a long alias restored as a different name. A fake name Excel would
+  refuse (over 31 characters, `[]:*?/\`, a duplicate) becomes a short session placeholder `⟦Sn⟧` that restores the
+  exact original name.
 - With `date="nascita"` (real dates, only birth dates shifted) the year inside a case number was still shifted:
   "sentenza n. 1184/2026, pubblicata il 14 marzo 2026" became "n. 4044/2023, pubblicata il 14 marzo 2026". The year
   now stays real; the number is still replaced, with the same alias in every form. Maps saved earlier keep their

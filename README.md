@@ -31,6 +31,11 @@ always called the same way, the same timeline), not a page full of `[PERSON_1]`.
   and checksums.
 - **Dates shifted by whole weeks.** Every date in a session moves by the same number of weeks: order, intervals and
   weekdays are preserved (a Sunday deadline is still a Sunday). References to laws and decrees are left untouched.
+  The shift is the same only within one session: an archive and the questions compared with it must share a session.
+- **Legal and health archives: `date="nascita"` (recommended).** Only birth dates move; dates of deeds, years on their
+  own, the year in case numbers ("n. 1184/2026" → "n. 4044/2026") and today stay real, so deadlines, the August
+  suspension and reforms are computed on the real calendar. Your own case number is still replaced, with one alias in
+  every form.
 - **Ages and deadlines computed locally — "today" is never disclosed.** Sosia annotates ages before sending and lets the
   model write markers (`⟦OGGI⟧`, `⟦ETA:…⟧`, `⟦SCADENZA:…⟧`) that are computed on your machine, so the provider cannot
   derive the date shift from the time of the request.

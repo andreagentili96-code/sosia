@@ -6,6 +6,10 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- With `date="nascita"` (real dates, only birth dates shifted) the year inside a case number was still shifted:
+  "sentenza n. 1184/2026, pubblicata il 14 marzo 2026" became "n. 4044/2023, pubblicata il 14 marzo 2026". The year
+  now stays real; the number is still replaced, with the same alias in every form. Maps saved earlier keep their
+  aliases.
 - Italian legal language is never touched, by default, without configuration: abbreviations ("Cass. civ.", "Pres.", "Est.",
   "Cron.", "Ill.mo", "Sigg.ri", "c.p.c.", "d.P.R."), statutes in every form ("decreto legislativo numero 231 del 2002",
   "legge 23 dicembre 1994, n. 724", "art. 8 quater, comma 2", "decreto del Presidente della Repubblica 29 settembre 1973,

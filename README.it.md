@@ -31,7 +31,12 @@ persona chiamata sempre allo stesso modo, la stessa linea temporale) e non una p
   codici ABA conservano formati e controlli validi.
 - **Date spostate di settimane intere.** Tutte le date di una sessione si spostano dello stesso numero di settimane:
   ordine, intervalli e giorni della settimana restano uguali (una scadenza di domenica resta di domenica). I riferimenti
-  a leggi e decreti non si toccano.
+  a leggi e decreti non si toccano. Lo spostamento è lo stesso solo dentro una sessione: archivio e domande che vanno
+  confrontati fra loro devono usare la stessa sessione.
+- **Archivi legali e sanitari: `date="nascita"` (consigliato).** Si sposta solo la data di nascita; le date degli
+  atti, gli anni da soli, l'anno nei numeri di causa («n. 1184/2026» → «n. 4044/2026») e la data di oggi restano veri,
+  così termini, sospensione feriale e riforme si calcolano sul calendario vero. Il numero della propria causa resta
+  sostituito, con lo stesso finto in ogni forma.
 - **Età e scadenze calcolate in locale, senza rivelare la data di oggi.** Sosia annota le età prima dell'invio e fa
   scrivere al modello dei marcatori (`⟦OGGI⟧`, `⟦ETA:…⟧`, `⟦SCADENZA:…⟧`) che si calcolano sul tuo computer: il
   fornitore non può ricavare lo spostamento delle date dall'ora della richiesta.

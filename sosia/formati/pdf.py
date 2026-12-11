@@ -6,6 +6,7 @@ originale: si produce un documento diverso, adatto a essere letto da un modello.
 from __future__ import annotations
 
 import io
+import re
 import zlib
 
 
@@ -21,9 +22,29 @@ def elabora(dati: bytes, verso, est: str):
         verso.rapporto.avvisi.append("PDF senza testo estraibile (forse scansionato): serve l'OCR, nulla è stato inviato")
         raise ValueError("PDF senza testo: serve l'OCR")
     separatore = "\n\f\n"
-    nuovo = verso.testo(separatore.join(pagine)).testo
+    testo = separatore.join(pagine)
+    if not verso.avanti:  # i segnaposti scritti in forma WinAnsi tornano ⟦Sn⟧, solo se la sessione li conosce
+        testo = RE_SEGNAPOSTO_PDF.sub(lambda m: f"⟦S{m.group(1)}⟧" if f"⟦S{m.group(1)}⟧" in verso.s.segnaposti
+                                      else m.group(0), testo)
+    nuovo = verso.testo(testo).testo
+    # «⟦» e «⟧» non esistono in WinAnsi (diventerebbero «?» e il ritorno perderebbe il dato): ‹Sn›
+    nuovo = re.sub(r"⟦S(\d+)⟧", r"‹S\1›", nuovo)
+    persi = sum(1 for c in nuovo if c not in "\n\f\t" and not _codificabile(c))
+    if persi:
+        verso.rapporto.avvisi.append(f"PDF: {persi} caratteri non rappresentabili nel carattere del PDF sono diventati «?»")
     verso.rapporto.avvisi.append("PDF: prodotto un PDF nuovo solo testo; impaginazione, immagini e tabelle non sono conservate")
     return scrivi_pdf(nuovo.split("\f")), ".pdf"
+
+
+RE_SEGNAPOSTO_PDF = re.compile(r"‹S(\d+)›")
+
+
+def _codificabile(c: str) -> bool:
+    try:
+        c.encode("cp1252")
+        return True
+    except UnicodeEncodeError:
+        return False
 
 
 # ------------------------------------------------------------------ scrittore PDF minimo (Helvetica, WinAnsi)

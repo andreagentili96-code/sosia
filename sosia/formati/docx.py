@@ -9,13 +9,18 @@ import io
 import re
 import zipfile
 
-from ._xml import _esc, _esc_attr, autore, iniziali, trasforma_core, trasforma_xml
+from ._xml import (_esc, _esc_attr, autore, iniziali, proprieta_personalizzate, testi_xml, testo_alternativo,
+                   trasforma_core, trasforma_drawingml, trasforma_xml)
 
 TESTO = re.compile(r"(?P<apri><w:(?:t|delText)(?:\s[^>]*)?>)(?P<t>[^<]*)(?P<chiudi></w:(?:t|delText)>)")
 CONFINE = re.compile(r"<w:p[\s>/]|</w:p>|<w:tab/>|<w:br\s?[^>]*/>|<w:cr/>|<w:tc[\s>]|</w:tc>")
-PARTI = re.compile(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments\w*)\.xml$")
-XML_WORD = re.compile(r"word/[^/]+\.xml$")
-RELS = re.compile(r"(?:word/)?_rels/[^/]+\.rels$")
+PARTI = re.compile(r"word/(?:glossary/)?(?:document|header\d*|footer\d*|footnotes|endnotes|comments\w*)\.xml$")
+XML_WORD = re.compile(r"word/(?:glossary/)?[^/]+\.xml$")
+RELS = re.compile(r"(?:word/(?:glossary/)?)?_rels/[^/]+\.rels$")
+DRAWINGML = re.compile(r"word/(?:diagrams|charts)/[^/]+\.xml$")  # SmartArt e grafici
+CUSTOM_XML = re.compile(r"customXml/item\d+\.xml$")
+RE_FLD = re.compile(r'(<w:fldSimple\s[^>]*?w:instr=")([^"]*)(")')
+INCORPORATI = re.compile(r"word/embeddings/[^/]+\.(?:xlsx|docx)$")  # dati dei grafici, oggetti incorporati
 RE_TAG_AUTORE = re.compile(r"<[\w:]+\s[^>]*?\b\w+:(?:author|userId)=\"[^\"]*\"[^>]*>")
 RE_ATTR = re.compile(r"(\s(\w+):(author|initials|userId)=\")([^\"]*)(\")")
 RE_ISTR = re.compile(r"(<w:instrText(?:\s[^>]*)?>)([^<]*)(</w:instrText>)")
@@ -56,6 +61,25 @@ class _Autori:
         return RE_ATTR.sub(attr, t)
 
 
+def _testo_xml_dati(b: bytes, verso) -> bytes:
+    try:
+        x = b.decode("utf-8")
+    except UnicodeDecodeError:  # customXml in UTF-16: si lascia, con un avviso
+        verso.rapporto.avvisi.append("dati XML personalizzati del documento non leggibili: non trasformati")
+        return b
+    return testi_xml(x, verso).encode("utf-8")
+
+
+def _incorporato(nome: str, b: bytes, verso) -> bytes:
+    """Foglio o documento incorporato (i dati di un grafico): stesso trattamento di un file a sé."""
+    from . import elabora_bytes
+    try:
+        return elabora_bytes(b, "." + nome.rsplit(".", 1)[-1], verso)[0]
+    except Exception as e:  # noqa: BLE001
+        verso.rapporto.avvisi.append(f"oggetto incorporato non elaborato ({type(e).__name__}): controllarlo a mano")
+        return b
+
+
 def _mailto(testo: str, verso) -> str:
     return RE_MAILTO.sub(lambda m: m.group(1) + verso.stringa(m.group(2)), testo)
 
@@ -77,7 +101,17 @@ def elabora(dati: bytes, verso, est: str):
                     x = trasforma_xml(x, verso, TESTO, CONFINE)
                 x = RE_TAG_AUTORE.sub(autori.tag, x)
                 x = RE_ISTR.sub(lambda m: m.group(1) + _esc(_mailto(html.unescape(m.group(2)), verso)) + m.group(3), x)
+                x = RE_FLD.sub(lambda m: m.group(1) + _esc_attr(_mailto(html.unescape(m.group(2)), verso)) + m.group(3), x)
+                x = testo_alternativo(x, verso)
                 b = x.encode("utf-8")
+            elif DRAWINGML.fullmatch(n):
+                b = trasforma_drawingml(b.decode("utf-8"), verso).encode("utf-8")
+            elif CUSTOM_XML.fullmatch(n):
+                b = _testo_xml_dati(b, verso)
+            elif n == "docProps/custom.xml":
+                b = proprieta_personalizzate(b.decode("utf-8"), verso).encode("utf-8")
+            elif INCORPORATI.fullmatch(n):
+                b = _incorporato(n, b, verso)
             elif RELS.fullmatch(n):
                 x = RE_TARGET.sub(lambda m: m.group(1) + m.group(2) + _esc_attr(verso.stringa(html.unescape(m.group(3))))
                                   + m.group(4), b.decode("utf-8"))

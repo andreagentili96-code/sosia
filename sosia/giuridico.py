@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import re
 
-from .dati import norm
+from .dati import LETTERE_MAIUSCOLE, norm
 
-_UP = "A-ZÀ-ÖØ-Ý"
+_UP = LETTERE_MAIUSCOLE
 _MESI = (r"(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre|"
          r"genn?\.|febb?\.|mar\.|apr\.|magg?\.|giu\.|lug\.|ago\.|sett?\.|ott\.|nov\.|dic\.)")
 _DATA = rf"(?:\d{{1,2}}[./-]\d{{1,2}}[./-](?:\d{{4}}|\d{{2}})|\d{{1,2}}°?\s+{_MESI}\s+\d{{4}})"
@@ -50,7 +50,13 @@ _ABBR = [
 RE_ABBR = re.compile(r"(?<![\w.])(?:" + "|".join(sorted(_ABBR, key=len, reverse=True)) + r")(?![\w]|\.\w)")
 
 # Riferimenti di legge: l'atto, poi la data e/o il numero, con tutte le forme d'uso.
-_ATTO = (r"(?:legge(?:\s+(?:regionale|provinciale|costituzionale|delega|quadro|fallimentare))?|l\.\s?r\.|l\.|"
+_REGIONI = (r"(?:abruzzo|basilicata|calabria|campania|emilia[\s-]romagna|friuli[\s-]venezia[\s-]giulia|lazio|liguria|"
+            r"lombardia|marche|molise|piemonte|puglia|sardegna|sicilia|toscana|trentino[\s-]alto[\s-]adige(?:/s[üu]dtirol)?|"
+            r"umbria|valle\s+d['’]\s?aosta|veneto|trento|bolzano)")
+# «legge regionale Veneto», «L.R. Lombardia», «legge della Regione Campania», «legge provinciale di Bolzano»
+_ATTO_REGIONE = (r"(?:legge(?:\s+(?:regionale|provinciale))?|l\.\s?r\.|l\.\s?p\.)\s+(?:(?:della|del|dell['’]|di)\s*)?"
+                 r"(?:(?:regione|provincia(?:\s+autonoma)?(?:\s+di)?)\s+)?" + _REGIONI + r"(?![\w])")
+_ATTO = (r"(?:" + _ATTO_REGIONE + r"|legge(?:\s+(?:regionale|provinciale|costituzionale|delega|quadro|fallimentare))?|l\.\s?r\.|l\.|"
          r"decreto[\s-]+legislativo|decreto[\s-]+legge|decreto\s+ministeriale|decreto\s+interministeriale|"
          r"decreto\s+del\s+presidente\s+della\s+repubblica|decreto\s+del\s+presidente\s+del\s+consiglio\s+dei\s+ministri|"
          r"d\.\s?lgs\.?|dlgs\.?|d\.\s?l\.|d\.\s?p\.\s?r\.?|dpr|d\.\s?m\.|d\.\s?p\.\s?c\.\s?m\.?|dpcm|r\.\s?d\.(?:\s?l\.)?|"

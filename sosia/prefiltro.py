@@ -49,8 +49,9 @@ _COGNOMI = {norm(x) for x in dati.COGNOMI}
 _COMUNI = {norm(c[0]) for c in dati.COMUNI}
 NOTI = _NOMI | _COGNOMI | _COMUNI | dati.LUOGHI_IT  # nomi dei dizionari estesi: restano «ignoti», li guarda il modello
 
-RE_MAIUSCOLA = re.compile(r"(?<![\w'’])[A-ZÀ-Ý][\w'’-]{1,}")
+RE_MAIUSCOLA = re.compile(r"(?<![\w'’])[" + dati.LETTERE_MAIUSCOLE + r"][\w'’-]{1,}")
 RE_SCHEMA = re.compile(r"\d[\d\s./-]{3,}\d|@|[(\[] ?at ?[)\]]|https?://|\b[A-Z]{2}\d{2}[A-Z0-9]{4}|\b[A-Za-z]{6}\d{2}[A-Za-z]\d{2}|\d{2}[A-Za-z]\d{2}|\b\d{5}\b|\b[A-Z]{2}\s?\d{3}\s?[A-Z]{2}\b")
+RE_TARGA = re.compile(r"\btarg(?:a|he|at[oaie])\b|\btg\.")  # sul testo in minuscolo: targhe di moto e in minuscolo
 # date e numeri che contano anche in minuscolo: mesi, «u.s.», «corr.», trimestri, anni
 RE_DATE_MINUSCOLE = re.compile(r"(?i)\b(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|"
                                r"dicembre|january|february|march|april|june|july|august|september|october|november|december|"
@@ -78,11 +79,47 @@ def parole_minuscole(testo: str) -> set:
     return {m.group(0) for m in RE_MINUSCOLA.finditer(testo)}
 
 
-def esamina(testo: str, unita_note: set | frozenset = frozenset(), minuscole: set | None = None) -> dict:
+# «ciao marco», «grazie giulia», «zia carmela»: un nome in minuscolo dopo un saluto o una parentela (le regole lo
+# riconoscono; qui basta non dichiarare pulito il testo)
+RE_CUE_MINUSCOLO = re.compile(r"\b(?:ciao|grazie|ehi|hey|hi|hello|thanks|thx|cheers|dai|saluta(?:mi)?|auguri|bravo|brava|"
+                              r"complimenti|zio|zia|nonno|nonna|cugino|cugina|uncle|aunt|auntie|nan|grandpa|grandma)\b[ \t]*,?[ \t]+"
+                              r"([a-zà-ÿ][a-zà-ÿ'’]{2,14})(?![\w'’])")
+
+
+def _nomi_in_minuscolo(testo: str, unita_note, note_min) -> bool:
+    """Un nome in minuscolo che le regole o la mappa sostituirebbero: dopo un saluto o una parentela, una voce della
+    mappa registrata in minuscolo, o due voci note di fila («mario rossi»). Le espressioni senza (?i) sul testo in
+    minuscolo costano un terzo: il prefiltro resta sotto i suoi tempi."""
+    basso = testo.lower()
+    if "targ" in basso or "tg." in basso:
+        if RE_TARGA.search(basso):
+            return True
+    for m in RE_CUE_MINUSCOLO.finditer(basso):
+        n = norm(m.group(1))
+        if n in _NOMI and n not in LESSICO:
+            return True
+    if not unita_note:
+        return False
+    fine_prec = None
+    for m in RE_MINUSCOLA.finditer(testo):
+        n = norm(m.group(0))
+        if n not in unita_note:
+            fine_prec = None
+            continue
+        if n in note_min or (fine_prec is not None and not testo[fine_prec:m.start()].strip(" \t")):
+            return True
+        fine_prec = m.end()
+    return False
+
+
+def esamina(testo: str, unita_note: set | frozenset = frozenset(), minuscole: set | None = None,
+            note_min: set | frozenset = frozenset()) -> dict:
     """Esito del prefiltro: {pulito, schemi, maiuscole, ignote, frasi_ignote}.
     `minuscole`: parole scritte in minuscolo nel documento; una parola maiuscola a inizio frase o tutta maiuscola che nel
-    documento compare anche in minuscolo («Assist» / «assist», «IMPORTANT» / «important») è una parola comune."""
-    schemi = bool(RE_SCHEMA.search(testo)) or bool(RE_INDIRIZZO.search(testo)) or bool(RE_DATE_MINUSCOLE.search(testo))
+    documento compare anche in minuscolo («Assist» / «assist», «IMPORTANT» / «important») è una parola comune.
+    `note_min`: voci della mappa che valgono anche da sole in minuscolo."""
+    schemi = (bool(RE_SCHEMA.search(testo)) or bool(RE_INDIRIZZO.search(testo)) or bool(RE_DATE_MINUSCOLE.search(testo))
+              or _nomi_in_minuscolo(testo, unita_note, note_min))
     maiuscole, ignote = [], []
     for m in RE_MAIUSCOLA.finditer(testo):
         w = m.group(0)

@@ -18,7 +18,8 @@ import logging
 import sys
 from pathlib import Path
 
-from .cassaforte import BloccoOccupato, Cassaforte, CassaforteIllegibile, ConflittoSessione
+from .cassaforte import (BloccoOccupato, Cassaforte, CassaforteIllegibile, ConfigurazioneIncompatibile, ConflittoSessione,
+                         allinea_configurazione)
 from .sessione import Configurazione, FugaRilevata, Sessione, SessioneScaduta
 
 
@@ -34,17 +35,32 @@ def _valore(x: str) -> str:
 def _config(a) -> Configurazione:
     return Configurazione(modalita="fuga" if getattr(a, "fuga", False) else "bilanciata",
                           aziende=getattr(a, "aziende", False),
-                          sanitari=getattr(a, "sanitari", "segnala"),
-                          iban_banca=getattr(a, "iban_banca", "casuale"),
-                          scadenza_ore=getattr(a, "scadenza_ore", 168),
+                          sanitari=getattr(a, "sanitari", None) or "segnala",
+                          iban_banca=getattr(a, "iban_banca", None) or "casuale",
+                          scadenza_ore=getattr(a, "scadenza_ore", None) or 168,
                           dichiara_oggi=getattr(a, "dichiara_oggi", False),
-                          date={"tutte": True, "nascita": "nascita", "nessuna": False}[getattr(a, "date", "tutte")])
+                          date={"tutte": True, "nascita": "nascita", "nessuna": False}[getattr(a, "date", None) or "tutte"])
+
+
+def _esplicite(a) -> set:
+    """Le opzioni scritte davvero sulla riga di comando (le altre hanno il valore predefinito None o False)."""
+    campi = {"fuga": "modalita", "aziende": "aziende", "sanitari": "sanitari", "iban_banca": "iban_banca",
+             "date": "date", "scadenza_ore": "scadenza_ore", "dichiara_oggi": "dichiara_oggi"}
+    return {campo for opzione, campo in campi.items() if getattr(a, opzione, None) not in (None, False)}
+
+
+ORE_MASSIME = 24 * 366 * 10  # dieci anni: oltre, la data di scadenza non si può più rappresentare
 
 
 def _ore(x: str) -> int:
-    n = int(x)
+    try:
+        n = int(x)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"numero di ore non valido: {x!r}") from None
     if n < 1:
         raise argparse.ArgumentTypeError("almeno 1 ora")
+    if n > ORE_MASSIME:
+        raise argparse.ArgumentTypeError(f"al massimo {ORE_MASSIME} ore (dieci anni)")
     return n
 
 
@@ -54,7 +70,11 @@ def _sessione(a, cassa: Cassaforte, crea: bool) -> tuple[Sessione, str]:
     nome = a.sessione
     if nome and cassa.esiste(nome):
         try:
-            return cassa.carica(nome, ner), nome
+            s = cassa.carica(nome, ner)
+            if crea:  # opzioni chieste su una sessione esistente: mai ignorate in silenzio
+                for avviso in allinea_configurazione(s, _config(a), _esplicite(a), nome):
+                    print(f"Avviso: {avviso}", file=sys.stderr)
+            return s, nome
         except SessioneScaduta:
             if not crea:
                 sys.exit(f"Sessione «{nome}» scaduta: la mappa è stata eliminata, i dati finti non si possono più ripristinare.")
@@ -88,11 +108,12 @@ def principale(argv=None):
     a.add_argument("--sessione", "--session", help="nome della sessione (riusata se esiste)")
     a.add_argument("--fuga", "--leak-proof", action="store_true", help="modalità a prova di fuga: nel dubbio sostituisce")
     a.add_argument("--aziende", "--companies", action="store_true", help="sostituisce anche le ragioni sociali")
-    a.add_argument("--sanitari", "--health", type=_valore, choices=["segnala", "sostituisci", "lascia"], default="segnala")
-    a.add_argument("--iban-banca", choices=["casuale", "mantieni"], default="casuale")
-    a.add_argument("--date", "--dates", type=_valore, choices=["tutte", "nascita", "nessuna"], default="tutte",
+    a.add_argument("--sanitari", "--health", type=_valore, choices=["segnala", "sostituisci", "lascia"], default=None,
+                   help="dati sanitari: «segnala» (predefinito), «sostituisci» o «lascia»")
+    a.add_argument("--iban-banca", choices=["casuale", "mantieni"], default=None, help="«casuale» (predefinito) o «mantieni»")
+    a.add_argument("--date", "--dates", type=_valore, choices=["tutte", "nascita", "nessuna"], default=None,
                    help="«nascita»: le date degli atti restano vere (termini legali da calcolare), si spostano solo quelle di nascita")
-    a.add_argument("--scadenza-ore", "--expiry-hours", type=_ore, default=168)
+    a.add_argument("--scadenza-ore", "--expiry-hours", type=_ore, default=None, help="ore di vita della mappa (predefinite 168, al massimo dieci anni)")
     a.add_argument("--ner", help="riconoscitore a modello facoltativo: gliner[:cartella] o spacy[:modello]")
     a.add_argument("--dichiara-oggi", "--declare-today", action="store_true", help="dichiara al modello la data di oggi spostata (Δ ricavabile dal fornitore)")
 
@@ -118,7 +139,7 @@ def principale(argv=None):
     e.add_argument("--senza-nota-oggi", action="store_true", help="non aggiunge alcuna istruzione sulla data di oggi")
     e.add_argument("--dichiara-oggi", "--declare-today", action="store_true", help="dichiara la data di oggi spostata invece dei marcatori")
     e.add_argument("--ner")
-    e.add_argument("--date", "--dates", type=_valore, choices=["tutte", "nascita", "nessuna"], default="tutte",
+    e.add_argument("--date", "--dates", type=_valore, choices=["tutte", "nascita", "nessuna"], default=None,
                    help="«nascita» per agenti che lavorano con date vere (calendari, promemoria): si spostano solo le date di nascita")
     e.add_argument("--ner-sistema", action="store_true", help="usa il modello NER anche sul prompt di sistema (più lento)")
     e.add_argument("--ner-budget", type=int, default=20000, help="caratteri nuovi per richiesta analizzati dal modello NER (circa 1 s ogni 1000)")
@@ -133,7 +154,7 @@ def principale(argv=None):
     cassa = Cassaforte(a_.cassaforte)
     try:
         _esegui(a_, cassa)
-    except (CassaforteIllegibile, BloccoOccupato, ConflittoSessione) as err:
+    except (CassaforteIllegibile, BloccoOccupato, ConflittoSessione, ConfigurazioneIncompatibile) as err:
         sys.exit(f"ERRORE: {err}")
 
 
@@ -185,7 +206,7 @@ def _esegui(a_, cassa: Cassaforte):
         # (prima richiesta mai in attesa del modello, mai in errore).
         cfg = _config(a_)
         cfg.ner_modo = "auto"
-        scudo = Scudo(cassa, cfg, None)
+        scudo = Scudo(cassa, cfg, None, esplicite=_esplicite(a_))  # sulle sessioni esistenti valgono solo le opzioni scritte
         if a_.ner:
             scudo.stato_ner = "caricamento"
 

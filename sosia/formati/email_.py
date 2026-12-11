@@ -14,7 +14,10 @@ import re
 TECNICHE = re.compile(r"^(?:received|dkim-signature|arc-.*|authentication-results|x-originating-ip|x-ms-.*|"
                       r"x-google-.*|x-gm-.*|received-spf|x-received|return-path|x-mailer|user-agent|x-forefront-.*)$", re.I)
 DA_TRASFORMARE = {"from", "to", "cc", "bcc", "reply-to", "sender", "subject", "delivered-to", "message-id",
-                  "in-reply-to", "references", "thread-topic", "disposition-notification-to"}
+                  "in-reply-to", "references", "thread-topic", "disposition-notification-to", "organization",
+                  "resent-from", "resent-to", "resent-cc", "resent-bcc", "resent-sender", "resent-reply-to",
+                  "resent-message-id", "errors-to", "return-receipt-to", "comments", "keywords"}
+DATE = {"date", "resent-date"}
 
 
 def _data(valore: str, giorni: int) -> str:
@@ -58,7 +61,10 @@ def elabora(dati: bytes, verso, est: str):
     giorni = verso.giorni()
     # Prima il corpo (più contesto), poi le intestazioni con i nomi già in mappa.
     rimossi = 0
+    interni = []  # messaggi inoltrati come allegato (message/rfc822): anche le loro intestazioni
     for parte in list(msg.walk()):
+        if parte.get_content_type() == "message/rfc822":
+            interni += [m for m in (parte.get_payload() or []) if hasattr(m, "items")]
         if parte.is_multipart():
             continue
         ct = parte.get_content_type()
@@ -68,16 +74,29 @@ def elabora(dati: bytes, verso, est: str):
                 parte.set_content(verso.stringa(parte.get_content()), subtype="plain", charset="utf-8")
             elif ct == "text/html" and not nome_file:
                 parte.set_content(_html(parte.get_content(), verso), subtype="html", charset="utf-8")
-            elif nome_file:
+            elif ct.startswith("text/") and not nome_file:  # calendario, vCard, CSV senza nome di file…
+                parametri = [(k, v) for k, v in parte.get_params()[1:] if k.lower() != "charset"]
+                parte.set_content(verso.stringa(parte.get_content()), subtype=parte.get_content_subtype(), charset="utf-8")
+                for k, v in parametri:
+                    parte.set_param(k, v)
+            else:  # con o senza nome di file: un allegato (si trasforma se si sa, altrimenti si toglie)
                 rimossi += _allegato(parte, verso)
         except (LookupError, KeyError) as e:  # codifica sconosciuta
             verso.rapporto.avvisi.append(f"parte dell'email non leggibile ({type(e).__name__})")
+    for m in [msg] + interni:
+        _intestazioni(m, verso, giorni)
+    if rimossi:
+        verso.rapporto.avvisi.append(f"{rimossi} allegati non trattabili tolti dall'email (immagini, PDF scansionati, archivi…)")
+    return msg.as_bytes(policy=email.policy.default.clone(linesep="\r\n")), est
+
+
+def _intestazioni(msg, verso, giorni: int):
     nuove = []
     for chiave, valore in msg.items():
         k = chiave.lower()
         if verso.avanti and TECNICHE.match(k):
             continue
-        if k == "date":
+        if k in DATE:
             nuove.append((chiave, _data(str(valore), giorni)))
         elif k in DA_TRASFORMARE or k.startswith("x-"):
             nuove.append((chiave, verso.stringa(str(valore))))
@@ -87,9 +106,6 @@ def elabora(dati: bytes, verso, est: str):
         del msg[chiave]
     for chiave, valore in nuove:
         msg[chiave] = valore
-    if rimossi:
-        verso.rapporto.avvisi.append(f"{rimossi} allegati non trattabili tolti dall'email (immagini, PDF scansionati, archivi…)")
-    return msg.as_bytes(policy=email.policy.default.clone(linesep="\r\n")), est
 
 
 def _allegato(parte, verso) -> int:

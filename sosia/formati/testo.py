@@ -17,7 +17,14 @@ def elabora(dati: bytes, verso, est: str):
         # Le intestazioni Nome/Cognome aiutano: le righe diventano «Nome Cognome» registrati prima.
         _registra_csv(testo, verso)
     nuovo = verso.testo(testo).testo
-    return nuovo.encode(cod), est
+    try:
+        return nuovo.encode(cod), est
+    except UnicodeEncodeError:
+        # un segnaposto ⟦Sn⟧ (o un carattere ripristinato) che la codifica d'origine non ha: UTF-8 con BOM,
+        # che Blocco note ed Excel riconoscono, invece di fermare il documento
+        verso.rapporto.avvisi.append(f"testo riscritto in UTF-8: la codifica d'origine ({cod}) non rappresenta "
+                                     "tutti i caratteri")
+        return nuovo.encode("utf-8-sig"), est
 
 
 def _registra_csv(testo: str, verso):

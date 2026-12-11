@@ -41,11 +41,11 @@ class PersonaCandidata:
     ruoli: list | None = None  # ruoli già decisi dalla regola: [(ruolo, inizio, fine, None)]
 
 
-_UP = "A-ZÀ-ÖØ-Ý"
-_LO = "a-zß-öø-ÿ"
+_UP = dati.LETTERE_MAIUSCOLE
+_LO = dati.LETTERE_MINUSCOLE
 PAROLA_NOME = re.compile(
     rf"(?:(?:De['’]|DE['’]|De|Di|Del|Della|Dello|Dei|Degli|Da|Dal|Dalla|La|Lo|Li|Le|Lu|Mac|Van|Von|El|Ben|Abu|Bin|Ould|EL|DE|DI|DEL|DELLA|DA|DAL|LA|LO|LI)[ \t]+)?"  # sulla stessa riga: «DA» a fine riga non apre un cognome
-    rf"(?:(?:D|L|Dell|Dall|Sant|DELL|DALL)['’])?(?:[{_UP}][{_LO}]+(?:['’][{_UP}][{_LO}]+)?|[{_UP}]{{2,}}(?:['’][{_UP}]+)?)"
+    rf"(?:(?:D|L|O|Dell|Dall|Sant|DELL|DALL)['’])?(?:[{_UP}][{_LO}]+(?:['’][{_UP}][{_LO}]+)?|[{_UP}]{{2,}}(?:['’][{_UP}]+)?)"
     rf"(?:-[{_UP}][{_LO}]+|-[{_UP}]{{2,}})?(?![\w]|['’](?!s(?![\w]))[{_LO}])")  # «Com'è», «Dov'era», «Quest'anno»: parole elise, non nomi
 # Elenchi curati (servono anche da soli) e dizionari estesi (solo accanto a un altro indizio: titolo, etichetta,
 # nome + cognome). Dai dizionari estesi si tolgono le parole comuni italiane e inglesi e le voci di due lettere.
@@ -69,7 +69,7 @@ _PREPOSIZIONI_SANTI = {"san", "santa", "santo", "sant'", "s.", "ss.", "beata", "
 _STRUTTURE = {"ospedale", "clinica", "policlinico", "presidio", "nosocomio", "hospice", "rsa", "poliambulatorio", "ambulatorio",
               "istituto", "fondazione", "cura", "ospedaliero", "ospedaliera"}
 # «Rossi Costruzioni S.r.l.», «VILLA DEI FIORI S.R.L.», «Villa dei Fiori S.p.A.»: il nome è di una società
-RE_FORMA_DOPO = re.compile(r"(?:[ \t]+(?:[A-ZÀ-Ý][\w&'’.-]*|(?:di|dei|del|della|delle|degli|e|&|DI|DEI|DEL|DELLA|DELLE|DEGLI|E)(?![\w])|d['’]\w+)){0,4}"
+RE_FORMA_DOPO = re.compile(r"(?:[ \t]+(?:[" + dati.LETTERE_MAIUSCOLE + r"][\w&'’.-]*|(?:di|dei|del|della|delle|degli|e|&|DI|DEI|DEL|DELLA|DELLE|DEGLI|E)(?![\w])|d['’]\w+)){0,4}"
                            r"[ \t]*(?i:" + dati.FORME_SOCIETARIE + r")(?![\w])")
 RE_TITOLO = re.compile(r"(?<![\w.])" + dati.TITOLI + r"\s+")  # «explanation. The»: «on.» non è un titolo
 RE_INDIZIO = re.compile(r"(?<![\w])" + dati.INDIZI_PERSONA + r"[\s:,]+(?:" + dati.TITOLI + r"\s+)?", re.I)
@@ -119,8 +119,31 @@ def _non_nome(parola: str) -> bool:
             or n in _PAROLE_COMUNI)
 
 
-def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = True, dopo_nome: bool = False) -> list:
-    """Parole maiuscole consecutive a partire da pos (separate da spazi semplici)."""
+# Parole che dopo un nome di battesimo restano parole anche se un titolo le precede: indirizzi e simili. Fra le parole
+# che non sono mai nomi, questi sono invece anche cognomi diffusi («il sig. Paolo Sabato»).
+_MAI_COGNOMI_DOPO_NOME = {"via", "viale", "piazza", "piazzale", "corso", "largo", "vicolo", "strada", "localita", "frazione"}
+_COGNOMI_NON_NOMI = {"sabato", "natale", "pasqua"}
+
+
+def _cognome_parola(w: str, nome: str, titolo: bool) -> bool:
+    """«il sig. Mario Gamba», «la sig.ra Anna Inglese», «Ilaria Esposito»: una parola della lingua subito dopo un nome di
+    battesimo degli elenchi curati è il cognome. Dopo un titolo basta la maiuscola; senza titolo serve che la parola stia
+    negli elenchi dei cognomi (qui il nome da solo non basta: «Grazie Mario Buona giornata»)."""
+    n, nn = norm(w), norm(nome)
+    if nn not in NOMI_BASE or nn in dati.NOMI_PAROLA or not w[:1].isupper() or (w.isupper() and not nome.isupper()):
+        return False
+    if (n in _GIU.PAROLE_FUNZIONE or n in _GIU.ABBREVIAZIONI or n in _MAI_COGNOMI_DOPO_NOME or n in dati.LUOGHI_IT
+            or (n in COMUNI and n not in COGNOMI) or n in dati.LESSICO_NON_NOMI or n in _DE.COMMON_WORDS):
+        return False
+    if n in dati.NON_NOMI or n.rstrip(".") in dati.NON_NOMI:
+        return titolo and n in _COGNOMI_NON_NOMI
+    return titolo or n in COGNOMI_BASE or n in dati.COGNOMI_EXTRA or n in dati.COGNOMI_UFF
+
+
+def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = True, dopo_nome: bool = False,
+                 nome_prima: str | None = None, titolo: bool = False) -> list:
+    """Parole maiuscole consecutive a partire da pos (separate da spazi semplici). `nome_prima`: il nome di battesimo
+    che precede pos; `titolo`: pos segue un titolo («sig.»). Servono a leggere un cognome che è anche una parola."""
     parole = []
     i = pos
     while len(parole) < massimo:
@@ -132,6 +155,9 @@ def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = Tru
             break  # «Anna Brafumardu Pres. Rel.»: «Pres.» è il presidente, non un pezzo del cognome
         secondo_nome = dopo_nome and not parole and norm(w) in NOMI_BASE and norm(w) not in dati.NOMI_PAROLA  # «Paolo Maria»
         if _non_nome(w) and not secondo_nome and not (parole and norm(w) in COMUNI and norm(w) in COGNOMI):
+            prima = parole[0][2] if titolo and len(parole) == 1 else nome_prima if not parole else None
+            if prima and " " not in w and _cognome_parola(w, prima, titolo) and not _denominazione(testo, m.end()):
+                parole.append((m.start(), m.end(), w))  # il cognome chiude la persona
             break  # «Pasquale Ferrara»: dopo un nome, un comune che è anche cognome è il cognome
         parole.append((m.start(), m.end(), w))
         j = m.end()
@@ -271,7 +297,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
     for m in RE_TITOLO.finditer(testo):
         t = m.group(0).strip().lower()
         g = "F" if any(t.startswith(x) for x in dati.TITOLI_FEMMINILI) else None
-        aggiungi(leggi_parole(testo, m.end()), "titolo", 0.95, g)
+        aggiungi(leggi_parole(testo, m.end(), titolo=True), "titolo", 0.95, g)
     for m in RE_INDIZIO.finditer(testo):
         if re.match(r"(?i)nat[oa]\s+a\b", m.group(0)):
             continue  # «nato a Nocera Inferiore»: dopo c'è un luogo (lo prendono le regole delle città), non una persona
@@ -297,7 +323,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         n = norm(w)
         if n not in NOMI or " " in w:
             continue
-        dopo = leggi_parole(testo, m.end() + 1, massimo=2, dopo_nome=True) if testo[m.end():m.end() + 1] == " " else []
+        dopo = leggi_parole(testo, m.end() + 1, massimo=2, dopo_nome=True, nome_prima=w) if testo[m.end():m.end() + 1] == " " else []
         if w.isupper() and n not in NOMI_BASE and _riga_maiuscola(testo, m.start()) and not (
                 dopo and re.match(r"(?:DE|DI|DEL|DELLA|DA|DAL|LA|LO|LI)[ \t]", dopo[0][2])):
             continue  # titoli in maiuscolo («DATI CATASTALI»): solo i nomi dell'elenco curato (o «GIACINTA DE ROSA»)
@@ -310,6 +336,10 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             aggiungi([(m.start(), m.end(), w)] + dopo[:1 if norm(dopo[0][2]) in NOMI else 2][:2], "dizionario", 0.85)
         elif dopo and norm(dopo[0][2]) in NOMI and len(dopo) > 1:
             aggiungi([(m.start(), m.end(), w)] + dopo, "dizionario", 0.85)  # «Maria Grazia Esposito»
+        elif (dopo and len(dopo) == 1 and n in NOMI_BASE and n not in dati.NOMI_PAROLA and norm(dopo[0][2]) in COGNOMI_BASE
+              and (norm(dopo[0][2]) not in NOMI_BASE or norm(dopo[0][2]) in dati.COGNOMI_PAROLA)
+              and dopo[0][2].isupper() == w.isupper()):
+            aggiungi([(m.start(), m.end(), w), dopo[0]], "dizionario", 0.85)  # «Ilaria Esposito», «Pierpaolo Romano»
         elif prima and (w.isupper() or prima[2].isupper() or norm(prima[2]) in COGNOMI or (
                 n in NOMI_BASE and n not in dati.NOMI_PAROLA and not dopo and _cognome_sconosciuto(prima[2], minuscole))):
             aggiungi([prima, (m.start(), m.end(), w)], "dizionario", 0.8)  # «ROSSI MARIO», «Rossi Mario», «Bracalenti Giuseppe»
@@ -475,12 +505,12 @@ RE_PARENTELA = re.compile(r"(?<![\w])(?i:(?:(?:dal(?:la)?|del(?:la)?|il|la|al(?:
                           r"(?:figli[oa]|moglie|marito|madre|padre|fratello|sorella|nipote|nonn[oa]|zi[oa]|cognat[oa]|suocer[oa]|cugin[oa]|mamma|papà|"
                           r"compagn[oa]|fidanzat[oa]|convivente|badante|son|daughter|wife|husband|mother|father|brother|sister|"
                           r"grandson|granddaughter|nephew|niece|uncle|aunt|cousin|partner|fianc[ée]e?|carer|stepson|stepdaughter))"
-                          r"[ \t]+(?=[A-ZÀ-Ý])")
-RE_RIGA_UNA_PAROLA = re.compile(r"(?m)^[ \t>]*(?P<n>[A-ZÀ-Ý][a-zà-ÿ'’-]{1,14})(?P<virgola>,)?[ \t]*$")
+                          r"[ \t]+(?=[" + dati.LETTERE_MAIUSCOLE + r"])")
+RE_RIGA_UNA_PAROLA = re.compile(rf"(?m)^[ \t>]*(?P<n>[{_UP}][{_LO}'’-]{{1,14}})(?P<virgola>,)?[ \t]*$")
 RE_CONGEDO = re.compile(r"(?i)(?:cheers|thanks|thank\s+you|regards|best(?:\s+wishes)?|cordiali\s+saluti|saluti|un\s+saluto|"
                         r"grazie|a\s+presto|ciao|love|yours|sincerely|xx?)[ \t!,.]*$")
 RE_CONGEDO_IN_RIGA = re.compile(r"(?i:\b(?:cheers|thanks|regards|best|ciao|grazie|un\s+saluto|saluti))[ \t]*,[ \t]*"
-                                r"(?P<n>[A-ZÀ-Ý][a-zà-ÿ'’-]{1,14})[ \t]*$", re.M)
+                                rf"(?P<n>[{_UP}][{_LO}'’-]{{1,14}})[ \t]*$", re.M)
 RE_TRA_VIRGOLETTE = re.compile(rf"[\"“«]\s?(?P<n>[{_UP}][\w'’-]{{1,20}})\s?[\"”»]")
 RE_DETTO = re.compile(rf"(?i:\b(?:dett[oa]|soprannominat[oa]|chiamat[oa]\s+da\s+tutti|per\s+gli\s+amici|per\s+tutti|known\s+as|known\s+locally\s+as|known\s+to\s+[\w ]{{1,40}}?\s+as|aka|a\.k\.a\.|alias|chiamat[oa](?=\s+[\"“«])|chiamat[oa]\s+in\s+famiglia|"
                       rf"nicknamed|goes\s+by|called)\b)[ \t]*[\"“«]?(?P<n>[{_UP}][\w'’-]{{1,20}})")
@@ -578,6 +608,11 @@ RE_TEL_CTX = re.compile(r"(?:tel(?:efono)?|cell(?:ulare)?|fax|mob(?:ile)?|whatsa
 RE_IP = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]|\.\d)")
 _LT = "A-HJ-NPR-TV-Z"
 RE_TARGA = re.compile(rf"(?<![A-Z0-9])[{_LT}]{{2}}\s?\d{{3}}\s?[{_LT}]{{2}}(?![A-Z0-9])")
+# dopo «targa», «targato», «tg.»: anche moto (AB 12345), ciclomotori (X2B4CD), targhe con la provincia (MI 5A1234),
+# in minuscolo o con i trattini
+RE_TARGA_CTX = re.compile(
+    r"(?i:(?<![\w])(?:targ(?:a|he|at[oaie])|tg\.))[ \t]*(?:(?i:n)(?:\.|°|r\.?)?[ \t]*)?[:\-]?[ \t]*"
+    r"(?P<v>(?i:[a-z]{2}[ \-]?\d{3}[ \-]?[a-z]{2}|[a-z]{2}[ \-]?[0-9a-z]{4,6}|[a-z0-9]{5,8}))(?![\w])")
 RE_DOC_FORMA = re.compile(r"(?<![A-Z0-9])(?:C[A-Z]\d{5}[A-Z]{2}|A[A-Z]\s?\d{7}|[A-Z]{2}\d{7}|U1[A-Z0-9]{7}[A-Z]|80380\d{15})(?![A-Z0-9])")
 RE_DOC_CTX = re.compile(
     r"(?:carta\s+d['’]identit[aà](?:\s+elettronica)?|\bC\.?\s?I\.?E?\.?|documento(?:\s+di\s+(?:riconoscimento|identit[aà]))?|"
@@ -780,6 +815,10 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
         add(Span(m.start(), m.end(), "IP", m.group(0)))
     for m in RE_TARGA.finditer(testo):
         add(Span(m.start(), m.end(), "TARGA", m.group(0), 0.8))
+    for m in RE_TARGA_CTX.finditer(testo):  # «targa AB 12345» (moto), «targato ab123cd», «targa X2B4CD» (ciclomotore)
+        v = m.group("v")
+        if any(c.isdigit() for c in v) and any(c.isalpha() for c in v) and not re.fullmatch(r"(?i)\d+[a-z]{1,2}", v):
+            add(Span(m.start("v"), m.end("v"), "TARGA", v, 0.95))
     for m in RE_DOC_FORMA.finditer(testo):
         add(Span(m.start(), m.end(), "DOCUMENTO", m.group(0), 0.85))
     for m in RE_DOC_CTX.finditer(testo):

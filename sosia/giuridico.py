@@ -145,8 +145,22 @@ RE_PROVVEDIMENTO_PRIMA = re.compile(r"(?i)\b(?:sentenza|ordinanza|decreto|provve
                                     r"(?:del|della|dello|dal|dalla)\s+$")
 
 
+_ULTIME_CITAZIONI: tuple = (None, ())
+
+
 def _citazioni(testo: str) -> list[tuple[int, int, bool]]:
-    """(inizio, fine, con_città) delle citazioni di giurisprudenza."""
+    """(inizio, fine, con_città) delle citazioni di giurisprudenza. Funzione pura del testo: l'ultimo risultato resta
+    in memoria (numeri_nostri e zone la chiamano di fila sullo stesso testo)."""
+    global _ULTIME_CITAZIONI
+    chiave, valore = _ULTIME_CITAZIONI
+    if chiave is not None and chiave == testo:
+        return list(valore)
+    out = _citazioni_calcola(testo)
+    _ULTIME_CITAZIONI = (testo, tuple(out))
+    return out
+
+
+def _citazioni_calcola(testo: str) -> list[tuple[int, int, bool]]:
     out = []
     for rx, con_citta in ((RE_ORGANO, False), (RE_ORGANO_CITTA, True)):
         for m in rx.finditer(testo):
@@ -208,7 +222,21 @@ def _chiavi_citazione(pezzo: str) -> set:
     return out
 
 
+_ULTIME_ZONE: tuple = (None, None, ())
+
+
 def zone(testo: str, nostri: set | frozenset = frozenset()) -> list[tuple[int, int]]:
+    """Come _zone; l'ultimo risultato resta in memoria (il ripristino la chiama due volte sullo stesso testo)."""
+    global _ULTIME_ZONE
+    t, n, valore = _ULTIME_ZONE
+    if t is not None and t == testo and n == nostri:
+        return list(valore)
+    out = _zone(testo, nostri)
+    _ULTIME_ZONE = (testo, frozenset(nostri), tuple(out))
+    return out
+
+
+def _zone(testo: str, nostri: set | frozenset = frozenset()) -> list[tuple[int, int]]:
     """Intervalli del testo da non toccare: abbreviazioni, riferimenti di legge, citazioni di giurisprudenza.
     `nostri`: chiavi dei numeri delle nostre cause (vedi `numeri_nostri`); una citazione che ne contiene uno non si
     congela (resta solo l'abbreviazione dell'organo)."""

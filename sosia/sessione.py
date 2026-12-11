@@ -1918,8 +1918,13 @@ class Sessione:
         if t == "INDIRIZZO":
             m = s.meta
             pool = DE.ALIAS_STREETS if m.get("en") else dati.ALIAS_VIE
-            liberi = [x.strip() for x in pool if norm(x.strip()) not in self._testo_norm] or [x.strip() for x in pool]
-            via_v = self._valore("VIA", m["via"], lambda: rng.choice(liberi), "en" if m.get("en") else "it")
+            liberi: list = []
+
+            def scegli_via():  # le vie libere si cercano nel testo solo se la via è nuova (prima: a ogni indirizzo)
+                if not liberi:
+                    liberi.extend([x.strip() for x in pool if norm(x.strip()) not in self._testo_norm] or [x.strip() for x in pool])
+                return rng.choice(liberi)
+            via_v = self._valore("VIA", m["via"], scegli_via, "en" if m.get("en") else "it")
             if m.get("en") and not via_v.get("en"):
                 via_v["en"] = True  # «123 Coral Reef Drive»: il civico sta prima della via
                 self._toccata()

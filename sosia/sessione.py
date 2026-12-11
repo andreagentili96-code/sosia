@@ -279,15 +279,33 @@ def _alternanza(parti: list, rango: dict | None = None) -> str:
     nell'ordine che avrebbero con la mappa intera."""
     gruppi: dict = {}
     for iniziale, cifre, pat in parti:
-        g = gruppi.setdefault(iniziale.lower(), [set(), []])
+        g = gruppi.setdefault(iniziale.lower(), [set(), [], []])
         g[0] |= {iniziale.lower(), iniziale.upper()} | ({"0-9"} if cifre else set())
         b = unicodedata.normalize("NFD", iniziale.lower())[:1]
         for v in _VARIANTI.get(b, ()):  # «Èrica» si trova anche scritto «Erica»
             g[0] |= {v, v.upper()}
         g[1].append(pat)
+        g[2].append(bool(cifre))
     rami = []
-    for _, (lettere, pats) in (gruppi.items() if rango is None else sorted(gruppi.items(), key=lambda kv: rango[kv[0]])):
+    for chiave, (lettere, pats, con_cifre) in (gruppi.items() if rango is None else sorted(gruppi.items(), key=lambda kv: rango[kv[0]])):
         classe = "".join(sorted(re.escape(c) if c != "0-9" else c for c in lettere if c))
+        if classe and any(con_cifre) and not all(con_cifre) and not chiave.isdigit():
+            # davanti a una cifra possono corrispondere solo i valori che cominciano con un numero (CAP, civico): gli
+            # altri (un alias «Mario» nel gruppo della città «Milano», che comincia con la stessa lettera) non si provano
+            # a ogni numero del testo. Davanti a una lettera si provano tutti, nell'ordine di prima.
+            pezzi, corsa = [], []
+            for p, c in zip(pats, con_cifre):
+                if c:
+                    if corsa:
+                        pezzi.append("(?![0-9])(?:" + "|".join(corsa) + ")")
+                        corsa = []
+                    pezzi.append(p)
+                else:
+                    corsa.append(p)
+            if corsa:
+                pezzi.append("(?![0-9])(?:" + "|".join(corsa) + ")")
+            rami.append(f"(?=[{classe}])(?:" + "|".join(pezzi) + ")")
+            continue
         rami.append(f"(?=[{classe}])(?:" + "|".join(pats) + ")" if classe else "(?:" + "|".join(pats) + ")")
     return "|".join(rami)
 
@@ -2334,7 +2352,7 @@ class Sessione:
                         nuovo = applica_caso(via_txt, v["r"]) + m.group(f"sc{i}") + civ_r
                     else:
                         nuovo = applica_caso(w, v["r"])
-                    pc = m.groupdict().get(f"pc{i}")
+                    pc = m.group(f"pc{i}") if f"pc{i}" in rx.groupindex else None  # groupdict() costruiva migliaia di voci
                     if pc:  # civico prima della via (inglese): due pezzi, così un altro dato sul civico non fa perdere la via
                         civ_r = self.civici.get(f"{norm(v['f'])}|{pc}")
                         if civ_r is None:

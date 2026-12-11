@@ -368,7 +368,7 @@ def luoghi_gb_ufficiali(testo: str) -> list[Span]:
             continue
         dopo = testo[m.end():m.end() + 120]
         if not (RE_POSTCODE.search(dopo) or RE_ZIP_STATO.search(dopo) or re.search(r"\d{1,4}[ \t]+[A-Z][\w'’-]+[ \t]+(?:Road|Street|Lane|Avenue|Drive|Close|Way)", dopo)
-                or any(norm(w.strip(",")) in E.LUOGHI_GB_UFF | E.LUOGHI_EN for w in re.findall(r"[A-Z][\w'’-]+", dopo[:60]))):
+                or any(norm(w.strip(",")) in E.LUOGHI_GB_UFF or norm(w.strip(",")) in E.LUOGHI_EN for w in re.findall(r"[A-Z][\w'’-]+", dopo[:60]))):
             continue
         a = m.start("via") + via.find(parole[0])
         meta = {"via": testo[a:m.end("via")], "via_inizio": a, "via_fine": m.end("via"), "pref": "", "en": True}

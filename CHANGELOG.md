@@ -193,6 +193,20 @@ All notable changes to this project are documented here. Format based on
   8-character hexadecimal ids such as "[fonte:ab12cd34 p.3]" was altered as a code), saved with the session.
 - `Configurazione(intoccabili=(...))`: names that are never replaced nor split, in any letter case, saved with the session.
 
+### Changed
+- Faster, with byte-identical output (fake text, restored text and saved map):
+  - text extracted from PDFs on one line: the letter-date check no longer rescans the whole line for every date
+    (3,000 date ranges on one line: about 8 s to 0.4 s);
+  - restore runs only the recognizers whose types it reads, and finds values "similar to a fake" with a deletion
+    index and a banded edit distance instead of comparing them with every fake;
+  - the fake-value pattern no longer tries name branches in front of every digit (128 KB restore about twice as fast);
+  - fake tax codes look people up in an index, the lowercase name pattern is compiled once per map state, free fake
+    street names are looked up only for new streets, legal zones are not computed twice on the same text;
+  - no large set unions per first name or per British house name, no copy of the whole preceding text per signature
+    line or per date range;
+  - import builds the dictionaries without filling the `norm` cache.
+- The in-memory indexes rebuild themselves when the session is reloaded, merged or its lists are changed out of order.
+
 ## [0.7.0] - 2026-12-10
 
 ### Security

@@ -332,7 +332,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
                        rf"(?:[{_UP}][{_LO}]+|[{_UP}]{{2,}})(?:['’][{_UP}][{_LO}]+)?)[ \t]$", testo[max(0, m.start() - 40):m.start()])
         if pm and not _non_nome(pm.group(1)):
             prima = (m.start() - len(pm.group(0)), m.start() - 1, pm.group(1))
-        if dopo and norm(dopo[0][2]) not in NOMI | dati.NON_NOMI:
+        if dopo and norm(dopo[0][2]) not in NOMI and norm(dopo[0][2]) not in dati.NON_NOMI:
             aggiungi([(m.start(), m.end(), w)] + dopo[:1 if norm(dopo[0][2]) in NOMI else 2][:2], "dizionario", 0.85)
         elif dopo and norm(dopo[0][2]) in NOMI and len(dopo) > 1:
             aggiungi([(m.start(), m.end(), w)] + dopo, "dizionario", 0.85)  # «Maria Grazia Esposito»
@@ -393,12 +393,18 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         if parole and not (len(parole) == 1 and norm(parole[0][2]) in _DE.COMMON_WORDS):
             aggiungi(parole, "indizio", 0.85)
     # saluti e firme su una riga da sola: «Mo,» in apertura, «Rhi» dopo «Cheers,»
+    lung_senza_coda = None  # len(testo.rstrip()), calcolata una volta sola e solo se serve
     for m in RE_RIGA_UNA_PAROLA.finditer(testo):
         w = m.group("n")
         if _non_nome(w) or norm(w) in _DE.COMMON_WORDS or norm(w) in _LESSICO_PRE:
             continue
-        precedente = testo[:m.start()].rstrip().rsplit("\n", 1)[-1]
-        if m.group("virgola") or RE_CONGEDO.search(precedente) or (len(w) <= 4 and m.end() >= len(testo.rstrip()) - 2):
+        e = m.start()  # la riga prima, senza copiare tutto il testo che precede (prima: una copia per ogni riga)
+        while e > 0 and testo[e - 1].isspace():
+            e -= 1
+        precedente = testo[testo.rfind("\n", 0, e) + 1:e]
+        if lung_senza_coda is None and len(w) <= 4:
+            lung_senza_coda = len(testo.rstrip())
+        if m.group("virgola") or RE_CONGEDO.search(precedente) or (len(w) <= 4 and m.end() >= lung_senza_coda - 2):
             aggiungi([(m.start("n"), m.end("n"), w)], "firma", 0.8)
     for m in RE_CONGEDO_IN_RIGA.finditer(testo):  # «Cheers, Mo», «Un saluto, Fede»
         w = m.group("n")
@@ -749,17 +755,21 @@ def _cifre(s: str) -> str:
     return re.sub(r"\D", "", s)
 
 
-def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True) -> list[Span]:
+def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True, solo_ritorno: bool = False) -> list[Span]:
+    """`solo_ritorno`: si saltano i riconoscitori dei tipi che il ripristino scarta (URL, EMAIL, UFFICIO, IP,
+    CAP_CITTA, CITTA, CAP, luoghi, INDIRIZZO, AZIENDA, SANITARIO). Gli altri girano come sempre e nello stesso ordine:
+    i riconoscitori sono indipendenti, quindi i tipi del ripristino escono identici (tests/test_velocita.py)."""
     spans: list[Span] = []
     add = spans.append
-    for m in RE_URL.finditer(testo):
-        add(Span(m.start(), m.end(), "URL", m.group(0)))
-    for m in RE_EMAIL.finditer(testo):
-        add(Span(m.start(), m.end(), "EMAIL", m.group(0)))
-    for m in RE_EMAIL_ROTTA.finditer(testo):  # «nome.cognome @pec.it», «nome.cognome@\npec.it»: nel dubbio si sostituisce
-        if not RE_EMAIL.fullmatch(m.group(0)):
-            add(Span(m.start(), m.end(), "EMAIL", m.group(0), 0.9, {"rotta": True}))
-    spans.extend(uffici(testo))
+    if not solo_ritorno:
+        for m in RE_URL.finditer(testo):
+            add(Span(m.start(), m.end(), "URL", m.group(0)))
+        for m in RE_EMAIL.finditer(testo):
+            add(Span(m.start(), m.end(), "EMAIL", m.group(0)))
+        for m in RE_EMAIL_ROTTA.finditer(testo):  # «nome.cognome @pec.it», «nome.cognome@\npec.it»: nel dubbio si sostituisce
+            if not RE_EMAIL.fullmatch(m.group(0)):
+                add(Span(m.start(), m.end(), "EMAIL", m.group(0), 0.9, {"rotta": True}))
+        spans.extend(uffici(testo))
     for m in list(RE_IBAN.finditer(testo)) + list(RE_IBAN_MINUSCOLO.finditer(testo)):
         grezzo = m.group(0)
         minuscolo = grezzo[:2].islower()
@@ -811,7 +821,7 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
     for m in RE_TEL_CTX.finditer(testo):
         if 6 <= len(_cifre(m.group("v"))) <= 13:
             add(Span(m.start("v"), m.end("v"), "TELEFONO", m.group("v"), 0.95))
-    for m in RE_IP.finditer(testo):
+    for m in (RE_IP.finditer(testo) if not solo_ritorno else ()):
         add(Span(m.start(), m.end(), "IP", m.group(0)))
     for m in RE_TARGA.finditer(testo):
         add(Span(m.start(), m.end(), "TARGA", m.group(0), 0.8))
@@ -845,61 +855,65 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
                 break
             add(Span(a.start("v"), a.end("v"), "CATASTO", a.group("v"), 0.85))
             fine = a.end()
-    for m in RE_CAP_CITTA.finditer(testo):
-        if re.search(r"(?i)\b(?:abi|cab|c/c|conto|cin)[ \t.:]*$", testo[max(0, m.start() - 8):m.start()]):
-            continue  # «ABI 05428 CAB 11101»: codici bancari, non un CAP con la città
-        citta = m.group("citta")
-        # tronca alle parole che sono davvero il comune (es. «00185 Roma Tel.» → «Roma»)
-        parole = citta.split()
-        while parole and norm(parole[-1]) in dati.NON_NOMI:
-            parole.pop()
-        if not parole:
-            continue
-        citta = " ".join(parole)
-        fine = m.start("citta") + len(citta)
-        if m.group("prov") and m.end("citta") == m.start("citta") + len(m.group("citta")):
-            if len(citta) == len(m.group("citta")):
-                fine = m.end()
-        add(Span(m.start(), fine, "CAP_CITTA", testo[m.start():fine], 0.95, {"citta": citta}))
-    for m in RE_CITTA_CTX.finditer(testo):
-        c = taglia_luogo(m.group("citta"))
-        if not c or (norm(c.split()[0]) in dati.NON_NOMI and norm(c) not in COMUNI):
-            continue
-        fine = m.end() if m.group("prov") and c == m.group("citta") else m.start("citta") + len(c)
-        add(Span(m.start("citta"), fine, "CITTA", testo[m.start("citta"):fine], 0.9))
-    for m in RE_CITTA_PRIMA_VIA.finditer(testo):  # «Sede: Piacenza, via Emilia 97»
-        parole = m.group("citta").split()
-        while parole and _non_nome(parole[0]) and norm(" ".join(parole)) not in COMUNI:
-            parole.pop(0)
-        c = taglia_luogo(" ".join(parole))
-        if c:
-            a = m.start("citta") + m.group("citta").find(c)
-            add(Span(a, a + len(c), "CITTA", c, 0.85))
+    if not solo_ritorno:
+        for m in RE_CAP_CITTA.finditer(testo):
+            if re.search(r"(?i)\b(?:abi|cab|c/c|conto|cin)[ \t.:]*$", testo[max(0, m.start() - 8):m.start()]):
+                continue  # «ABI 05428 CAB 11101»: codici bancari, non un CAP con la città
+            citta = m.group("citta")
+            # tronca alle parole che sono davvero il comune (es. «00185 Roma Tel.» → «Roma»)
+            parole = citta.split()
+            while parole and norm(parole[-1]) in dati.NON_NOMI:
+                parole.pop()
+            if not parole:
+                continue
+            citta = " ".join(parole)
+            fine = m.start("citta") + len(citta)
+            if m.group("prov") and m.end("citta") == m.start("citta") + len(m.group("citta")):
+                if len(citta) == len(m.group("citta")):
+                    fine = m.end()
+            add(Span(m.start(), fine, "CAP_CITTA", testo[m.start():fine], 0.95, {"citta": citta}))
+        for m in RE_CITTA_CTX.finditer(testo):
+            c = taglia_luogo(m.group("citta"))
+            if not c or (norm(c.split()[0]) in dati.NON_NOMI and norm(c) not in COMUNI):
+                continue
+            fine = m.end() if m.group("prov") and c == m.group("citta") else m.start("citta") + len(c)
+            add(Span(m.start("citta"), fine, "CITTA", testo[m.start("citta"):fine], 0.9))
+        for m in RE_CITTA_PRIMA_VIA.finditer(testo):  # «Sede: Piacenza, via Emilia 97»
+            parole = m.group("citta").split()
+            while parole and _non_nome(parole[0]) and norm(" ".join(parole)) not in COMUNI:
+                parole.pop(0)
+            c = taglia_luogo(" ".join(parole))
+            if c:
+                a = m.start("citta") + m.group("citta").find(c)
+                add(Span(a, a + len(c), "CITTA", c, 0.85))
     for m in RE_CARTA_MASCHERATA.finditer(testo):
         if "*" in m.group(0):
             add(Span(m.start(), m.end(), "DOCUMENTO", m.group(0), 0.9))  # carta letta in parte: «5412 75** **** 3390»
-    for m in RE_CAP_ETICHETTA.finditer(testo):
-        add(Span(m.start("v"), m.end("v"), "CAP", m.group("v"), 0.95))
-    for m in RE_CITTA_SIGLA.finditer(testo):
-        parole = m.group("citta").split()
-        while parole and _non_nome(parole[0]) and norm(parole[0]) not in COMUNI:
-            parole.pop(0)
-        if parole and m.group("prov") in dati.SIGLE_PROVINCE:
-            c = " ".join(parole)
-            a = m.end("citta") - len(c)
-            add(Span(a, m.end(), "CITTA", testo[a:m.end()], 0.85))
-    for m in RE_CITTA_ETICHETTA.finditer(testo):
-        c = taglia_luogo(m.group("citta"))
-        if c and not (norm(c.split()[0]) in dati.NON_NOMI and norm(c) not in COMUNI):
-            add(Span(m.start("citta"), m.start("citta") + len(c), "CITTA", c, 0.85))
-    for m in RE_CITTA_DATA.finditer(testo):
-        if not _non_nome(m.group("citta").split()[0]) or norm(m.group("citta")) in COMUNI:
-            add(Span(m.start("citta"), m.end("citta"), "CITTA", m.group("citta"), 0.85))
+    if not solo_ritorno:
+        for m in RE_CAP_ETICHETTA.finditer(testo):
+            add(Span(m.start("v"), m.end("v"), "CAP", m.group("v"), 0.95))
+        for m in RE_CITTA_SIGLA.finditer(testo):
+            parole = m.group("citta").split()
+            while parole and _non_nome(parole[0]) and norm(parole[0]) not in COMUNI:
+                parole.pop(0)
+            if parole and m.group("prov") in dati.SIGLE_PROVINCE:
+                c = " ".join(parole)
+                a = m.end("citta") - len(c)
+                add(Span(a, m.end(), "CITTA", testo[a:m.end()], 0.85))
+        for m in RE_CITTA_ETICHETTA.finditer(testo):
+            c = taglia_luogo(m.group("citta"))
+            if c and not (norm(c.split()[0]) in dati.NON_NOMI and norm(c) not in COMUNI):
+                add(Span(m.start("citta"), m.start("citta") + len(c), "CITTA", c, 0.85))
+        for m in RE_CITTA_DATA.finditer(testo):
+            if not _non_nome(m.group("citta").split()[0]) or norm(m.group("citta")) in COMUNI:
+                add(Span(m.start("citta"), m.end("citta"), "CITTA", m.group("citta"), 0.85))
     if modalita == "fuga":
         for m in RE_CODICE_BARRA.finditer(testo):
             if sum(ch.isdigit() for ch in m.group(0)) >= 4 and not RE_NORMATIVA_VICINA.search(testo[max(0, m.start() - 30):m.start()]):
                 add(Span(m.start(), m.end(), "PRATICA", m.group(0), 0.5))
     spans.extend(trova_codici(testo))
+    if solo_ritorno:
+        return spans
     spans.extend(luoghi_it(testo))
     spans.extend(trova_indirizzi(testo))
     if sanitari:

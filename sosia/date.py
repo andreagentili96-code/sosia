@@ -111,6 +111,31 @@ RE_DATA_LETTERA = re.compile(r"(?i)(?:(?:^|[-–:|][ \t]*|[ \t]{2,})[A-ZÀ-Ý][\
                              r"(?:letto|approvato|confermato)[^\n]{0,40}sottoscritto\s+(?:in|a)\s+[^\n,]{2,40},\s*(?:(?:il|lì|addì)\s+)?$|"
                              r"(?:^|[ \t]{2,}|\|)[ \t]*(?:[\w'’]+[ \t]+){0,2}(?:presentat[oa]|sottoscritt[oa]|pubblicat[oa]|firmat[oa]|redatt[oa]|signed|filed|submitted|sent)\b"
                              r"[^:\n]{0,30}:?\s*(?:il\s+|on\s+)?$)")
+# Controllo rapido per RE_DATA_LETTERA: va aggiornato insieme all'espressione (tests/test_velocita.py li confronta).
+_FINE_FACOLTATIVA = re.compile(r"(?i)(?:il|on|l[ìi]['’]?|addì)$")
+_PAROLA_DATA = re.compile(r"(?i)(?:data|date|dated|addì|lì|stampa|emess[oa]|rilasciat[oa]|issued|printed|presentat[oa]|"
+                          r"sottoscritt[oa]|pubblicat[oa]|firmat[oa]|redatt[oa]|signed|filed|submitted|sent)")
+
+
+def _data_lettera(riga: str) -> bool:
+    """RE_DATA_LETTERA.search(riga), ma la ricerca (che prova ogni posizione della riga) parte solo se la fine della
+    riga può corrispondere: ogni ramo finisce con una virgola o con una parola chiave a meno di 30 caratteri, seguite
+    solo da spazi, «:» e «il»/«on»/«lì»/«addì». Su una riga lunghissima (testo estratto da PDF) prima costava una
+    scansione intera per ogni data."""
+    u = riga.rstrip()
+    varianti = [u]
+    coda = u[-8:]  # le parole facoltative in fondo sono lunghe al più 4 caratteri
+    m = _FINE_FACOLTATIVA.search(coda)
+    if m:
+        varianti.append(u[:len(u) - len(coda) + m.start()].rstrip())
+    for v in list(varianti):
+        if v.endswith(":"):
+            varianti.append(v[:-1].rstrip())
+    if not any(v.endswith(",") or _PAROLA_DATA.search(v[-50:]) for v in varianti):
+        return False
+    return bool(RE_DATA_LETTERA.search(riga))
+
+
 # «arrives on the 14th»: giorno del mese della lettera
 RE_ORDINALE_EN = re.compile(rf"(?<![\w])(?:(?:on|by|until|till|from|before|after|since|for|is|was|due)\s+)?the\s+(?:>[ \t]*)*(?P<g>[0-3]?\d)(?P<ord>{_ORD})(?![\w])"
                             rf"(?!\s+(?:of\s+)?{_MONTH_RE})(?!\s+(?:floor|time|times|place|edition|century|anniversary|grade|year|week|day|"
@@ -191,6 +216,16 @@ RE_ROMANA = re.compile(r"(?<![\w/.\-])(?P<g>[0-3]?\d)(?P<s>[ ./\-])(?P<m>XII|XI|
                        r"(?P<a>(?:19|20)\d\d)(?![\w/]|[.\-]\d)")
 # intervallo numerico: «3-5/03/2026» (il primo giorno prende mese e anno dal secondo)
 RE_INTERVALLO_NUMERICO = re.compile(r"(?<![\w/.\-])(?P<g1>[0-3]?\d)(?P<mid>\s?[-–]\s?)(?=[0-3]?\d(?P<s>[/.])[0-3]?\d(?P=s)(?:(?:19|20)\d\d|\d\d)(?![\w/]|[.\-]\d))")
+
+
+def _seconda_data(testo: str, pos: int):
+    """RE_NUMERICA.match(testo[pos:]) per la seconda data di un intervallo, senza copiare tutto il resto del testo.
+    Lo schema dell'intervallo garantisce che a `pos` comincia una cifra, quindi il giorno della settimana non può
+    esserci: la data occupa al più 10 caratteri, più i 2 che guarda il controllo finale. Non si usa .match(testo, pos)
+    perché RE_NUMERICA comincia con un lookbehind, che vedrebbe il carattere prima."""
+    return RE_NUMERICA.match(testo[pos:pos + 16])
+
+
 # Data di nascita: la parola chiave vale per la prima data che la segue, senza altre date né fine di frase in mezzo.
 RE_CHIAVE_NASCITA = re.compile(r"(?i)(?<![\w.])(?:nat[oa]|nascita|classe|born|birth|dob|d\.o\.b\.?|birthday|birthdate|"
                                r"d\.\s?n\.|n\.(?=[ \t]+(?:il|a|in)\b))(?![\w])")
@@ -381,7 +416,7 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
             aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", {"a": m.span("a"), "g": m.span(g_n), "m": m.span(m_n)}))
             break
     for m in RE_INTERVALLO_NUMERICO.finditer(testo):  # «3-5/03/2026»: due date, la seconda intera
-        x = RE_NUMERICA.match(testo[m.end():])
+        x = _seconda_data(testo, m.end())
         if x is None or x["sett"]:
             continue
         anno, _ = _anno(x["a"], anno_rif)
@@ -664,7 +699,7 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
     candidate = [d for d in trovate if not d.normativa and (d.granularita in ("giorno", "giorno_senza_anno"))
                  and d.speciale.get("tipo") in (None, "lettere", "anno_da_intervallo")
                  and not nascita_prima(testo, d.inizio)]  # «Data di nascita: …» non è la data del documento
-    intestazione = [p for p in candidate if RE_DATA_LETTERA.search(testo[testo.rfind("\n", 0, p.inizio) + 1:p.inizio])]
+    intestazione = [p for p in candidate if _data_lettera(testo[testo.rfind("\n", 0, p.inizio) + 1:p.inizio])]
     if not intestazione:  # la prima data nelle prime righe («Stampa del 15 maggio 2025», «giovedì 17 luglio», «L'anno … il giorno …»)
         intestazione = [p for p in candidate if p.inizio < 900 and testo.count("\n", 0, p.inizio) < 10][:1]
     if intestazione:  # parole relative («ieri», «last Friday»): solo con una data del documento certa

@@ -222,33 +222,36 @@ Welsh Irish Italian European""".split()}
 
 
 # ------------------------------------------------------------------ larger dictionaries (sosia/dizionari)
+_nc = norm.__wrapped__  # al caricamento: stessa funzione, senza riempire la memoria di norm
+
+
 def _righe(nome: str) -> list[str]:
     from pathlib import Path
     p = Path(__file__).with_name("dizionari") / nome
     if not p.exists():
         return []
-    return [r.strip() for r in p.read_text(encoding="utf-8").splitlines() if r.strip() and not r.startswith("#")]
+    return [t for r in p.read_text(encoding="utf-8").splitlines() if (t := r.strip()) and not r.startswith("#")]
 
 
 LUOGHI_US = [tuple(r.split(";", 1)) for r in _righe("luoghi_us.txt") if ";" in r]
 LUOGHI_UK = [tuple(r.split(";", 1)) for r in _righe("luoghi_uk.txt") if ";" in r]
-LUOGHI_EN = {norm(c) for c, _ in LUOGHI_US + LUOGHI_UK}
-AMBIGUI_LUOGHI_EN = {norm(x) for x in _righe("ambigui_en.txt")}
+LUOGHI_EN = {_nc(c) for c, _ in LUOGHI_US + LUOGHI_UK}
+AMBIGUI_LUOGHI_EN = {_nc(x) for x in _righe("ambigui_en.txt")}
 # 0.6.0: elenchi ufficiali (OS Open Names, ONS, Census 2010), solo con contesto e fuori dalle parole comuni del prefiltro
-LUOGHI_GB_UFF = {norm(r.split(";")[0]) for r in _righe("osn_luoghi_gb.txt")} - LUOGHI_EN
-VIE_GB_UFF = {norm(r) for r in _righe("osn_vie_gb.txt")}
+LUOGHI_GB_UFF = {_nc(r.split(";")[0]) for r in _righe("osn_luoghi_gb.txt")} - LUOGHI_EN
+VIE_GB_UFF = {_nc(r) for r in _righe("osn_vie_gb.txt")}
 _ONS = [r.split(";") for r in _righe("ons_nomi_uk.txt") if ";" in r]
-NOMI_UFF_M = {norm(n) for n, g in _ONS if g in ("M", "U")}
-NOMI_UFF_F = {norm(n) for n, g in _ONS if g in ("F", "U")}
-COGNOMI_UFF = {norm(r) for r in _righe("census_cognomi_us.txt")}
+NOMI_UFF_M = {_nc(n) for n, g in _ONS if g in ("M", "U")}
+NOMI_UFF_F = {_nc(n) for n, g in _ONS if g in ("F", "U")}
+COGNOMI_UFF = {_nc(r) for r in _righe("census_cognomi_us.txt")}
 # fuori le parole comuni (elenco grezzo, prima di togliere nomi e cognomi), i luoghi e gli stati: «Park», «Summit»,
 # «Florida», «Ford» sono cognomi veri, ma in un testo sono quasi sempre altro
-_GREZZE = {norm(r) for r in _righe("parole_comuni_en.txt") + _righe("parole_comuni_it.txt")}
-_LUOGHI_TUTTI = LUOGHI_EN | LUOGHI_GB_UFF | {norm(x) for x in US_STATES.values()} | {norm(x) for x in US_STATES}
+_GREZZE = {_nc(r) for r in _righe("parole_comuni_en.txt") + _righe("parole_comuni_it.txt")}
+_LUOGHI_TUTTI = LUOGHI_EN | LUOGHI_GB_UFF | {_nc(x) for x in US_STATES.values()} | {_nc(x) for x in US_STATES}
 COGNOMI_UFF -= _GREZZE | _LUOGHI_TUTTI | COMMON_WORDS
 NOMI_UFF_M -= _GREZZE | _LUOGHI_TUTTI | COMMON_WORDS
 NOMI_UFF_F -= _GREZZE | _LUOGHI_TUTTI | COMMON_WORDS
-SURNAME_WORDS |= {norm(x) for x in _righe("ambigui_nomi.txt")}
+SURNAME_WORDS |= {_nc(x) for x in _righe("ambigui_nomi.txt")}
 
 
 def nomi_primi() -> set:  # noqa: F811 — con i dizionari estesi

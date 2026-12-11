@@ -36,6 +36,8 @@ log = logging.getLogger("sosia")
 _NOMI_STATI = "|".join(sorted(DE.US_STATES.values(), key=len, reverse=True)).replace("{", "{{").replace("}", "}}")
 TIPI_EN = ("SSN", "ITIN", "NINO", "NHS", "ROUTING", "SORTCODE", "CONTO", "PASSAPORTO", "PATENTE", "VIN", "CATASTO")
 TIPI_SCHEMA = ("CF", "IBAN", "PIVA", "CARTA", "TELEFONO", "IP", "TARGA", "DOCUMENTO", "CODICE", "PRATICA", "NUMERO", "CAP") + TIPI_EN
+# tipi degli schemi che il ripristino legge (trova_schemi con solo_ritorno=True deve produrli tutti)
+_TIPI_RITORNO = ("CF", "IBAN", "PIVA", "CARTA", "TELEFONO", "TARGA", "DOCUMENTO", "PRATICA", "CODICE") + TIPI_EN
 _CIFRE = {"PIVA", "CARTA", "NUMERO", "SSN", "ITIN", "NHS", "ROUTING", "SORTCODE"}
 _FONTI_EN = {"title", "cue", "label", "last-first", "dictionary", "first-name", "surname"}
 _SANTI = {"san", "santa", "santo", "sant'", "s.", "ss.", "beata", "beato", "madonna"}
@@ -285,15 +287,33 @@ def _alternanza(parti: list, rango: dict | None = None) -> str:
     nell'ordine che avrebbero con la mappa intera."""
     gruppi: dict = {}
     for iniziale, cifre, pat in parti:
-        g = gruppi.setdefault(iniziale.lower(), [set(), []])
+        g = gruppi.setdefault(iniziale.lower(), [set(), [], []])
         g[0] |= {iniziale.lower(), iniziale.upper()} | ({"0-9"} if cifre else set())
         b = unicodedata.normalize("NFD", iniziale.lower())[:1]
         for v in _VARIANTI.get(b, ()):  # «Èrica» si trova anche scritto «Erica»
             g[0] |= {v, v.upper()}
         g[1].append(pat)
+        g[2].append(bool(cifre))
     rami = []
-    for _, (lettere, pats) in (gruppi.items() if rango is None else sorted(gruppi.items(), key=lambda kv: rango[kv[0]])):
+    for chiave, (lettere, pats, con_cifre) in (gruppi.items() if rango is None else sorted(gruppi.items(), key=lambda kv: rango[kv[0]])):
         classe = "".join(sorted(re.escape(c) if c != "0-9" else c for c in lettere if c))
+        if classe and any(con_cifre) and not all(con_cifre) and not chiave.isdigit():
+            # davanti a una cifra possono corrispondere solo i valori che cominciano con un numero (CAP, civico): gli
+            # altri (un alias «Mario» nel gruppo della città «Milano», che comincia con la stessa lettera) non si provano
+            # a ogni numero del testo. Davanti a una lettera si provano tutti, nell'ordine di prima.
+            pezzi, corsa = [], []
+            for p, c in zip(pats, con_cifre):
+                if c:
+                    if corsa:
+                        pezzi.append("(?![0-9])(?:" + "|".join(corsa) + ")")
+                        corsa = []
+                    pezzi.append(p)
+                else:
+                    corsa.append(p)
+            if corsa:
+                pezzi.append("(?![0-9])(?:" + "|".join(corsa) + ")")
+            rami.append(f"(?=[{classe}])(?:" + "|".join(pezzi) + ")")
+            continue
         rami.append(f"(?=[{classe}])(?:" + "|".join(pats) + ")" if classe else "(?:" + "|".join(pats) + ")")
     return "|".join(rami)
 
@@ -495,6 +515,30 @@ def _coda(voci, da: int) -> list:
     return list(itertools.islice(reversed(voci), quante))[::-1]
 
 
+class _Crescente:
+    """Dati ricavati da un dizionario o da una lista della mappa che cresce solo in coda: si aggiornano con le sole
+    voci nuove. Si rifanno da capo se l'oggetto non è più lo stesso (sessione ricaricata, unisci), se ha meno voci di
+    quelle già lette, se la voce letta per ultima non è più al suo posto (voci tolte o spostate) o se cambia l'oggetto
+    `legato` da cui i dati dipendono anche (per esempio la mappa delle unità). Solo in memoria."""
+    __slots__ = ("voci", "n", "ultima", "legato", "n_legato", "dati")
+
+    def __init__(self):
+        self.voci = self.ultima = self.legato = self.dati = None
+        self.n = self.n_legato = 0
+
+    def nuove(self, voci, vuoto, legato=None) -> list:
+        """Le voci (chiavi, per un dizionario) da aggiungere ai dati; `vuoto()` crea i dati quando si riparte."""
+        n_legato = len(legato) if legato is not None else 0
+        if (self.voci is not voci or len(voci) < self.n or self.legato is not legato or n_legato < self.n_legato
+                or (self.n and _coda(voci, self.n - 1)[0] is not self.ultima)):
+            self.voci, self.n, self.ultima, self.legato, self.dati = voci, 0, None, legato, vuoto()
+        self.n_legato = n_legato
+        nuove = _coda(voci, self.n)
+        if nuove:
+            self.n, self.ultima = len(voci), nuove[-1]
+        return nuove
+
+
 class _Indici:
     """Tutto ciò che si ricava dalla mappa per cercare in fretta. Sta solo in memoria: non si salva mai, e si rifà da
     sé quando la sessione viene ricaricata (da_dizionario) o quando la mappa non è più quella da cui è nato."""
@@ -514,9 +558,38 @@ class _Indici:
         self.citta_finte: set = set()
         self.n_tipi_finti = 0
         self.finti_per_tipo: dict = {}  # tipo -> forme canoniche finte (per i dati «simili ma non identici»)
+        self.vicini: dict = {}          # tipo -> (quanti finti indicizzati, {forma con al più 2 lettere tolte -> [finti]})
         self.alias_simili: set = set()  # alias di almeno 5 lettere (vedi _sospetti)
         self.alias_meno_una: set = set()   # gli stessi con una lettera tolta
         self.alias_cambiata: set = set()   # (posto, alias senza la lettera in quel posto)
+
+    @staticmethod
+    def _tolte(x: str) -> set:
+        uno = {x[:i] + x[i + 1:] for i in range(len(x))}
+        due = {y[:i] + y[i + 1:] for y in uno for i in range(len(y))}
+        return {x} | uno | due
+
+    def simile_finto(self, tipo: str, c: str) -> bool:
+        """Come any(_lev(cf, c, 2) <= 2 for cf in finti_per_tipo[tipo]), senza scorrerli tutti: due forme a distanza
+        al più 2 hanno in comune una forma con al più due lettere tolte da ciascuna; le candidate si verificano una per
+        una. L'indice cresce con i soli finti nuovi (finti_per_tipo cresce solo in coda, e si rifà con _Indici)."""
+        elenco = self.finti_per_tipo.get(tipo, ())
+        n, tab = self.vicini.get(tipo, (0, {}))
+        if n < len(elenco):
+            for cf in elenco[n:]:
+                for k in self._tolte(cf):
+                    tab.setdefault(k, []).append(cf)
+            self.vicini[tipo] = (len(elenco), tab)
+        if not tab:
+            return False
+        viste = set()
+        for k in self._tolte(c):
+            for cf in tab.get(k, ()):
+                if cf not in viste:
+                    viste.add(cf)
+                    if _entro(cf, c, 2):
+                        return True
+        return False
 
     def valido(self, s: "Sessione") -> bool:
         return (self.unita is s.unita and self.unita_finte is s.unita_finte and self.valori is s.valori
@@ -640,6 +713,40 @@ def _lev(a: str, b: str, limite: int = 2) -> int:
     return prec[-1]
 
 
+def _entro(a: str, b: str, limite: int = 2) -> bool:
+    """_lev(a, b, limite) <= limite, calcolato solo nella fascia |i - j| <= limite e fermandosi appena tutta la riga
+    supera il limite (un cammino che esce dalla fascia costa già più del limite)."""
+    la, lb = len(a), len(b)
+    if abs(la - lb) > limite:
+        return False
+    fuori = limite + 1
+    prec = [j if j <= limite else fuori for j in range(lb + 1)]
+    for i in range(1, la + 1):
+        ca = a[i - 1]
+        cur = [fuori] * (lb + 1)
+        if i <= limite:
+            cur[0] = i
+        lo, hi = max(1, i - limite), min(lb, i + limite)
+        migliore = cur[0]
+        for j in range(lo, hi + 1):
+            v = prec[j - 1] + (ca != b[j - 1])
+            x = prec[j] + 1
+            if x < v:
+                v = x
+            x = cur[j - 1] + 1
+            if x < v:
+                v = x
+            if v > fuori:
+                v = fuori
+            cur[j] = v
+            if v < migliore:
+                migliore = v
+        if migliore > limite:
+            return False
+        prec = cur
+    return prec[lb] <= limite
+
+
 class Sessione:
     def __init__(self, config: Configurazione | None = None, id: str | None = None, ner=None,
                  oggi: dt.date | None = None):
@@ -683,6 +790,8 @@ class Sessione:
         self._impronte: dict = {}          # ultimi testi «piegati» (solo in memoria)
         self._cache_stessa_data: dict = {}  # esiti di _stessa_data (solo in memoria)
         self._inversi: dict = {}           # vedi _inverso (solo in memoria)
+        self._cache_cf = _Crescente()      # persone per prime sei lettere del CF (solo in memoria, vedi _persona_da_cf)
+        self._cache_minuscolo = _Crescente()  # schema dei nomi in minuscolo (vedi _sostituisci_in_minuscolo)
         self.config.intoccabili = tuple(x for x in (self.config.intoccabili or ()) if x and x.strip())
         voci = sorted({re.sub(r"\s+", " ", x.strip()) for x in self.config.intoccabili}, key=len, reverse=True)
         self._rx_intoccabili = re.compile(r"(?<![\w])(?:" + "|".join(r"\s+".join(re.escape(w) for w in x.split()) for x in voci)
@@ -1002,13 +1111,7 @@ class Sessione:
                 return self._cf_inventato(reale, tentativi[0])
             info = V.decodifica_cf(reale, self.oggi_reale)
             s = reale.upper()
-            persona = None
-            for p in self.persone:
-                cg = self.unita.get(p["cognome"] or "")
-                nm = self.unita.get(p["nomi"][0]) if p["nomi"] else None
-                if cg and nm and V.codice_cognome(cg["r"]) + V.codice_nome(" ".join(self.unita[n]["r"] for n in p["nomi"])) == s[:6]:
-                    persona = (cg["f"], " ".join(self.unita[n]["f"] for n in p["nomi"]))
-                    break
+            persona = self._persona_da_cf().get(s[:6])
             if persona is None:
                 persona = (self._rng.choice(dati.ALIAS_COGNOMI), self._rng.choice(dati.ALIAS_NOMI_M + dati.ALIAS_NOMI_F))
             if info:
@@ -1036,6 +1139,26 @@ class Sessione:
         cognome = rng.choice(dati.ALIAS_COGNOMI)
         nome = rng.choice(dati.ALIAS_NOMI_F if sesso == "F" else dati.ALIAS_NOMI_M)
         return V.genera_cf(cognome, nome, nascita, sesso, rng.choice(dati.COMUNI)[3])
+
+    def _persona_da_cf(self) -> dict:
+        """Prime sei lettere del codice fiscale -> alias (cognome, nomi) della prima persona registrata che le dà, come
+        la scansione di tutte le persone che si faceva per ogni CF nuovo. Cresce con le sole persone nuove. Dopo unisci()
+        una persona può nominare un'unità che non è in mappa (voce in conflitto): la persona si salta, e se la mappa
+        delle unità cresce l'indice si rifà, perché quella persona potrebbe tornare a contare al suo posto."""
+        c = self._cache_cf
+        if c.dati is not None and c.dati[1] and c.dati[2] != len(self.unita):
+            c.voci = None  # si riparte da capo
+        unita = self.unita
+        for p in c.nuove(self.persone, lambda: [{}, False, 0], unita):
+            if (p["cognome"] and p["cognome"] not in unita) or any(n not in unita for n in p["nomi"]):
+                c.dati[1] = True
+                continue
+            if p["cognome"] and p["nomi"]:
+                cg = unita[p["cognome"]]
+                k = V.codice_cognome(cg["r"]) + V.codice_nome(" ".join(unita[n]["r"] for n in p["nomi"]))
+                c.dati[0].setdefault(k, (cg["f"], " ".join(unita[n]["f"] for n in p["nomi"])))
+        c.dati[2] = len(unita)
+        return c.dati[0]
 
     def _comune_cf(self, codice_reale: str) -> str:
         reale = next((c for c in dati.COMUNI if c[3] == codice_reale), None)
@@ -1164,9 +1287,12 @@ class Sessione:
         """Sostituisce le unità di nome note dentro stringhe minuscole (mario.rossi → luca.galimberti)."""
         if not self.unita:
             return s
-        unita = sorted(self.unita.items(), key=lambda kv: -len(kv[0]))
-        rx = re.compile("|".join(re.escape(k.replace(" ", "")) for k, _ in unita if len(k) >= 3), re.I)
-        mappa = {k.replace(" ", ""): norm(v["f"]).replace(" ", "").replace("'", "") for k, v in unita}
+        c = self._cache_minuscolo  # schema e mappa si rifanno solo quando le unità cambiano (prima: a ogni email)
+        if c.nuove(self.unita, lambda: None) or c.dati is None:
+            unita = sorted(self.unita.items(), key=lambda kv: -len(kv[0]))
+            c.dati = (re.compile("|".join(re.escape(k.replace(" ", "")) for k, _ in unita if len(k) >= 3), re.I),
+                      {k.replace(" ", ""): norm(v["f"]).replace(" ", "").replace("'", "") for k, v in unita})
+        rx, mappa = c.dati
         return rx.sub(lambda m: mappa.get(norm(m.group(0)), m.group(0)), s) if rx.pattern else s
 
     # ------------------------------------------------------------------ pseudonimizzazione
@@ -1873,8 +1999,13 @@ class Sessione:
         if t == "INDIRIZZO":
             m = s.meta
             pool = DE.ALIAS_STREETS if m.get("en") else dati.ALIAS_VIE
-            liberi = [x.strip() for x in pool if norm(x.strip()) not in self._testo_norm] or [x.strip() for x in pool]
-            via_v = self._valore("VIA", m["via"], lambda: rng.choice(liberi), "en" if m.get("en") else "it")
+            liberi: list = []
+
+            def scegli_via():  # le vie libere si cercano nel testo solo se la via è nuova (prima: a ogni indirizzo)
+                if not liberi:
+                    liberi.extend([x.strip() for x in pool if norm(x.strip()) not in self._testo_norm] or [x.strip() for x in pool])
+                return rng.choice(liberi)
+            via_v = self._valore("VIA", m["via"], scegli_via, "en" if m.get("en") else "it")
             if m.get("en") and not via_v.get("en"):
                 via_v["en"] = True  # «123 Coral Reef Drive»: il civico sta prima della via
                 self._toccata()
@@ -2215,13 +2346,13 @@ class Sessione:
             if m.group(0) in self.segnaposti:
                 spans.append(R.Span(m.start(), m.end(), "CALCOLO", m.group(0), 1.0, {"nuovo": self.segnaposti[m.group(0)]}))
         # a) schemi con controllo: si normalizza e si cerca il finto
-        schemi = R.trova_schemi(testo, "bilanciata", sanitari=False)
+        schemi = R.trova_schemi(testo, "bilanciata", sanitari=False, solo_ritorno=True)
         if self.inglese:
             schemi += EN.trova_schemi_en(testo)
         else:
             schemi += EN.trova_telefoni_esteri(testo)
         for s in schemi:
-            if s.tipo not in ("CF", "IBAN", "PIVA", "CARTA", "TELEFONO", "TARGA", "DOCUMENTO", "PRATICA", "CODICE") + TIPI_EN:
+            if s.tipo not in _TIPI_RITORNO:
                 continue
             k = self.valori_finti.get(f"{s.tipo}|{canon(s.tipo, s.testo)}")
             if k:
@@ -2237,7 +2368,7 @@ class Sessione:
                 spans.append(R.Span(s.inizio, s.fine, s.tipo, s.testo, 1.0, {"nuovo": nuovo}))
             elif not controllo and s.tipo in ("CF", "IBAN", "CARTA", "PIVA", "TELEFONO", "SSN", "NHS", "NINO", "ROUTING"):
                 c = canon(s.tipo, s.testo)
-                if any(_lev(cf, c, 2) <= 2 for cf in self._indici().finti_per_tipo.get(s.tipo, ())):
+                if self._indici().simile_finto(s.tipo, c):
                     incerti.append({"testo": s.testo, "inizio": s.inizio, "fine": s.fine,
                                     "motivo": f"{s.tipo} simile a un dato finto ma non identico: non ripristinato"})
         # b) alias e valori finti esatti
@@ -2267,7 +2398,7 @@ class Sessione:
                         nuovo = applica_caso(via_txt, v["r"]) + m.group(f"sc{i}") + civ_r
                     else:
                         nuovo = applica_caso(w, v["r"])
-                    pc = m.groupdict().get(f"pc{i}")
+                    pc = m.group(f"pc{i}") if f"pc{i}" in rx.groupindex else None  # groupdict() costruiva migliaia di voci
                     if pc:  # civico prima della via (inglese): due pezzi, così un altro dato sul civico non fa perdere la via
                         civ_r = self.civici.get(f"{norm(v['f'])}|{pc}")
                         if civ_r is None:

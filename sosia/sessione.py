@@ -1115,15 +1115,23 @@ class Sessione:
 
     def _persona_da_cf(self) -> dict:
         """Prime sei lettere del codice fiscale -> alias (cognome, nomi) della prima persona registrata che le dà, come
-        la scansione di tutte le persone che si faceva per ogni CF nuovo. Cresce con le sole persone nuove."""
+        la scansione di tutte le persone che si faceva per ogni CF nuovo. Cresce con le sole persone nuove. Dopo unisci()
+        una persona può nominare un'unità che non è in mappa (voce in conflitto): la persona si salta, e se la mappa
+        delle unità cresce l'indice si rifà, perché quella persona potrebbe tornare a contare al suo posto."""
         c = self._cache_cf
-        for p in c.nuove(self.persone, dict, self.unita):
-            cg = self.unita.get(p["cognome"] or "")
-            nm = self.unita.get(p["nomi"][0]) if p["nomi"] else None
-            if cg and nm:
-                k = V.codice_cognome(cg["r"]) + V.codice_nome(" ".join(self.unita[n]["r"] for n in p["nomi"]))
-                c.dati.setdefault(k, (cg["f"], " ".join(self.unita[n]["f"] for n in p["nomi"])))
-        return c.dati
+        if c.dati is not None and c.dati[1] and c.dati[2] != len(self.unita):
+            c.voci = None  # si riparte da capo
+        unita = self.unita
+        for p in c.nuove(self.persone, lambda: [{}, False, 0], unita):
+            if (p["cognome"] and p["cognome"] not in unita) or any(n not in unita for n in p["nomi"]):
+                c.dati[1] = True
+                continue
+            if p["cognome"] and p["nomi"]:
+                cg = unita[p["cognome"]]
+                k = V.codice_cognome(cg["r"]) + V.codice_nome(" ".join(unita[n]["r"] for n in p["nomi"]))
+                c.dati[0].setdefault(k, (cg["f"], " ".join(unita[n]["f"] for n in p["nomi"])))
+        c.dati[2] = len(unita)
+        return c.dati[0]
 
     def _comune_cf(self, codice_reale: str) -> str:
         reale = next((c for c in dati.COMUNI if c[3] == codice_reale), None)

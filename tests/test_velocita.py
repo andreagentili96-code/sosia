@@ -131,3 +131,80 @@ def test_simile_finto_uguale_alla_scansione_di_tutti_i_finti():
         for c in prove:
             assert ind.simile_finto("TELEFONO", c) == any(_lev(f, c, 2) <= 2 for f in finti), c
         assert not ind.simile_finto("CF", "RSSMRA80A01H501U")
+
+
+def _persona_da_cf_scansione(s, prime6):
+    """La scansione di prima. Dopo unisci() una persona può nominare un'unità che la mappa non ha (voce in conflitto):
+    prima, se mancava un nome dopo il primo, la scansione si fermava con KeyError; qui quella persona si salta."""
+    from sosia import validatori as V
+    for p in s.persone:
+        cg = s.unita.get(p["cognome"] or "")
+        nm = s.unita.get(p["nomi"][0]) if p["nomi"] else None
+        if cg and nm and all(n in s.unita for n in p["nomi"]) and V.codice_cognome(cg["r"]) + V.codice_nome(" ".join(s.unita[n]["r"] for n in p["nomi"])) == prime6:
+            return (cg["f"], " ".join(s.unita[n]["f"] for n in p["nomi"]))
+    return None
+
+
+def _minuscolo_scansione(s, x):
+    import re
+    from sosia.dati import norm
+    if not s.unita:
+        return x
+    unita = sorted(s.unita.items(), key=lambda kv: -len(kv[0]))
+    rx = re.compile("|".join(re.escape(k.replace(" ", "")) for k, _ in unita if len(k) >= 3), re.I)
+    mappa = {k.replace(" ", ""): norm(v["f"]).replace(" ", "").replace("'", "") for k, v in unita}
+    return rx.sub(lambda m: mappa.get(norm(m.group(0)), m.group(0)), x) if rx.pattern else x
+
+
+def _controlla_cache(s):
+    """Le cache della sessione rispondono come la scansione di tutta la mappa che facevano prima."""
+    from sosia import validatori as V
+    chiavi_cf = {"ZZZQQQ", "RSSMRA"}
+    for p in s.persone[:: max(1, len(s.persone) // 40)]:
+        cg = s.unita.get(p["cognome"] or "")
+        if cg and p["nomi"] and all(n in s.unita for n in p["nomi"]):
+            chiavi_cf.add(V.codice_cognome(cg["r"]) + V.codice_nome(" ".join(s.unita[n]["r"] for n in p["nomi"])))
+    tabella = s._persona_da_cf()
+    for k in chiavi_cf:
+        assert tabella.get(k) == _persona_da_cf_scansione(s, k), k
+    for u in list(s.unita)[:: max(1, len(s.unita) // 15)]:
+        x = f"scrivere a {u.replace(' ', '')}.studio@esempio.it oppure {u.upper()}x"
+        assert s._sostituisci_in_minuscolo(x) == _minuscolo_scansione(s, x)
+
+
+def test_cache_della_mappa_uguali_alla_scansione():
+    """Indice delle persone per codice fiscale e schema minuscolo dei nomi: molti documenti di fila, ricarica con
+    da_dizionario, unisci(), e mappe cambiate a mano (voci tolte e rimesse, persone spostate, mappa sostituita)."""
+    import json
+    from sosia import Configurazione, Sessione
+    from test_mappa_grande import documento
+    s = Sessione(Configurazione(seme=6))
+    for i in range(12):
+        s.pseudonimizza(documento(300 + i), usa_ner=False)
+        _controlla_cache(s)
+    s2 = Sessione.da_dizionario(json.loads(json.dumps(s.a_dizionario())))
+    _controlla_cache(s2)
+    for i in range(4):
+        s2.pseudonimizza(documento(400 + i), usa_ner=False)
+        s.pseudonimizza(documento(500 + i), usa_ner=False)
+    _controlla_cache(s2)
+    s.unisci(json.loads(json.dumps(s2.a_dizionario())))
+    _controlla_cache(s)
+    mancanti = [n for p in s.persone for n in p["nomi"] + [p["cognome"]] if n and n not in s.unita]
+    assert mancanti, "dopo unisci() qui serve una persona con un'unità in conflitto (non più in mappa)"
+    for n in mancanti:  # l'unità torna in mappa più tardi: la persona deve tornare a contare, al suo posto
+        s._registra_unita(n.capitalize(), "nome", None, set())
+        _controlla_cache(s)
+    s.pseudonimizza(documento(600), usa_ner=False)
+    _controlla_cache(s)
+    # mappe toccate fuori dal percorso normale: persone tolte, rimesse e spostate, mappa delle unità sostituita
+    p = s.persone.pop()
+    _controlla_cache(s)
+    s.persone.append(p)
+    _controlla_cache(s)
+    s.persone.insert(0, s.persone.pop())
+    _controlla_cache(s)
+    s.unita = dict(s.unita)  # stessa mappa, altro oggetto
+    _controlla_cache(s)
+    s.registra_persona("Gualtiero", "Zabarella")
+    _controlla_cache(s)

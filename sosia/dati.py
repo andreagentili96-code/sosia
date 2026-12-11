@@ -20,6 +20,26 @@ def norm(s: str) -> str:
     return "".join(c for c in s if unicodedata.category(c) != "Mn").lower()
 
 
+def _classe_lettere(categoria: str) -> str:
+    """Contenuto di una classe di caratteri con le lettere latine (Latin-1, Latin Extended-A e B, Latin Extended
+    Additional) della categoria Unicode indicata: «Ş», «ă», «ś», «ć», «ı», «ę», «Ł» dei nomi rumeni, polacchi,
+    croati e turchi."""
+    codici = [c for a, b in ((0x41, 0x5A), (0x61, 0x7A), (0xC0, 0x24F), (0x1E00, 0x1EFF)) for c in range(a, b + 1)
+              if unicodedata.category(chr(c)) == categoria]
+    out, i = [], 0
+    while i < len(codici):
+        j = i
+        while j + 1 < len(codici) and codici[j + 1] == codici[j] + 1:
+            j += 1
+        out.append(chr(codici[i]) if j == i else f"{chr(codici[i])}-{chr(codici[j])}" if j > i + 1 else chr(codici[i]) + chr(codici[j]))
+        i = j + 1
+    return "".join(out)
+
+
+LETTERE_MAIUSCOLE = _classe_lettere("Lu")  # da usare dentro [...]: «A-ZÀ-ÖØ-ÞĀĂ…»
+LETTERE_MINUSCOLE = _classe_lettere("Ll")
+
+
 NOMI_M = """Mario Giuseppe Giovanni Antonio Francesco Luigi Angelo Vincenzo Pietro Salvatore Carlo Domenico
 Bruno Paolo Michele Giorgio Aldo Sergio Luciano Roberto Alessandro Andrea Marco Luca Matteo Lorenzo Davide
 Simone Federico Riccardo Gabriele Stefano Massimo Fabio Claudio Maurizio Enrico Alberto Daniele Emanuele Nicola

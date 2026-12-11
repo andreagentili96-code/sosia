@@ -39,6 +39,8 @@ TIPI_SCHEMA = ("CF", "IBAN", "PIVA", "CARTA", "TELEFONO", "IP", "TARGA", "DOCUME
 _CIFRE = {"PIVA", "CARTA", "NUMERO", "SSN", "ITIN", "NHS", "ROUTING", "SORTCODE"}
 _FONTI_EN = {"title", "cue", "label", "last-first", "dictionary", "first-name", "surname"}
 _SANTI = {"san", "santa", "santo", "sant'", "s.", "ss.", "beata", "beato", "madonna"}
+# «In Fede», «Buon Natale», «Buona Pasqua»: formule in cui un nome che è anche una parola è la parola
+_FORMULE_NOME_PAROLA = {"in", "buon", "buona", "buone", "buoni"}
 
 # Origine di un nome per scegliere gli alias: elenchi solo italiani contro elenchi inglesi (scritti a mano, ONS, Census).
 _IT_NOMI = {norm(x) for x in dati.NOMI_M + dati.NOMI_F} | dati.NOMI_UFF
@@ -267,6 +269,12 @@ def _iniziali(trovate):
         k = 1 if m.group(1) else 2
         coda = re.match(r"\.\s?(?:[A-Za-z]\.\s?)?", m.string[m.end(k):])
         yield _Lettera(m.group(k), m.start(k), m.end(k), m.end(k) + coda.end())
+
+
+def _iniziale_accanto(testo: str, a: int, b: int) -> bool:
+    """«L. Verdi», «M.T. Verdi», «Verdi L.»: un'iniziale maiuscola puntata subito prima o subito dopo la parola."""
+    return bool(re.search(r"(?<![\w.])[A-Z]\.(?:[ \t]?[A-Z]\.){0,2}[ \t]?$", testo[max(0, a - 12):a])
+                or re.match(r"[ \t][A-Z]\.(?![\w.])", testo[b:b + 4]))
 
 
 def _alternanza(parti: list, rango: dict | None = None) -> str:
@@ -1228,6 +1236,10 @@ class Sessione:
                     fermi.append(nuovo)
         return schemi
 
+    def _note_min(self) -> frozenset:
+        """Voci della mappa che si sostituiscono anche da sole in minuscolo («marco» visto dopo un «ciao»)."""
+        return frozenset(k for k, u in self.unita.items() if u.get("min"))
+
     def pseudonimizza(self, testo: str, usa_ner: bool | str = True, ner_massimo: int | None = None) -> Esito:
         """usa_ner: True = modello su tutto il testo; False = solo regole; «auto» = prefiltro e modello solo sulle frasi
         con parole maiuscole sconosciute (nomi rari, soprannomi, paesi piccoli). Gli esiti restano in memoria finché
@@ -1259,7 +1271,7 @@ class Sessione:
             self._cache_esiti[chiave] = (self._versione, e)
             self._impronte.clear()  # i testi piegati servono solo durante la chiamata
             return e
-        p = PF.esamina(testo, frozenset(self.unita))
+        p = PF.esamina(testo, frozenset(self.unita), note_min=self._note_min())
         # senza mappa il ritorno cambia comunque le date che riconosce (date relative, «lunedì 14»): si controlla
         if p["pulito"] and ((not (self.unita or self.valori or self.date_sup or self.segnaposti) and not self._date_a_finestra(testo))
                             or self.ripristina(testo, controllo=True).testo == testo):
@@ -1289,9 +1301,17 @@ class Sessione:
         mappa = bool(self.unita or self.valori or self.date_sup or self.segnaposti)
         minuscole = PF.parole_minuscole(testo)
         sporchi = []
-        unita = frozenset(self.unita)
+        unita, note_min = frozenset(self.unita), self._note_min()
         for a, b, sep in blocchi:
-            sporchi.append(None if sep else not PF.esamina(testo[a:b], unita, minuscole)["pulito"])
+            sporchi.append(None if sep else not PF.esamina(testo[a:b], unita, minuscole, note_min)["pulito"])
+        # «Ieri il sig. | Brafumi ha detto…»: la divisione in frasi taglia anche dopo un titolo abbreviato; il pezzo con
+        # il titolo va analizzato insieme al cognome che segue, che senza il titolo non si riconosce
+        for k in range(len(blocchi) - 2, 0, -1):
+            a, b, sep = blocchi[k]
+            if sep and "\n" not in testo[a:b] and sporchi[k + 1] and sporchi[k - 1] is False:
+                coda = testo[max(blocchi[k - 1][0], blocchi[k - 1][1] - 20):b]
+                if any(m.end() == len(coda) for m in R.RE_TITOLO.finditer(coda)):
+                    sporchi[k - 1] = True
         # un solo ripristino di prova, sui soli blocchi puliti (gli altri si analizzano comunque): quelli che il
         # ritorno cambierebbe vanno analizzati anche loro. Controllo incrementale: i blocchi sporchi non si rileggono.
         if mappa or self._date_a_finestra(testo):
@@ -1336,7 +1356,7 @@ class Sessione:
         out, cur, sostituzioni, conteggi, avvisi, dettagli = [], 0, [], {}, [], []
         for a, b in gruppi:
             seg = testo[a:b]
-            p = PF.esamina(seg, frozenset(self.unita))
+            p = PF.esamina(seg, frozenset(self.unita), note_min=note_min)
             ignote = p["ignote"] if usa_ner == "auto" else None
             e = self._pseudonimizza(seg, bool(usa_ner) and (ignote is None or bool(ignote)), None, ignote, ner_massimo,
                                     lingua=lingua, conv=conv)
@@ -1472,7 +1492,7 @@ class Sessione:
         # Le aziende non vanno spezzate dai nomi di persona dentro la ragione sociale.
         vietati = {norm(w) for w in re.findall(r"[\w'’]+", testo)}
         self._testo_norm = norm(testo)
-        self._parole_testo = vietati | {norm(m) for m in re.findall(r"[A-ZÀ-Ý][\w'’]+(?:\s[A-ZÀ-Ý][\w'’]+)+", testo)}
+        self._parole_testo = vietati | {norm(m) for m in re.findall(rf"[{dati.LETTERE_MAIUSCOLE}][\w'’]+(?:\s[{dati.LETTERE_MAIUSCOLE}][\w'’]+)+", testo)}
         for s in scelti:
             if s.tipo == "PERSONA":
                 p = s.meta["cand"]
@@ -2007,13 +2027,36 @@ class Sessione:
                     return True
         return False
 
+    def _occorrenza_parola(self, testo: str, a: int, b: int, k: str, w: str) -> bool:
+        """L'occorrenza `w` (in testo[a:b]) della voce nota `k` è la parola della lingua e non la persona: una parola
+        comune entrata in mappa senza un titolo, un nome o un'iniziale accanto («La Cassazione rigetta», «il Sole 24
+        Ore»), o un nome che è anche una parola dentro una formula («In Fede», «Buon Natale»). Vale per la sostituzione
+        e per il controllo delle fughe, che non devono dire cose diverse."""
+        d = self._debole(k)
+        if (d and (d == 2 or (w.isupper() and len(w) > 1)) and not self._contesto_di_persona(testo, a, b)
+                and not (k in R.COGNOMI and not w.islower() and _iniziale_accanto(testo, a, b))):
+            return True
+        return (self.unita[k].get("ruolo") == "nome" and k in dati.NOMI_PAROLA
+                and R._precedente(testo, a) in _FORMULE_NOME_PAROLA
+                and not self._contesto_di_persona(testo, a, b) and not self._cognome_accanto(testo, b))
+
+    def _cognome_accanto(self, testo: str, b: int) -> bool:
+        """Dopo il nome viene un cognome noto alla sessione o degli elenchi curati («Fede Gallo»)."""
+        x = re.match(r"[ \t]+([^\W\d_]+)", testo[b:b + 40])
+        if not x:
+            return False
+        n = norm(x.group(1))
+        u = self.unita.get(n)
+        return n in R.COGNOMI_BASE or bool(u and u.get("ruolo") == "cognome")
+
     def _coppia_minuscola(self, testo: str, a: int, b: int, k: str) -> bool:
-        """«mario rossi»: in minuscolo vale solo accanto all'altra metà nota della persona (nome con cognome)."""
+        """«mario rossi»: in minuscolo vale solo accanto all'altra metà nota della persona (nome con cognome), scritta in
+        minuscolo o no («mario ROSSI», «Mario rossi»)."""
         ruolo = self.unita[k].get("ruolo")
         dopo = re.match(r"[ \t]+([^\W\d_]+)", testo[b:b + 40])
         prima = re.search(r"([^\W\d_]+)[ \t]+$", testo[max(0, a - 40):a])
         for x in (dopo, prima):
-            if x and x.group(1).islower():
+            if x:
                 u2 = self.unita.get(norm(x.group(1)))
                 if u2 and u2.get("ruolo") and u2.get("ruolo") != ruolo:
                     return True
@@ -2042,9 +2085,8 @@ class Sessione:
                     continue  # «di», «del» entrati in mappa da soli: mai più sostituiti; «Cass.», «Pres.» neanche
                 if re.match(r"['’](?!s(?![\w]))[a-zà-ÿ]", testo[m.end():m.end() + 3]):
                     continue  # «Com'è», «Dov'era»: una parola elisa non è il cognome noto «Com»
-                d = self._debole(k)
-                if d and (d == 2 or (w.isupper() and len(w) > 1)) and not self._contesto_di_persona(testo, m.start(), m.end()):
-                    continue  # «La Cassazione rigetta», «in base alle COM»: la parola, non la persona
+                if self._occorrenza_parola(testo, m.start(), m.end(), k, w):
+                    continue  # «La Cassazione rigetta», «in base alle COM», «In Fede»: la parola, non la persona
             prec = R._precedente(testo, m.start()) if tipo in ("NOME", "COGNOME") else ""
             if prec in _SANTI and self.config.modalita != "fuga" and not (prec == "s." and tipo == "COGNOME"):  # «S. Rossi» è un'iniziale
                 continue
@@ -2065,16 +2107,19 @@ class Sessione:
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": applica_caso(w, self.valori[k]["f"])}))
         # Iniziali: «M. Rossi», «Rossi M.»
         # (non accanto a una parola comune finita in mappa: «SENTENZA N. 3», «Cassazione D.lgs.»)
-        cognomi = [sup for _, sup, tipo, k in candidate if tipo == "COGNOME" and not self._debole(k)]  # già dal più lungo, come lo schema intero
+        # i cognomi che sono anche parole («Verdi», «Ferro») valgono solo con la maiuscola: «L. Verdi», non «verdi»
+        cognomi = [(sup, bool(self._debole(k))) for _, sup, tipo, k in candidate
+                   if tipo == "COGNOME" and (not self._debole(k) or (k in R.COGNOMI and " " not in sup))]  # già dal più lungo
         if cognomi:
-            alt = "|".join(r"\s+".join(re.escape(w) for w in sup.split()) for sup in cognomi)
+            alt = "|".join(rf"(?-i:{re.escape(sup[:1].upper() + sup[1:].lower())}|{re.escape(sup.upper())})" if debole
+                           else r"\s+".join(re.escape(w) for w in sup.split()) for sup, debole in cognomi)
             for m in _iniziali(re.finditer(rf"(?:(?<![\w.])|(?<=(?<![\w.])[A-Z]\.)|(?<=(?<![\w.])[A-Z]\. ))([A-Z])\.\s?(?=(?:{alt})(?![\w]))|(?<![\w.])([A-Z])\.(?=\s?[A-Z]\.\s?(?:{alt})(?![\w]))", testo, re.I)):
                 cg = re.match(rf"(?:{alt})", testo[m.cognome:], re.I).group(0)
                 ini = self._iniziale(m.group(1), cg)
                 if ini:
                     out.append(R.Span(m.start(1), m.end(1), "INIZIALE", m.group(1), 1.0, {"nuovo": ini}))
-            for m in re.finditer(rf"(?<![\w])(?:{alt})\s([A-Z])\.(?![\w])", testo, re.I):
-                cg = testo[m.start():m.start(1) - 1]
+            for m in re.finditer(rf"(?<![\w])(?:{alt}),?\s([A-Z])\.(?![\w])", testo, re.I):  # «Rossi M.», «Rossi, M.»
+                cg = re.match(rf"(?:{alt})", testo[m.start():], re.I).group(0)
                 ini = self._iniziale(m.group(1), cg)
                 if ini:
                     out.append(R.Span(m.start(1), m.end(1), "INIZIALE", m.group(1), 1.0, {"nuovo": ini}))
@@ -2133,8 +2178,9 @@ class Sessione:
             _corpo = schema_flessibile(u["r"])  # fuori dalla f-string: compatibile con Python 3.11
             pat = rf"(?<![\w]){_corpo}(?![\w])"
             for m in re.finditer(pat, uscita, re.I):
-                if m.group(0).islower() or R._precedente(uscita, m.start()) in _SANTI:
-                    continue
+                if (m.group(0).islower() or R._precedente(uscita, m.start()) in _SANTI
+                        or self._occorrenza_parola(uscita, m.start(), m.end(), n, m.group(0))):
+                    continue  # lasciata di proposito: è la parola, non la persona
                 if re.search(pat, originale, re.I):
                     fughe.append("PERSONA")
                     break
@@ -2279,8 +2325,8 @@ class Sessione:
                 for m in _iniziali(re.finditer(rf"(?:(?<![\w.])|(?<=(?<![\w.])[A-Z]\.)|(?<=(?<![\w.])[A-Z]\. ))([A-Z])\.\s?(?=(?:{alt})(?![\w]))|(?<![\w.])([A-Z])\.(?=\s?[A-Z]\.\s?(?:{alt})(?![\w]))", testo, re.I)):
                     cg = re.match(rf"(?:{alt})", testo[m.cognome:], re.I).group(0)
                     self._iniziale_inversa(m, cg, cognomi_f, spans, incerti)
-                for m in re.finditer(rf"(?<![\w])(?:{alt})\s([A-Z])\.(?![\w])", testo, re.I):
-                    cg = testo[m.start():m.start(1) - 1]
+                for m in re.finditer(rf"(?<![\w])(?:{alt}),?\s([A-Z])\.(?![\w])", testo, re.I):  # «Bortolin, G.»
+                    cg = re.match(rf"(?:{alt})", testo[m.start():], re.I).group(0)
                     self._iniziale_inversa(m, cg, cognomi_f, spans, incerti)
         # c) calcoli rispetto a oggi chiesti dal modello e annotazioni d'età da togliere
         spans += self._marcatori(testo, incerti)
@@ -2387,9 +2433,15 @@ class Sessione:
             return []
         if self._solo_nascita:  # nessuno spostamento «a finestra»: solo le forme esatte delle date di nascita finte
             out = []
+            vere = {f: v for v, f in self.nascite.items()}
             for d in trova_date(testo, contesto_anno or self.oggi_reale.year, False, self.convenzione):
                 if d.testo in self.date_sup:
                     out.append(R.Span(d.inizio, d.fine, "DATA", d.testo, 1.0, {"nuovo": self.date_sup[d.testo]}))
+                elif d.granularita == "giorno" and not d.normativa and d.data.isoformat() in vere:
+                    # la stessa nascita finta riscritta dal modello in un'altra forma («18 luglio 1973», «1973-07-18»):
+                    # una data finta di nascita non coincide mai con una data vera vista, quindi torna senza ambiguità
+                    giorni = (dt.date.fromisoformat(vere[d.data.isoformat()]) - d.data).days
+                    out.append(R.Span(d.inizio, d.fine, "DATA", d.testo, 1.0, {"nuovo": sposta(d, testo, giorni, self._lingua != "it")}))
             return out
         lo, hi = self._finestra_date()
         # Una data futura lontana è una scadenza calcolata dal modello (prescrizione, mutuo), non un fatto storico: torna.
@@ -2512,7 +2564,7 @@ class Sessione:
         for a, b in coperti:
             occ.aggiungi(a, b)
         visti: dict = {}
-        for m in re.finditer(r"(?<![\w])[A-ZÀ-Ý][\w'’]{3,}(?![\w])", testo):
+        for m in re.finditer(rf"(?<![\w])[{dati.LETTERE_MAIUSCOLE}][\w'’]{{3,}}(?![\w])", testo):
             if not occ.libero(m.start(), m.start() + 1):
                 continue
             w = norm(m.group(0))
@@ -2606,16 +2658,20 @@ class Sessione:
                 else:
                     a[k] = v
                     presi[finto(k, v)] = k
-        for campo in ("civici", "cap", "date_sup", "segnaposti", "iniziali"):
+        for campo in ("civici", "cap", "date_sup", "segnaposti", "iniziali", "nascite"):
             a = out.setdefault(campo, {})
-            for k, v in mio[campo].items():
-                if k not in a:
+            presi = {v: k for k, v in a.items()} if campo == "nascite" else {}
+            for k, v in mio.get(campo, {}).items():
+                if k not in a and presi.get(v, k) != k:  # due nascite vere con la stessa data finta
+                    conflitti.append({"campo": campo, "chiave": k})
+                elif k not in a:
                     a[k] = v
+                    presi[v] = k
                 elif a[k] != v:
                     conflitti.append({"campo": campo, "chiave": k})
         out.setdefault("persone", [])
         out["persone"] += [p for p in mio["persone"] if p not in out["persone"]]
-        for campo in ("date_ferme", "date_fidate", "finte_note", "cause_nostre", "zone_viste"):
+        for campo in ("date_ferme", "date_fidate", "finte_note", "cause_nostre", "zone_viste", "date_vere"):
             out[campo] = sorted(set(out.get(campo, [])) | set(mio[campo]))
         estremi = list(out.get("date_finte") or []) + list(mio["date_finte"])
         out["date_finte"] = [min(estremi), max(estremi)] if estremi else []
@@ -2623,7 +2679,7 @@ class Sessione:
         nuova = type(self).da_dizionario(out, self.ner)
         for k in ("creata", "scadenza", "delta", "unita", "unita_finte", "persone", "valori", "valori_finti", "civici",
                   "cap", "date_ferme", "date_finte", "date_sup", "date_fidate", "finte_note", "segnaposti", "iniziali",
-                  "convenzione", "inglese", "_lingua", "cause_nostre", "zone_viste"):
+                  "convenzione", "inglese", "_lingua", "cause_nostre", "zone_viste", "date_vere", "nascite"):
             setattr(self, k, getattr(nuova, k))
         self._n_segnaposto = max(self._n_segnaposto, nuova._n_segnaposto)
         self._ind, self._basi, self._zone_giu = None, None, (None, [])

@@ -17,6 +17,7 @@ import logging
 import random
 import re
 import secrets
+import unicodedata
 from dataclasses import asdict, dataclass, field
 
 from . import dati, generatori as G, validatori as V
@@ -244,6 +245,31 @@ def canon(tipo: str, s: str) -> str:
     return re.sub(r"\s+", " ", norm(s)).strip()
 
 
+class _Lettera:
+    """Una lettera di iniziali con la posizione del cognome che la segue (le sole cose che servono a chi la usa)."""
+    __slots__ = ("_g", "_a", "_b", "cognome")
+
+    def __init__(self, g: str, a: int, b: int, cognome: int):
+        self._g, self._a, self._b, self.cognome = g, a, b, cognome
+
+    def group(self, i: int = 0) -> str:
+        return self._g
+
+    def start(self, i: int = 0) -> int:
+        return self._a
+
+    def end(self, i: int = 0) -> int:
+        return self._b
+
+
+def _iniziali(trovate):
+    """Corrispondenze delle iniziali: «M.» davanti al cognome o «A.» davanti a «M. Rossi»."""
+    for m in trovate:
+        k = 1 if m.group(1) else 2
+        coda = re.match(r"\.\s?(?:[A-Za-z]\.\s?)?", m.string[m.end(k):])
+        yield _Lettera(m.group(k), m.start(k), m.end(k), m.end(k) + coda.end())
+
+
 def _alternanza(parti: list, rango: dict | None = None) -> str:
     """Alternativa di molti valori, divisa per iniziale: «(?=[Mm])(?:Mario|Marta…)|(?=[Rr])(?:…)». Il motore prova un
     gruppo solo se la lettera corrisponde: con mille alias il ripristino non prova mille rami a ogni posizione.
@@ -254,6 +280,9 @@ def _alternanza(parti: list, rango: dict | None = None) -> str:
     for iniziale, cifre, pat in parti:
         g = gruppi.setdefault(iniziale.lower(), [set(), []])
         g[0] |= {iniziale.lower(), iniziale.upper()} | ({"0-9"} if cifre else set())
+        b = unicodedata.normalize("NFD", iniziale.lower())[:1]
+        for v in _VARIANTI.get(b, ()):  # «Èrica» si trova anche scritto «Erica»
+            g[0] |= {v, v.upper()}
         g[1].append(pat)
     rami = []
     for _, (lettere, pats) in (gruppi.items() if rango is None else sorted(gruppi.items(), key=lambda kv: rango[kv[0]])):
@@ -293,16 +322,53 @@ class _Piega(dict):
 
     def __missing__(self, o: int):
         c = chr(o)
-        if c.isspace() or c in "-./":
+        if c.isspace() or c in "-./'’":
             v = None
         else:
             v = _MINUSCOLA(o)
+            b = unicodedata.normalize("NFD", chr(v))[0]
+            if b != chr(v) and b.isascii():
+                v = ord(b)
             v = _EQUIVALENTI.get(v, v)
         self[o] = v
         return v
 
 
 _PIEGA = _Piega()
+
+
+def _varianti() -> dict:
+    out: dict = {}
+    for o in range(0xC0, 0x250):
+        c = chr(o).lower()
+        b = unicodedata.normalize("NFD", c)[0]
+        if b != c and b.isascii() and b.isalpha():
+            out.setdefault(b, {b}).add(c)
+    return out
+
+
+_VARIANTI = _varianti()
+
+
+def schema_flessibile(superficie: str) -> str:
+    """Schema di un valore vero che accetta le altre grafie dello stesso nome: con o senza accenti, con l'apostrofo
+    dritto o curvo, con l'accento scritto come apostrofo («Nicolò» = «Nicolo» = «NICOLO'»)."""
+    parole = []
+    for w in superficie.split():
+        out = []
+        for i, c in enumerate(w):
+            if c in "'’":
+                out.append("['’]")
+                continue
+            b = unicodedata.normalize("NFD", c.lower())[0]
+            if b in _VARIANTI:
+                out.append("[" + "".join(sorted(_VARIANTI[b])) + "]")
+                if b != c.lower() and i == len(w) - 1:
+                    out.append("['’]?")  # «BERTE'» per «Bertè»
+            else:
+                out.append(re.escape(c))
+        parole.append("".join(out))
+    return r"\s+".join(parole)
 _PEZZO = 6             # le voci lunghe si cercano dal loro inizio di 6 caratteri, poi si verificano per intero
 _FINESTRA = 60000      # i testi molto lunghi si guardano a finestre: la memoria non cresce con il testo
 
@@ -1079,7 +1145,10 @@ class Sessione:
         chiave = (hashlib.sha256(testo.encode("utf-8")).hexdigest(), str(usa_ner))
         voce = self._cache_esiti.get(chiave)
         if voce is not None:
-            if voce[0] == self._versione or self._ancora_valido(testo, voce[0]):
+            # dopo nuove voci in mappa l'esito vale solo se torna ancora identico: un alias o una data finta nati
+            # dopo possono coincidere con parole vere del testo («Il fiume Ottolini»)
+            if voce[0] == self._versione or (self._ancora_valido(testo, voce[0])
+                                             and self.ripristina(voce[1].testo, controllo=True).testo == testo):
                 self._cache_esiti[chiave] = (self._versione, voce[1])
                 self.statistiche["memoria"] += 1
                 return voce[1]
@@ -1557,7 +1626,15 @@ class Sessione:
                 # l'anno segue le date: si sposta solo se si spostano anche le date degli atti
                 passo = self.delta_anni if self.config.date and not self._solo_nascita else 0
                 spostato = str(int(anno) + passo)[-len(m.group(3)):]
-                return self._valore(t, v, lambda: self._numero_finto(m.group(1)) + m.group(2) + spostato)["f"]
+                finto = self._valore(t, v, lambda: self._numero_finto(m.group(1)) + m.group(2) + spostato)["f"]
+                if len(m.group(3)) == 4:  # «812/2023» e poi «812/23»: anche la forma corta diventa nota, con lo stesso finto
+                    corto = m.group(1) + m.group(2) + m.group(3)[2:]
+                    f4 = re.fullmatch(r"(\d+)(\s?/\s?)(\d{4})", str(finto))
+                    if f4 and f"{t}|{canon(t, corto)}" not in self.valori:
+                        cf = f4.group(1) + f4.group(2) + f4.group(3)[2:]
+                        if f"{t}|{canon(t, cf)}" not in self.valori_finti:
+                            self._valore(t, corto, lambda: cf)
+                return finto
             if t == "CODICE" and re.fullmatch(r"\d{1,6}", v):
                 return self._numero_finto(v)
         if t == "DATA":
@@ -1762,12 +1839,13 @@ class Sessione:
         candidate = [voci[i] for i in ind.noti.per_schema(self._impronta(testo))]
         indice, parti = {}, []
         for i, (_, sup, tipo, k) in enumerate(candidate):
-            pat = r"\s+".join(re.escape(w) for w in sup.split())
+            pat = schema_flessibile(sup) if tipo in ("NOME", "COGNOME") else r"\s+".join(re.escape(w) for w in sup.split())
             parti.append((sup[:1], False, f"(?P<g{i}>{pat})"))
             indice[f"g{i}"] = (tipo, k)
         if not parti:
             return None, indice, candidate
-        rx = re.compile(r"(?<![\w@.])(?:" + _alternanza(parti, ind.rango_noti) + r")(?![\w])", re.I)
+        # «_» separa le parole nei nomi di file («Zampetti_Elvio_referto.pdf»)
+        rx = re.compile(r"(?<![^\W_])(?<![@.])(?:" + _alternanza(parti, ind.rango_noti) + r")(?![^\W_])", re.I)
         return rx, indice, candidate
 
     def _fermi(self, testo: str) -> list:
@@ -1811,6 +1889,18 @@ class Sessione:
                     return True
         return False
 
+    def _coppia_minuscola(self, testo: str, a: int, b: int, k: str) -> bool:
+        """«mario rossi»: in minuscolo vale solo accanto all'altra metà nota della persona (nome con cognome)."""
+        ruolo = self.unita[k].get("ruolo")
+        dopo = re.match(r"[ \t]+([^\W\d_]+)", testo[b:b + 40])
+        prima = re.search(r"([^\W\d_]+)[ \t]+$", testo[max(0, a - 40):a])
+        for x in (dopo, prima):
+            if x and x.group(1).islower():
+                u2 = self.unita.get(norm(x.group(1)))
+                if u2 and u2.get("ruolo") and u2.get("ruolo") != ruolo:
+                    return True
+        return False
+
     def _occorrenze_note(self, testo: str) -> list:
         rx, indice, candidate = self._schema_noti(testo)
         out = []
@@ -1821,7 +1911,9 @@ class Sessione:
             if fermi and any(a < m.end() and m.start() < b for a, b in fermi):
                 continue
             if tipo in ("NOME", "COGNOME", "CITTA", "VIA", "AZIENDA") and w.islower():
-                if not (tipo in ("NOME", "COGNOME") and self.unita[k].get("min")):
+                nel_file = "_" in (testo[m.start() - 1:m.start()] + testo[m.end():m.end() + 1])  # «rossi_mario.pdf»
+                if not (tipo in ("NOME", "COGNOME") and (self.unita[k].get("min") or nel_file
+                                                         or self._coppia_minuscola(testo, m.start(), m.end(), k))):
                     continue
             if (tipo in ("PRATICA", "DOCUMENTO", "CODICE", "NUMERO", "TARGA", "CAP") + TIPI_EN
                     and (testo[m.start() - 1:m.start()] in ("/", "-", ".") and m.start() > 0
@@ -1858,8 +1950,8 @@ class Sessione:
         cognomi = [sup for _, sup, tipo, k in candidate if tipo == "COGNOME" and not self._debole(k)]  # già dal più lungo, come lo schema intero
         if cognomi:
             alt = "|".join(r"\s+".join(re.escape(w) for w in sup.split()) for sup in cognomi)
-            for m in re.finditer(rf"(?<![\w.])([A-Z])\.\s?(?=(?:{alt})(?![\w]))", testo, re.I):
-                cg = re.match(rf"(?:{alt})", testo[m.end():], re.I).group(0)
+            for m in _iniziali(re.finditer(rf"(?:(?<![\w.])|(?<=(?<![\w.])[A-Z]\.)|(?<=(?<![\w.])[A-Z]\. ))([A-Z])\.\s?(?=(?:{alt})(?![\w]))|(?<![\w.])([A-Z])\.(?=\s?[A-Z]\.\s?(?:{alt})(?![\w]))", testo, re.I)):
+                cg = re.match(rf"(?:{alt})", testo[m.cognome:], re.I).group(0)
                 ini = self._iniziale(m.group(1), cg)
                 if ini:
                     out.append(R.Span(m.start(1), m.end(1), "INIZIALE", m.group(1), 1.0, {"nuovo": ini}))
@@ -1920,7 +2012,7 @@ class Sessione:
         nomi = [voci[i] for i in ind.noti.candidati(self._impronta(uscita)) if voci[i][0][1] == 0]
         for _, _, _, n in sorted(nomi, key=lambda v: v[0][2]):  # solo i nomi che possono comparire, nell'ordine di prima
             u = self.unita[n]
-            _corpo = r"\s+".join(re.escape(w) for w in u["r"].split())  # fuori dalla f-string: compatibile con Python 3.11
+            _corpo = schema_flessibile(u["r"])  # fuori dalla f-string: compatibile con Python 3.11
             pat = rf"(?<![\w]){_corpo}(?![\w])"
             for m in re.finditer(pat, uscita, re.I):
                 if m.group(0).islower() or R._precedente(uscita, m.start()) in _SANTI:
@@ -1949,7 +2041,7 @@ class Sessione:
             indice[f"g{i}"] = (tipo, k, i)
         if not parti:
             return None, indice
-        return re.compile(r"(?<![\w])(?:" + _alternanza(parti, ind.rango_finti) + r")(?![\w])", re.I), indice
+        return re.compile(r"(?<![^\W_])(?:" + _alternanza(parti, ind.rango_finti) + r")(?![^\W_])", re.I), indice
 
     def ripristina(self, testo: str, contesto_anno: int | None = None, controllo: bool = False) -> Esito:
         self._controlla_scadenza()
@@ -2066,8 +2158,8 @@ class Sessione:
                 presenti = [cognomi_f[ind.ind_cognomi_f.voci[i][1]] for i in ind.ind_cognomi_f.per_schema(self._impronta(testo))]
             if presenti:
                 alt = "|".join(re.escape(self.unita[nr]["f"]) for nr in presenti)
-                for m in re.finditer(rf"(?<![\w.])([A-Z])\.\s?(?=(?:{alt})(?![\w]))", testo, re.I):
-                    cg = re.match(rf"(?:{alt})", testo[m.end():], re.I).group(0)
+                for m in _iniziali(re.finditer(rf"(?:(?<![\w.])|(?<=(?<![\w.])[A-Z]\.)|(?<=(?<![\w.])[A-Z]\. ))([A-Z])\.\s?(?=(?:{alt})(?![\w]))|(?<![\w.])([A-Z])\.(?=\s?[A-Z]\.\s?(?:{alt})(?![\w]))", testo, re.I)):
+                    cg = re.match(rf"(?:{alt})", testo[m.cognome:], re.I).group(0)
                     self._iniziale_inversa(m, cg, cognomi_f, spans, incerti)
                 for m in re.finditer(rf"(?<![\w])(?:{alt})\s([A-Z])\.(?![\w])", testo, re.I):
                     cg = testo[m.start():m.start(1) - 1]

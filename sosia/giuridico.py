@@ -38,7 +38,7 @@ _ABBR = [
     r"Ill\.\s?m[oaie]", r"ILL\.\s?M[OAIE]", r"Ecc\.\s?m[oaie]", r"ECC\.\s?M[OAIE]", r"Gent\.\s?m[oaie]", r"Spett\.(?:le)?",
     r"Sigg\.(?:ri|re)?", r"Sig\.ri", r"Egr\.", r"Ill\.", r"Ecc\.",
     r"Cass\.(?:\s?(?:[Cc]iv|[Pp]en|[Ll]av)\.)?", r"CASS\.", r"C\.\s?[Cc]ost\.", r"Corte\s+cost\.", r"Cons\.\s?(?:St\.|Stato)",
-    r"[Ss]ez\.\s?[Uu]n\.", r"S\.\s?U\.", r"Sez\.\s?[Uu]nite", r"Trib\.", r"TRIB\.", r"App\.", r"C\.\s?App\.",
+    r"[Ss]ez\.\s?[Uu]n\.", r"SS\.\s?UU\.", r"S\.\s?U\.", r"Sez\.\s?[Uu]nite", r"Trib\.", r"TRIB\.", r"App\.", r"C\.\s?App\.",
     r"Pres\.", r"PRES\.", r"Est\.", r"EST\.", r"Rel\.", r"REL\.", r"Cons\.", r"Cron\.", r"CRON\.", r"Rep\.", r"REP\.",
     r"R\.\s?G\.(?:\s?N\.(?:\s?R\.)?)?", r"N\.\s?R\.\s?G\.", r"r\.\s?g\.(?:\s?n\.)?", r"P\.\s?Q\.\s?M\.?", r"p\.\s?q\.\s?m\.?",
     r"c\.\s?p\.\s?c\.", r"c\.\s?p\.\s?p\.", r"c\.\s?p\.", r"c\.\s?c\.", r"C\.\s?P\.\s?C\.", r"C\.\s?C\.", r"c\.\s?d\.",
@@ -88,12 +88,12 @@ _VOCE_SEZ = (r"(?i:sez(?:ione)?\.?|sezz\.)\s*(?:[Uu]n(?:ite|\.)|[IVX]{1,4}(?:\s?
              r"trib(?:utaria)?\.?|civ(?:ile)?\.?|pen(?:ale)?\.?|feriale|prima|seconda|terza|quarta|quinta|sesta|settima|"
              r"[a-z]{2,6}\.)")
 _VOCI = [
-    ("sez", _VOCE_SEZ), ("sez", r"S\.\s?U\.|[Ss]ez\.\s?[Uu]n\.|[Ss]ezioni\s+[Uu]nite"),
+    ("sez", _VOCE_SEZ), ("sez", r"SS\.\s?UU\.|S\.\s?U\.|[Ss]ez\.\s?[Uu]n\.|[Ss]ezioni\s+[Uu]nite"),
     ("tipo", r"(?:civ(?:ile)?|pen(?:ale)?|lav)\.?|civile|penale"),
     ("tipo", r"(?:ord(?:inanza)?|sent(?:enza)?|decr(?:eto)?|ord\.\s?interloc(?:utoria)?)\.?"),
     ("num", rf"{_DATA}"), ("num", r"\(?(?:ud|dep)\.\s*" + _DATA + r"\)?"),
     ("legame", rf"{_N}|del|dell['’]|in\s+data|depositata\s+il|pubbl(?:icata)?\.?(?:\s+il)?"),
-    ("num", r"\d{1,6}(?:\s?/\s?\d{2,4})?(?![\w/])"), ("num", r"Rv\.?\s?\d{4,6}(?:\s?-\s?\d{1,2})?"),
+    ("num", r"\d{1,6}(?:\s?/\s?\d{2,4})?(?![\w/])"), ("num", r"Rv\.?\s?\d{4,6}(?:\s?-\s?\d{1,2})?"), ("num", r"(?:causa\s+)?[CT]\s?[-‑–]\s?\d{1,4}/\d{2}(?:\s?P)?"),
 ]
 _RE_VOCI = [(k, re.compile(r"(?:[ \t,;]|\n(?![ \t]*\n)){0,4}(?:" + v + r")(?![\w])")) for k, v in _VOCI]
 RE_ORGANO = re.compile(r"(?<![\w])" + _ORGANO + r"(?![\w])")
@@ -230,6 +230,9 @@ def impronta(pezzo: str) -> str:
     return hashlib.sha256(" ".join(pezzo.lower().split()).encode("utf-8")).hexdigest()[:16]
 
 
+ABBREVIAZIONI_LUOGO = frozenset("fraz loc int pal sc fg mapp sub part foglio c.da".split())
+
+
 def abbreviazione_col_punto(testo: str, fine: int, parola: str) -> bool:
-    """«Pres.», «Cass.», «Est.»: la parola è un'abbreviazione giuridica seguita dal punto (non un nome)."""
-    return testo[fine:fine + 1] == "." and norm(parola) in ABBREVIAZIONI
+    """«Pres.», «Cass.», «Est.», «Fraz.»: la parola è un'abbreviazione seguita dal punto (non un nome)."""
+    return testo[fine:fine + 1] == "." and (norm(parola) in ABBREVIAZIONI or norm(parola) in ABBREVIAZIONI_LUOGO)

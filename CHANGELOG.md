@@ -18,6 +18,28 @@ All notable changes to this project are documented here. Format based on
 - XLSX sheet names were cut to 31 characters, so a long alias restored as a different name. A fake name Excel would
   refuse (over 31 characters, `[]:*?/\`, a duplicate) becomes a short session placeholder `⟦Sn⟧` that restores the
   exact original name.
+- Date markers (`⟦TERMINE:…⟧`, `⟦SCADENZA:…⟧`, `⟦GIORNI:…⟧`, `⟦ETA:…⟧`) undid the session shift on every date: with
+  `date="nascita"` or `date=False` a deadline on a real date came back off by the shift. The shift is now undone only on
+  shifted dates (with `date="nascita"`, only on fake birth dates).
+- `date=False`: dates were no longer recognised, so "il 03/04/2026" could be replaced as a phone number. Dates are
+  recognised again, and left real.
+- Relative dates in texts without personal data ("Il 2 u.s.", "Entro il 15 p.v.", "lunedì 14.", "the 3rd of next
+  month") came back altered: the text was returned unchanged but the restore shifted them. Restore of the output is now
+  always identical, also in a session with a map. Relative dates written by the model are read against the fake today.
+- A birth keyword ("nato", "Data di nascita", "DOB", "classe") now applies only to the first date after it, with no other
+  date or sentence end in between: "Data di nascita: …. Data visita: 03/04/2026" no longer shifts the visit with
+  `date="nascita"` nor gets an age note. More birth forms are recognised: "(n. il …)", "D.N. …", "n. a Roma il …", a long
+  place name ("nato a San Giovanni in Persiceto (BO) il …"), "il giorno …".
+- "14 marzo del 1961", "il giorno 14 del mese di marzo 2026", Roman months ("14 III 2026", "14.III.2026") and numeric
+  ranges ("3-5/03/2026", before replaced as a case number with month 25) are read as whole dates. "29 febbraio" without a
+  year no longer becomes the 28th.
+- The date of our own judgment inside a citation ("Sentenza n. 1234/2026 del Tribunale di Roma del 14 marzo 2026") was
+  left real while its number was replaced; it now follows the shift of the other dates.
+- Two spellings of the same date ("14/3/2026" and "14/03/2026") no longer collide into a placeholder: numeric dates keep
+  the original zero-padding style.
+- `date="nascita"`: a fake birth date could equal a real date seen in another text, and restoring that text then changed
+  the real date. Fake birth dates now skip real dates already seen (by whole weeks), the same birth date always gets the
+  same fake, and both are saved with the session.
 - With `date="nascita"` (real dates, only birth dates shifted) the year inside a case number was still shifted:
   "sentenza n. 1184/2026, pubblicata il 14 marzo 2026" became "n. 4044/2023, pubblicata il 14 marzo 2026". The year
   now stays real; the number is still replaced, with the same alias in every form. Maps saved earlier keep their

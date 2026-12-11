@@ -38,8 +38,8 @@ _DAY_RE = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon\.?|t
 _ORD = r"(?:st|nd|rd|th)"
 
 RE_TESTUALE = re.compile(
-    rf"(?<![\w])(?:(?P<sett>{_GIORNO_RE})(?P<sep0>,?\s+))?(?P<g>[0-3]?\d)(?P<ord>°|º)?(?P<sep1>\s+|\s*-\s*)"
-    rf"(?P<m>{_MESE_RE})(?:(?P<sep2>,?\s+(?:dell['’]anno\s+)?|\s*-\s*)(?P<a>(?:19|20)\d\d|['’]\d\d))?(?![\w])", re.I)
+    rf"(?<![\w])(?:(?P<sett>{_GIORNO_RE})(?P<sep0>,?\s+))?(?P<g>[0-3]?\d)(?P<ord>°|º)?(?P<sep1>\s+(?:del\s+mese\s+di\s+)?|\s*-\s*)"
+    rf"(?P<m>{_MESE_RE})(?:(?P<sep2>,?\s+(?:dell['’]anno\s+|del\s+)?|\s*-\s*)(?P<a>(?:19|20)\d\d|['’]\d\d))?(?![\w])", re.I)
 # inglese: «March 4, 2025», «Mar. 4th», «Tuesday, March 4, 2025»
 RE_EN_MDY = re.compile(
     rf"(?<![\w])(?:(?P<sett>{_DAY_RE})(?P<sep0>,?\s+))?(?P<m>{_MONTH_RE})(?P<sep1>\s+)(?P<g>[0-3]?\d)(?P<ord>{_ORD})?(?![\d\w])"
@@ -177,6 +177,29 @@ RE_CONTESTO_SPAZI = re.compile(r"(?i)\b(?:data|il|del|dal|al|giorno|lì|addì|on
 RE_NUMERICA = re.compile(
     r"(?<![\w/.\-])(?:(?P<sett>" + _GIORNO_RE + "|" + _DAY_RE + r")(?P<sep0>,?\s+))?(?P<p1>[0-3]?\d)(?P<s>[/.\-])(?P<p2>[0-3]?\d)(?P=s)(?P<a>(?:19|20)\d\d|\d\d)(?![\w/]|[.\-]\d)",
     re.I)
+# mese in numeri romani: «14 III 2026», «14.III.2026», «14/III/2026» (solo maiuscole)
+ROMANI = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"]
+RE_ROMANA = re.compile(r"(?<![\w/.\-])(?P<g>[0-3]?\d)(?P<s>[ ./\-])(?P<m>XII|XI|IX|X|VIII|VII|VI|IV|V|III|II|I)(?P=s)"
+                       r"(?P<a>(?:19|20)\d\d)(?![\w/]|[.\-]\d)")
+# intervallo numerico: «3-5/03/2026» (il primo giorno prende mese e anno dal secondo)
+RE_INTERVALLO_NUMERICO = re.compile(r"(?<![\w/.\-])(?P<g1>[0-3]?\d)(?P<mid>\s?[-–]\s?)(?=[0-3]?\d(?P<s>[/.])[0-3]?\d(?P=s)(?:(?:19|20)\d\d|\d\d)(?![\w/]|[.\-]\d))")
+# Data di nascita: la parola chiave vale per la prima data che la segue, senza altre date né fine di frase in mezzo.
+RE_CHIAVE_NASCITA = re.compile(r"(?i)(?<![\w.])(?:nat[oa]|nascita|classe|born|birth|dob|d\.o\.b\.?|birthday|birthdate|"
+                               r"d\.\s?n\.|n\.(?=[ \t]+(?:il|a|in)\b))(?![\w])")
+RE_STACCO_NASCITA = re.compile(r"\d|[;!?\n]|[^\W\d_]{3}\.\s")
+
+
+def nascita_prima(testo: str, inizio: int) -> bool:
+    """La data che comincia a `inizio` è introdotta da «nato», «data di nascita», «DOB», «n. il», «D.N.»…?"""
+    ultima = None
+    for m in RE_CHIAVE_NASCITA.finditer(testo, max(0, inizio - 80), inizio):
+        ultima = m
+    if ultima is None or inizio - ultima.end() > 60:
+        return False
+    stacco = testo[ultima.end():inizio]
+    return not RE_STACCO_NASCITA.search(stacco) and stacco.count(")") <= stacco.count("(")
+
+
 # Forme tecniche: nomi di file e cartelle («atto_2025-03-10.docx», «20250310_atto»), calendari («DTSTART:20250310T0900»), codice
 # e fogli di calcolo («date(2025, 3, 10)», «=DATA(2025;3;10)»). In JavaScript «Date(2025, 2, 10)» è marzo: i mesi partono da 0.
 RE_TECNICHE = (
@@ -297,8 +320,10 @@ def _sospensione_feriale(d: DataTrovata, testo: str) -> bool:
     return bool(re.search(r"(?i)\bsospensione\s+(?:feriale|dei\s+termini)|\bperiodo\s+feriale|\bcourt\s+recess", prima + " " + dopo))
 
 
-def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = True, convenzione: str = "DMY") -> list[DataTrovata]:
-    """Tutte le date del testo, senza sovrapposizioni, in ordine."""
+def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = True, convenzione: str = "DMY",
+               oggi: dt.date | None = None) -> list[DataTrovata]:
+    """Tutte le date del testo, senza sovrapposizioni, in ordine. `oggi`: il giorno a cui riferire le date relative
+    quando il testo non ha una data propria (al ripristino è l'oggi fittizio)."""
     anno_rif = anno_rif or dt.date.today().year
     trovate: list[DataTrovata] = []
     occupato = Intervalli()
@@ -347,6 +372,25 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
                 continue
             aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", {"a": m.span("a"), "g": m.span(g_n), "m": m.span(m_n)}))
             break
+    for m in RE_INTERVALLO_NUMERICO.finditer(testo):  # «3-5/03/2026»: due date, la seconda intera
+        x = RE_NUMERICA.match(testo[m.end():])
+        if x is None or x["sett"]:
+            continue
+        anno, _ = _anno(x["a"], anno_rif)
+        g_n, m_n = ("p1", "p2") if convenzione == "DMY" else ("p2", "p1")
+        try:
+            d2 = dt.date(anno, int(x[m_n]), int(x[g_n]))
+            d1 = d2.replace(day=int(m["g1"]))
+        except ValueError:
+            continue
+        if not d1 < d2 or not libero(m.start(), m.end() + x.end()):
+            continue
+        o = m.end()
+        fine_d = DataTrovata(o, o + x.end(), d2, "giorno", {"a": (o + x.start("a"), o + x.end("a")),
+                                                            "g": (o + x.start(g_n), o + x.end(g_n)),
+                                                            "m": (o + x.start(m_n), o + x.end(m_n))})
+        aggiungi(fine_d)
+        aggiungi(DataTrovata(m.start("g1"), m.end("g1"), d1, "giorno", _comp(m, ["g1"]), speciale={"tipo": "inizio", "fine": fine_d}))
     for m in RE_NUMERICA.finditer(testo):
         if (m["s"] == "." and len(m["a"]) == 2 and (len(m["p1"]) < 2 or len(m["p2"]) < 2)
                 and re.search(r"(?i)(?:\bv|vers(?:ione|ion)?|release|rel\.|build|python|node|app)\s*\.?\s*$", testo[max(0, m.start() - 14):m.start()])):
@@ -365,6 +409,12 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
                 comp["sett"] = (m.start("sett"), m.end("sett"))
             aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", comp))
             break
+    for m in RE_ROMANA.finditer(testo):
+        try:
+            d = dt.date(int(m["a"]), ROMANI.index(m["m"]) + 1, int(m["g"]))
+        except ValueError:
+            continue
+        aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", _comp(m, ["g", "m", "a"])))
     for m in RE_CIFRE_E_LETTERE.finditer(testo):
         if not (m["gl"] or m["al"]):
             continue
@@ -586,8 +636,8 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
         elif d.granularita == "giorno_senza_anno":
             try:
                 d.data = d.data.replace(year=ultimo)
-            except ValueError:  # 29 febbraio in un anno non bisestile
-                d.data = d.data.replace(year=ultimo, day=28)
+            except ValueError:  # 29 febbraio in un anno non bisestile: l'anno bisestile più vicino (non il 28)
+                d.data = d.data.replace(year=next(ultimo + k for k in (-1, 1, -2, 2, -3, 3) if calendar.isleap(ultimo + k)))
             if "sett" in d.componenti:  # «giovedì 17 luglio»: l'anno vicino in cui quel giorno è giovedì
                 nome = testo[d.componenti["sett"][0]:d.componenti["sett"][1]].lower().rstrip(".'’").replace("ì", "i")
                 wd = next((i for i, x in enumerate(GIORNI) if x.replace("ì", "i").startswith(nome[:3])), None)
@@ -603,14 +653,12 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
                         break
     # Date relative: il mese viene dalla data completa più vicina (di solito la data della lettera)
     piene = [d for d in trovate if d.granularita == "giorno" and not d.normativa and not d.speciale.get("tipo")]
-    nascita = re.compile(r"(?i)\b(?:nat[oa]|nascita|born|birth|dob|classe)\b[^\n]{0,30}$")
     candidate = [d for d in trovate if not d.normativa and (d.granularita in ("giorno", "giorno_senza_anno"))
                  and d.speciale.get("tipo") in (None, "lettere", "anno_da_intervallo")
-                 and not nascita.search(testo[max(0, d.inizio - 40):d.inizio])]  # «Data di nascita: …» non è la data del documento
+                 and not nascita_prima(testo, d.inizio)]  # «Data di nascita: …» non è la data del documento
     intestazione = [p for p in candidate if RE_DATA_LETTERA.search(testo[testo.rfind("\n", 0, p.inizio) + 1:p.inizio])]
     if not intestazione:  # la prima data nelle prime righe («Stampa del 15 maggio 2025», «giovedì 17 luglio», «L'anno … il giorno …»)
-        intestazione = [p for p in candidate if p.inizio < 900 and testo.count("\n", 0, p.inizio) < 10
-                        and not nascita.search(testo[max(0, p.inizio - 40):p.inizio])][:1]
+        intestazione = [p for p in candidate if p.inizio < 900 and testo.count("\n", 0, p.inizio) < 10][:1]
     if intestazione:  # parole relative («ieri», «last Friday»): solo con una data del documento certa
         for m in RE_PAROLA_RELATIVA.finditer(testo):
             if not libero(m.start(), m.end()):
@@ -647,9 +695,10 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
         if intestazione:  # «Milano, 2 novembre 2025», «Data: …», «Dated …»: la data della lettera
             rif = intestazione[0].data
         elif piene:  # la data completa più vicina prima (non una data di nascita), altrimenti la più vicina
-            prima = [p for p in piene if p.inizio < d.inizio
-                     and not re.search(r"(?i)\b(?:nat[oa]|nascita|born|birth|dob|classe)\b[^\n]{0,30}$", testo[max(0, p.inizio - 40):p.inizio])]
+            prima = [p for p in piene if p.inizio < d.inizio and not nascita_prima(testo, p.inizio)]
             rif = (prima[-1] if prima else min(piene, key=lambda p: abs(p.inizio - d.inizio))).data
+        elif oggi is not None:
+            rif = oggi.replace(day=15)
         else:
             rif = dt.date(anno_rif, dt.date.today().month, 15)
         d.speciale["rif"] = rif
@@ -838,7 +887,7 @@ def _sposta_speciale(d: DataTrovata, testo: str, delta: int, inglese: bool) -> s
     if tipo == "inizio":  # «dal 3 al 10 marzo»: se i mesi finti sono diversi, il primo giorno prende il suo mese
         fine = d.speciale["fine"].data + dt.timedelta(days=delta)
         a, b = c["g1"]
-        g = str(nuova.day)
+        g = str(nuova.day).zfill(2) if testo[a:b].startswith("0") else str(nuova.day)
         if (nuova.year, nuova.month) == (fine.year, fine.month):
             return g + (_stile(testo[c["o1"][0]:c["o1"][1]], _ordinale(nuova.day)) if "o1" in c else "")
         mese = (MONTHS[nuova.month - 1].capitalize() if inglese else MESI[nuova.month - 1])
@@ -880,6 +929,15 @@ def sposta(d: DataTrovata, testo: str, delta: int, inglese: bool = False, zeri_c
         nuova = (d.data + dt.timedelta(days=delta)).replace(month=7, day=1)
     c = d.componenti
     pezzi = []
+    g_txt = testo[c["g"][0]:c["g"][1]] if "g" in c else ""
+    m_txt = testo[c["m"][0]:c["m"][1]] if "m" in c else ""
+    zeri = None  # date numeriche con l'anno: lo stile degli zeri dell'originale («14/3/2026» → «20/7/2024», non «20/07/2024»)
+    if "a" in c and g_txt.isdigit() and m_txt.isdigit() and not zeri_come_originale:
+        stile = {n: "0" if o.startswith("0") else "1" if len(o) == 1 else "?" for n, o in (("g", g_txt), ("m", m_txt))}
+        for n, altro in (("g", "m"), ("m", "g")):
+            if stile[n] == "?":
+                stile[n] = stile[altro] if stile[altro] != "?" else "0"
+        zeri = {n: v == "0" for n, v in stile.items()}
     for nome, (a, b) in sorted(c.items(), key=lambda kv: kv[1][0]):
         orig = testo[a:b]
         if nome == "g":
@@ -888,6 +946,8 @@ def sposta(d: DataTrovata, testo: str, delta: int, inglese: bool = False, zeri_c
             # zeri come nell'originale («2/10/2025» resta senza zeri: non deve diventare uguale a «02/10/2025»);
             # nelle forme corte senza anno («28/8») due cifre servono a riconoscerle al ritorno
             pad = orig.startswith("0") or (not zeri_come_originale and numerica and (len(orig) == 2 or len(m_orig) == 2))
+            if zeri is not None:
+                pad = zeri["g"]
             val = str(nuova.day).zfill(2) if pad else str(nuova.day)
         elif nome == "ord":
             if orig in ("°", "º"):
@@ -895,9 +955,13 @@ def sposta(d: DataTrovata, testo: str, delta: int, inglese: bool = False, zeri_c
             else:
                 val = _stile(orig, _ordinale(nuova.day))
         elif nome == "m":
-            if orig.isdigit():
+            if orig in ROMANI:
+                val = ROMANI[nuova.month - 1]
+            elif orig.isdigit():
                 g_orig = testo[c["g"][0]:c["g"][1]] if "g" in c else ""
                 pad = orig.startswith("0") or (not zeri_come_originale and (len(orig) == 2 or len(g_orig) == 2))
+                if zeri is not None:
+                    pad = zeri["m"]
                 val = str(nuova.month).zfill(2) if pad else str(nuova.month)
             else:
                 val = _nome_mese(orig, nuova.month, inglese)

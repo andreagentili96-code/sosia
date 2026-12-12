@@ -227,10 +227,12 @@ def _seconda_data(testo: str, pos: int):
 
 
 # Data di nascita: la parola chiave vale per la prima data che la segue, senza altre date né fine di frase in mezzo.
-RE_CHIAVE_NASCITA = re.compile(r"(?i)(?<![\w.])(?:nat[oa]|nascita|classe|born|birth|dob|d\.o\.b\.?|birthday|birthdate|"
+RE_CHIAVE_NASCITA = re.compile(r"(?i)(?<![\w.])(?:nat[oa0]|nascita|classe|born|birth|dob|d\.o\.b\.?|birthday|birthdate|"
                                r"d\.\s?n\.|n\.(?=[ \t]+(?:il|a|in)\b))(?![\w])")
-# Un solo a capo non stacca: l'OCR va a capo a metà frase («nata a Eboli (SA) il↵24.07.1976»); una riga vuota sì.
-RE_STACCO_NASCITA = re.compile(r"\d|[;!?]|\n[ \t]*\n|[^\W\d_]{3}\.\s")
+# un a capo stacca, salvo quando la riga dopo continua la frase (minuscola o parentesi) o comincia con la data:
+# «nata a Ravenna↵(RA) il …», «nato a Roma↵il …», «nata a Eboli (SA) il↵24.07.1976» come li spezza la scansione
+# («nat0» è la «o» letta come zero)
+RE_STACCO_NASCITA = re.compile(r"\d|[;!?]|\n(?![ \t]*(?:[(a-zà-ù]|\Z))|[^\W\d_]{3}\.\s")
 
 
 _C_OCR = "[0-9OolI]"
@@ -268,6 +270,9 @@ def nascita_prima(testo: str, inizio: int) -> bool:
     if ultima is None or inizio - ultima.end() > 60:
         return False
     stacco = testo[ultima.end():inizio]
+    if re.search(r"\n|[01]", stacco):  # la scansione: «nato a↵Milano (MI) il …», «(PT) l1 26/12/1964», «a R0vig0 (RO)»
+        stacco = re.sub(r"(?<=[^\W\d_])[01]|[01](?=[^\W\d_])", "o", stacco)  # 0 e 1 attaccati a lettere: sono lettere
+        stacco = re.sub(r"(?<![\w])(a|in|il|di|da|del|presso)[ \t]*\r?\n", r"\1 ", stacco, flags=re.I)
     return not RE_STACCO_NASCITA.search(stacco) and stacco.count(")") <= stacco.count("(")
 
 

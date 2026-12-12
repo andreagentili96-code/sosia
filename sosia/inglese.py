@@ -142,20 +142,22 @@ RE_VIN = re.compile(r"(?<![A-Z0-9])(?=[A-HJ-NPR-Z0-9]*\d)(?=[A-HJ-NPR-Z0-9]*[A-H
 RE_UK_REG = re.compile(r"(?<![A-Z0-9])[A-Z]{2}\d{2}\s?[A-Z]{3}(?![A-Z0-9])")
 RE_TEL_US = re.compile(r"(?<![\w+\-/])(?:\+?1[\s.-]?)?\(?[2-9]\d{2}\)?[\s.-]?[2-9]\d{2}[\s.-]\d{4}(?![\d\-/])|(?<![\w+\-/])\+1\s?[2-9]\d{2}\s?[2-9]\d{2}\s?\d{4}(?![\d\-/])")
 RE_TEL_UK = re.compile(r"(?<![\w+])(?<!\d[ \t])(?:\+44[ \t]?\(?0?\)?[ \t]?|0)\d(?:[ \t]?\d){8,10}(?![\d]|[ \t]\d)")
-RE_ZIP_STATO = re.compile(r"(?<![\w])(?P<citta>[" + _UP + r"][\w'.-]+(?:[ \t][" + _UP + r"][\w'.-]+){0,2}),?[ \t]+(?P<stato>" +
+# (?<![\w'’-]) nelle espressioni che seguono: una parola con il trattino o l'apostrofo («Rossi-Rossi-…») comincia una
+# volta sola; senza, ogni maiuscola dopo un trattino era un inizio che rileggeva il resto della parola (tempi quadratici)
+RE_ZIP_STATO = re.compile(r"(?<![\w'-])(?P<citta>[" + _UP + r"][\w'.-]+(?:[ \t][" + _UP + r"][\w'.-]+){0,2}),?[ \t]+(?P<stato>" +
                           "|".join(list(E.US_STATES) + sorted(E.US_STATES.values(), key=len, reverse=True)) + r")[ \t]+(?P<zip>\d{5}(?:-\d{4})?)(?![\d-])")
-RE_CITTA_STATO = re.compile(r"(?<![\w])(?P<citta>[" + _UP + r"][\w'.-]+(?:[ \t][" + _UP + r"][\w'.-]+){0,2}),[ \t]+(?P<stato>" +
+RE_CITTA_STATO = re.compile(r"(?<![\w'-])(?P<citta>[" + _UP + r"][\w'.-]+(?:[ \t][" + _UP + r"][\w'.-]+){0,2}),[ \t]+(?P<stato>" +
                             "|".join([s for s in E.US_STATES if s not in ("MD", "PA", "DO")] + sorted(E.US_STATES.values(), key=len, reverse=True)) + r")(?![\w])(?![ \t]+\d{5})(?=[ \t]*(?:[,.;:)]|\n|$))")
 RE_ZIP_CTX = re.compile(r"(?i:\bzip(?:\s+code)?|zip\+4)\s*:?\s*(?P<zip>\d{5}(?:-\d{4})?)(?![\d-])")
 RE_POSTCODE = re.compile(r"(?<![A-Z0-9])(?:GIR\s?0AA|[A-PR-UWYZ][A-HK-Y]?\d[A-Z\d]?\s?\d[ABD-HJLNP-UW-Z]{2})(?![A-Z0-9])")
-RE_CITTA_POSTCODE = re.compile(r"(?P<citta>[" + _UP + r"][\w'.-]+(?:[ \t][" + _UP + r"a-z][\w'.-]+){0,2})[ \t]*,?[ \t]*(?:\n[ \t]*)?" +
+RE_CITTA_POSTCODE = re.compile(r"(?P<citta>[" + _UP + r"][\w'.-]{1,60}(?:[ \t][" + _UP + r"a-z][\w'.-]+){0,2})[ \t]*(?:,[ \t]*)?(?:\n[ \t]*)?" +
                                r"(?P<pc>(?:[A-PR-UWYZ][A-HK-Y]?\d[A-Z\d]?\s?\d[ABD-HJLNP-UW-Z]{2}))(?![A-Z0-9])")
 _SUFFISSI = "|".join(sorted(map(re.escape, E.STREET_SUFFIXES), key=len, reverse=True))
 RE_VIA_EN = re.compile(
     r"(?<![\w])(?P<num>\d{1,6}[A-Za-z]?(?:-\d{1,4})?)[ \t]+(?:(?P<dir>N|S|E|W|NE|NW|SE|SW|North|South|East|West)\.?[ \t]+)?"
     r"(?P<via>(?:(?:[" + _UP + r"0-9][\w'.-]*|de|del|la|of|y|on|upon)[ \t]+){0,3}?[" + _UP + r"][\w'.-]*)(?:[ \t]+|[ \t]*\n[ \t]*)(?P<suf>" + _SUFFISSI + r"|Mall|Gate)\.?(?![\w])")
 RE_VIA_EN_SENZA_NUM = re.compile(
-    r"(?<![\w])(?P<via>[" + _UP + r"][\w'.-]+(?:[ \t][" + _UP + r"][\w'.-]+){0,2})[ \t]+(?P<suf>Street|Road|Avenue|Lane|Drive|Close|Crescent|Gardens|Grove|Terrace|Way|Place|Square|Mews|Boulevard)(?![\w])")
+    r"(?<![\w'-])(?P<via>[" + _UP + r"][\w'.-]+(?:[ \t][" + _UP + r"][\w'.-]+){0,2})[ \t]+(?P<suf>Street|Road|Avenue|Lane|Drive|Close|Crescent|Gardens|Grove|Terrace|Way|Place|Square|Mews|Boulevard)(?![\w])")
 RE_CITTA_EN_CTX = re.compile(r"(?i:\b(?:born\s+in|resident\s+(?:of|in)|residing\s+(?:at|in)|lives\s+in|living\s+in|moved\s+to|"
                              r"relocated\s+to|located\s+in|situated\s+in|town\s+of|city\s+of|village\s+of|county\s+of|hometown))\s+"
                              r"(?P<citta>[" + _UP + r"][\w'.-]+(?:[ \t][" + _UP + r"][\w'.-]+){0,2})")
@@ -309,16 +311,16 @@ def luoghi_da_dizionario(testo: str) -> list[Span]:
     return out
 
 
-RE_POSTCODE_DOPO = re.compile(r"[ \t]*,?[ \t]*(?:[A-PR-UWYZ][A-HK-Y]?\d[A-Z\d]?\s?\d[ABD-HJLNP-UW-Z]{2})(?![A-Z0-9])")
+RE_POSTCODE_DOPO = re.compile(r"[ \t]*(?:,[ \t]*)?(?:[A-PR-UWYZ][A-HK-Y]?\d[A-Z\d]?\s?\d[ABD-HJLNP-UW-Z]{2})(?![A-Z0-9])")
 RE_CONTESTO_GB = re.compile(r"(?i)(?:\b(?:in|at|near|from|of|outside|village\s+of|parish\s+of|hamlet\s+of|lives\s+in|born\s+in)\s+|,\s*)$")
-RE_CASA_UK = re.compile(r"(?<![\w])(?P<via>(?:The[ \t]+)?(?:Old|[A-Z][\w'’-]+)(?:[ \t][A-Z][\w'’-]+)?)[ \t]+"
+RE_CASA_UK = re.compile(r"(?<![\w'’-])(?P<via>(?:The[ \t]+)?(?:Old|[A-Z][\w'’-]+)(?:[ \t][A-Z][\w'’-]+)?)[ \t]+"
                         r"(?P<suf>Cottage|Cottages|Farm|Farmhouse|Barn|Rectory|Vicarage|Manse|Croft|Steading|Bungalow|Ranch|Forge|Smithy)"
                         r"(?![\w])(?=[ \t]*,|[ \t]*\n)")
 RE_VIA_GB_RIGA = re.compile(r"(?m)(?:^|(?<=, )|(?<=: ))[ \t]*(?P<via>[A-Z][\w'’-]+(?:[ \t](?:[A-Z][\w'’-]+|y|yr|an|na|of|on|le))*)"
                             r"(?=,[ \t]*[A-Z][\w'’ -]{2,40}?(?:,[ \t]*[A-Z][\w'’ -]{2,30}?)?[ \t]+[A-PR-UWYZ][A-HK-Y]?\d[A-Z\d]?\s?\d[ABD-HJLNP-UW-Z]{2}(?![A-Z0-9]))")
-RE_CONTEA_US = re.compile(r"(?<![\w])(?P<n>[A-Z][\w'’-]+(?:[ \t][A-Z][\w'’-]+){0,2})(?=[ \t]+(?:County|Parish|Township|Reservation|Chapter|District)\b)")
+RE_CONTEA_US = re.compile(r"(?<![\w'’-])(?P<n>[A-Z][\w'’-]+(?:[ \t][A-Z][\w'’-]+){0,2})(?=[ \t]+(?:County|Parish|Township|Reservation|Chapter|District)\b)")
 TITOLI_NORM = {"mr", "mrs", "ms", "miss", "dr", "prof", "rev", "sir", "dame", "lady", "lord", "cllr", "capt"}
-RE_RIGA_CASA = re.compile(r"(?m)^[ \t]*(?P<via>(?:The[ \t]+)?[A-Z][\w'’-]+(?:[ \t](?:y|yr|an|na|[A-Z][\w'’-]+)){0,3})[ \t]*,?[ \t]*\n"
+RE_RIGA_CASA = re.compile(r"(?m)^[ \t]*(?P<via>(?:The[ \t]+)?[A-Z][\w'’-]+(?:[ \t](?:y|yr|an|na|[A-Z][\w'’-]+)){0,3})[ \t]*(?:,[ \t]*)?\n"
                           r"(?=(?:[^\n]*\n)?[^\n]*[A-PR-UWYZ][A-HK-Y]?\d[A-Z\d]?\s?\d[ABD-HJLNP-UW-Z]{2}[ \t]*$)")
 RE_RURALE_US = re.compile(r"(?<![\w])(?:(?:\d{1,5}\s+)?(?P<via>(?:RR|R\.R\.|Rural\s+Route|HC|Star\s+Route|PO\s+Box|P\.O\.\s+Box|"
                           r"County\s+Road|Co\.\s+Rd\.?|CR|FM|RM|Hwy|Highway|State\s+Highway|Navajo\s+Route|BIA\s+Route|Road)\s+[A-Z]?-?\d{1,5}[A-Z]?(?:-\d{1,3})?)"
@@ -424,7 +426,7 @@ RE_INDIZIO = re.compile(r"(?i:\b(?:dear|hi|hello|attn|attention|patient|claimant
                         r"dispatcher|paramedic|doctor|dentist|pharmacist|psychologist|psychiatrist|social\s+worker|"
                         r"case\s+manager|interpreter|translator|named|called|aka|a\.k\.a\.|known\s+as|nicknamed|goes\s+by))"
                         r"\b[\s:,]+(?:" + TITOLI + r"\s+)?")
-RE_ETICHETTA = re.compile(r"(?im)(?:^|(?<=  )|(?<=\t))[ \t]*(?:full\s+name|name|patient(?:\s+name)?|first\s+name|forename\(?s?\)?|given\s+name|middle(?:\s+name)?|"
+RE_ETICHETTA = re.compile(r"(?im)(?:^|(?<=  )|(?<=\t))(?<![ \t][ \t][ \t])[ \t]*(?:full\s+name|name|patient(?:\s+name)?|first\s+name|forename\(?s?\)?|given\s+name|middle(?:\s+name)?|"
                           r"preferred\s+name(?:\s*/\s*nickname)?|nickname|known\s+as|"
                           r"last\s+name|surname|family\s+name|employee(?:\s+name)?|tenant\(?s?\)?|landlord|applicant|insured|policyholder|"
                           r"claimant|driver|witness|emergency\s+contact|next\s+of\s+kin|account\s+holder|cardholder|borrower|"
@@ -505,7 +507,7 @@ def candidati_persone_en(testo: str) -> list[PersonaCandidata]:
             if len(parole) >= 2 or (parole and (norm(parole[0][2]) in NOMI or norm(parole[0][2]) in COGNOMI)):
                 aggiungi(parole, "label", 0.85)
     # «SMITH, John», «O'CONNOR, Declan Seamus», «Name: Young, Terrence»
-    for m in re.finditer(r"(?<![\w])(?P<c>(?:" + _PARTICELLE + r")?[" + _UP + r"][\w'’-]+),[ \t]+(?=[" + _UP + r"])", testo):
+    for m in re.finditer(r"(?<![\w'’-])(?P<c>(?:" + _PARTICELLE + r")?[" + _UP + r"][\w'’-]+),[ \t]+(?=[" + _UP + r"])", testo):
         nomi = leggi_parole_en(testo, m.end(), 3)
         if not nomi or _comune(m.group("c")):
             continue

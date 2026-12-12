@@ -73,7 +73,11 @@ RE_FORMA_DOPO = re.compile(r"(?:[ \t]+(?:[" + dati.LETTERE_MAIUSCOLE + r"][\w&'�
                            r"[ \t]*(?i:" + dati.FORME_SOCIETARIE + r")(?![\w])")
 RE_TITOLO = re.compile(r"(?<![\w.])" + dati.TITOLI + r"\s+")  # «explanation. The»: «on.» non è un titolo
 RE_INDIZIO = re.compile(r"(?<![\w])" + dati.INDIZI_PERSONA + r"[\s:,]+(?:" + dati.TITOLI + r"\s+)?", re.I)
-RE_ETICHETTA = re.compile(r"(?:^|(?<=\n)|(?<=\|)|(?<=\t)|(?<=  ))[ \t]*" + dati.ETICHETTE_PERSONA + r"[ \t]*[:\t][ \t]*", re.I | re.M)
+# (?<![ \t]{3}): dentro una lunga fila di spazi o di TAB (righe di foglio con migliaia di celle vuote, PDF impaginati)
+# ogni posizione era un inizio possibile che rileggeva tutta la fila: tempi quadratici (10.000 TAB, 24 secondi). Le
+# stesse etichette si trovano partendo dall'inizio della fila.
+RE_ETICHETTA = re.compile(r"(?:^|(?<=\n)|(?<=\|)|(?<=\t)|(?<=  ))(?<![ \t][ \t][ \t])[ \t]*" + dati.ETICHETTE_PERSONA
+                          + r"[ \t]*[:\t][ \t]*", re.I | re.M)
 
 
 def _riga_maiuscola(testo: str, i: int) -> bool:
@@ -635,14 +639,24 @@ def ruoli(parole: list, genere: str | None = None) -> list[tuple]:
 
 
 # ------------------------------------------------------------------ schemi
-RE_EMAIL = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+'-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}(?![\w-])")
+# (?<![…%']): dopo un apostrofo o un «%» la parte prima della chiocciola sarebbe cominciata prima (sono fra i suoi
+# caratteri); senza, in una lunga fila di «l'l'l'…» ogni apostrofo era un inizio che rileggeva tutta la fila
+RE_EMAIL = re.compile(r"(?<![\w.+%'-])[A-Za-z0-9._%+'-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}(?![\w-])")
 # Indirizzi rovinati dalla scansione o dall'a capo: spazi attorno alla chiocciola o al punto del dominio, «(at)», una
 # virgola al posto del punto, la parte prima della chiocciola spezzata da «-» e a capo.
 _LOCALE = r"[A-Za-z0-9._%+'-]+"
 RE_EMAIL_ROTTA = re.compile(
-    r"(?<![\w.+-])" + _LOCALE + r"(?:-\n" + _LOCALE + r"|,(?=[A-Za-z])" + _LOCALE + r")*"
+    r"(?<![\w.+%'-])" + _LOCALE + r"(?:-\n" + _LOCALE + r"|,(?=[A-Za-z])" + _LOCALE + r")*"
     r"(?:[ \t]*\n?[ \t]*@[ \t]*\n?[ \t]*|[ \t]?[(\[][ \t]?at[ \t]?[)\]][ \t]?)"
     r"(?:[A-Za-z0-9-]+(?:\.|[ \t]\.[ \t]?|\.[ \t](?=(?:it|com|org|net|eu|gov|edu|info|legal|pro)(?![\w.-]))))+[A-Za-z]{2,24}(?![\w-])")
+# uno spazio o un a capo della scansione dentro il dominio («@esempio-p osta.it»): vale solo se finisce con un dominio
+# di primo livello noto, e allora l'indirizzo intero resta vero senza questo
+RE_EMAIL_DOMINIO_SPEZZATO = re.compile(
+    r"(?<![\w.+%'-])" + _LOCALE + r"@(?:[A-Za-z0-9-]+\.)*[A-Za-z0-9-]+[ \t]?\n?[ \t]?(?<=[^@][ \t\n])[A-Za-z0-9-]+"
+    r"(?:\.[A-Za-z0-9-]+)*\.(?:it|lt|com|org|net|eu|gov|edu|info|legal|pro)(?![\w-])")  # «lt»: «it» letto male
+# il pezzo «nome.cognome » subito prima di un indirizzo spezzato dalla scansione (non «www.sito.it info@…»)
+RE_PEZZO_LOCALE = re.compile(r"(?<![\w.@/:-])[A-Za-z0-9]+(?:[._][A-Za-z0-9]+)+(?<!\.it)(?<!\.com)(?<!\.org)(?<!\.net)"
+                             r"(?<!\.eu)(?<!\.gov)(?<!\.info)(?:[ \t]|\r?\n)$")
 RE_URL = re.compile(r"\bhttps?://[^\s<>\"')\]]+", re.I)
 RE_IBAN = re.compile(r"(?<![A-Z0-9])[A-Z]{2}[ ]?\d{2}(?:[ \-]?[A-Z0-9]){11,32}")
 RE_IBAN_MINUSCOLO = re.compile(r"(?<![A-Za-z0-9])[a-z]{2}[ ]?\d{2}(?:[ \-]?[a-z0-9]){11,32}")
@@ -687,6 +701,10 @@ RE_PIVA_CTX = re.compile(r"(?:p\.?\s?i\.?v\.?a\.?|partita\s+i\.?v\.?a\.?|c\.?f\.
 RE_CARTA = re.compile(r"(?<![\d\w])[3-6]\d{3}(?:[ \-_]?\d){9,15}(?!\d)")
 RE_TEL_INT = re.compile(r"(?<![\w+])(?:\+|00)\s?39[\s.\-/]?\(?(?:3\d{2}|0\d{1,3})\)?(?:[\s.\-/]?\d){5,8}(?!\d)")
 RE_TEL_NAZ = re.compile(r"(?<![\w+/.,\-])(?<!\d[ ])(?:3[1-9]\d|0\d{1,3})(?:[ \t]?/[ \t]?|[\s.\-/])?\d(?:[\s.\-/]?\d){5,7}(?!\d|[.,\-]\d|[ ]\d{3,})")
+# una cella intera di un CSV con la virgola («Camilla,Olivieri,361 9960308,76165.29»): RE_TEL_NAZ non parte dopo una
+# virgola e non finisce prima di «,7» (sarebbero decimali); qui la virgola segue una cella che non è un numero
+RE_TEL_CELLA_CSV = re.compile(r"(?:(?<=^)|(?<=,))[ \t]*\"?(?P<v>(?:\+39[ .]?)?(?:3[1-9]\d|0\d{1,3})"
+                              r"[ .\-/]?\d(?:[ .\-]?\d){5,7})[ \t]*(?=\"?,|\"?[ \t]*\r?$)", re.M)
 RE_TEL_VERDE = re.compile(r"(?<![\w+/.,\-])(?:800|803|199|840|848|892|895|899)(?:[ .]?|[ \t]?/[ \t]?)\d{3}[ .]?\d{3,4}(?![\d])")
 RE_TEL_CTX = re.compile(r"(?:tel(?:efono)?|cell(?:ulare)?|fax|mob(?:ile)?|whatsapp|recapito)\.?\s*(?:n\.?|:)?\s*(?P<v>\+?\d(?:[ .\-/]?\d){5,15})(?![\d])", re.I)
 RE_IP = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]|\.\d)")
@@ -719,6 +737,7 @@ RE_CIVICO = re.compile(r"(?P<sep>,?\s*(?:n\.\s?|n°\s?|nr\.?\s?|civ\.?\s?)?)(?P<
 RE_CAP_CITTA = re.compile(rf"(?<![\w\-/])(?P<cap>\d{{5}})[ \t]*[-–]?[ \t]*(?P<citta>[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|di|del|sul|sull['’]|in|de['’]|de)){{0,3}})(?:[ \t]*\((?P<prov>[A-Z]{{2}})\))?")
 _LUOGO = (rf"[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|di|del|della|dei|delle|d['’]\w+|in|sul|sull['’]\w+|al|alla|de['’]|de|"
           rf"sopra|sotto|IN|DI|DEL|DELLA|SUL|AL)){{0,4}}")
+_LUOGO_CORTO = _LUOGO.replace(r"[\w'’]+", r"[\w'’]{1,60}", 1)  # per le ricerche su tutto il testo (vedi RE_CITTA_SIGLA)
 _PARTICELLE_LUOGO = {"di", "del", "della", "dei", "delle", "in", "sul", "al", "alla", "de", "sopra", "sotto"}
 RE_CITTA_CTX = re.compile(rf"(?<![\w])(?i:nat[oa]\s+a|nat[oa]\s+il\s+[\w./ ]{{4,22}}?\s+a|residente\s+(?:a|in)|domiciliat[oa]\s+(?:a|in)|"
                           rf"con\s+sede\s+(?:legale\s+)?(?:a|in)|sit[oa]\s+in|abitante\s+a|vive\s+a|trasferit[oa]\s+a|comune\s+di|"
@@ -734,10 +753,12 @@ RE_CONTO_CTX = re.compile(r"(?<![\w])(?:(?i:c/c|c\.c\.|conto[ \t]+corrente|conto
                           r"[ \t]*(?:(?i:n\.|n°|nr\.?|num\.|numero)[ \t]*)?:?[ \t]*(?P<v>\d[\d/.\-]*\d)(?![\w/\-]|[.,]\d)")
 RE_CAP_ETICHETTA = re.compile(r"(?i:\bc\.?a\.?p\.?)\s*(?:[:.]|(?i:è|e'))?\s*(?P<v>\d{5})(?!\d)")
 RE_CARTA_MASCHERATA = re.compile(r"(?<![\d*])\d{4}[ -]?[\d*]{4}[ -]?[\d*]{4}[ -]?[\d*]{3,4}(?![\d*])")
-RE_CITTA_SIGLA = re.compile(rf"(?P<citta>[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|de['’](?=[ \t]))){{0,3}})[ \t]*\((?P<prov>[A-Z]{{2}})\)")
+# {1,60}: in una parola lunghissima senza spazi (un blocco base64 di un allegato, un JSON compresso) ogni maiuscola era
+# un inizio che rileggeva tutto il resto della parola: tempi quadratici. Nessun nome di luogo è così lungo.
+RE_CITTA_SIGLA = re.compile(rf"(?P<citta>[{_UP}][\w'’]{{1,60}}(?:[ \t](?:[{_UP}][\w'’]+|de['’](?=[ \t]))){{0,3}})[ \t]*\((?P<prov>[A-Z]{{2}})\)")
 RE_CITTA_DATA = re.compile(rf"^[ \t]*(?P<citta>[{_UP}][\w'’]+(?:[ \t][{_UP}][\w'’]+){{0,2}}),[ \t]*(?:l[ìi][ \t]+)?(?:\d{{1,2}}[ \t]+[a-z]+[ \t]+\d{{4}}|\d{{1,2}}[/.]\d{{1,2}}[/.]\d{{2,4}})", re.M)
 RE_CITTA_ETICHETTA = re.compile(rf"(?i:luogo\s+di\s+nascita|comune\s+di\s+(?:nascita|residenza)|citt[aà]\s+di\s+(?:nascita|residenza)|residenza|domicilio|citt[aà]|comune|localit[aà]|sede|residente|ubicazione(?:\s+del\s+rischio)?)[ \t]*:[ \t]*(?P<citta>{_LUOGO})")
-RE_CITTA_PRIMA_VIA = re.compile(rf"(?P<citta>{_LUOGO})[ \t]*,[ \t]*(?=(?i:via|viale|piazza|piazzale|corso|largo|vicolo|strada|localit[aà]|loc\.|frazione|fraz\.|quartiere)\b)")
+RE_CITTA_PRIMA_VIA = re.compile(rf"(?P<citta>{_LUOGO_CORTO})[ \t]*,[ \t]*(?=(?i:via|viale|piazza|piazzale|corso|largo|vicolo|strada|localit[aà]|loc\.|frazione|fraz\.|quartiere)\b)")
 
 
 # Uffici giudiziari ed enti pubblici: il nome dell'ufficio non è un dato personale e resta com'è; la città dopo il
@@ -954,7 +975,7 @@ RE_N_REGISTRO = re.compile(rf"(?i:(?<![\w])(?:n\.|n°|nr\.))[ \t]*(?P<n>{_NUM_AT
 RE_CIVICO_DOPO_VIA = re.compile(
     r"(?<![\w.])(?i:via|viale|v\.le|piazza|p\.zza|p\.za|piazzale|piazzetta|corso|c\.so|largo|vicolo|vico|contrada|"
     r"c\.da|localit[aà]|loc\.|traversa|salita|lungomare|strada)[ \t]+(?:[a-zà-ù'’.]{1,6}[ \t]+){0,2}"  # «della», «S.»
-    rf"[{_UP}0-9][\w'’.]*(?:[ \t]+[\w'’.]+){{0,4}}[ \t]*,?[ \t]*(?:(?i:n\.|n°|nr\.?|civ\.?)[ \t]*)?$")  # non «in via definitiva»
+    rf"[{_UP}0-9][\w'’.]*(?:[ \t]+[\w'’.]+){{0,4}}[ \t]*(?:,[ \t]*)?(?:(?i:n\.|n°|nr\.?|civ\.?)[ \t]*)?$")  # non «in via definitiva»
 
 
 def numeri_atti(testo: str) -> list[tuple[int, int]]:
@@ -1005,11 +1026,23 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
     if not solo_ritorno:
         for m in RE_URL.finditer(testo):
             add(Span(m.start(), m.end(), "URL", m.group(0)))
+        def email(m, rotta):
+            # «abdel.capass o35@esempio.it»: la scansione ha messo uno spazio nella parte prima della chiocciola; il
+            # pezzo prima (nome.cognome, senza dominio) è dell'indirizzo
+            a, w = m.start(), m.group(0)
+            if "@" in w and w.index("@") <= 16 and "." not in w.split("@")[0]:
+                p = RE_PEZZO_LOCALE.search(testo, max(0, a - 64), a)
+                if p:
+                    a, rotta = p.start(), True
+            add(Span(a, m.end(), "EMAIL", testo[a:m.end()], 0.9 if rotta else 1.0, {"rotta": True} if rotta else {}))
         for m in RE_EMAIL.finditer(testo):
-            add(Span(m.start(), m.end(), "EMAIL", m.group(0)))
+            email(m, False)
+        if "@" in testo:
+            for m in RE_EMAIL_DOMINIO_SPEZZATO.finditer(testo):  # «nome@esempio-p osta.it», «nome@esempi↵o-posta.it»
+                email(m, True)
         for m in RE_EMAIL_ROTTA.finditer(testo):  # «nome.cognome @pec.it», «nome.cognome@\npec.it»: nel dubbio si sostituisce
             if not RE_EMAIL.fullmatch(m.group(0)):
-                add(Span(m.start(), m.end(), "EMAIL", m.group(0), 0.9, {"rotta": True}))
+                email(m, True)
         spans.extend(uffici(testo))
     for m in list(RE_IBAN.finditer(testo)) + list(RE_IBAN_MINUSCOLO.finditer(testo)):
         grezzo = m.group(0)
@@ -1072,6 +1105,13 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             c = _cifre(m.group(0))
             if 8 <= len(c) <= 13:
                 add(Span(m.start(), m.end(), "TELEFONO", m.group(0), 0.9))
+    if "," in testo:
+        for m in RE_TEL_CELLA_CSV.finditer(testo):
+            c = _cifre(m.group("v"))
+            prima = testo[testo.rfind("\n", 0, m.start()) + 1:m.start()].rsplit(",", 2)
+            # la cella prima non è un numero puro: «1234,333 1234567» sarebbe un importo con i decimali
+            if 9 <= len(c) <= 12 and not (len(prima) > 1 and re.fullmatch(r"[ \t\"]*[\d .]*\d[ \t\"]*", prima[-2])):
+                add(Span(m.start("v"), m.end("v"), "TELEFONO", m.group("v"), 0.9))
     for m in RE_TEL_VERDE.finditer(testo):
         add(Span(m.start(), m.end(), "TELEFONO", m.group(0), 0.85))
     for m in RE_TEL_CTX.finditer(testo):
@@ -1189,7 +1229,7 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
 RE_TOKEN_CODICE = re.compile(r"(?<![\w.,/\-])(?=[A-Za-z0-9\-/]*\d)[A-Za-z0-9]+(?:[\-/][A-Za-z0-9]+){0,6}(?![\w/\-]|[.,]\d)")
 RE_GRUPPI_4 = re.compile(r"(?<![\w])\d{4}(?:[ ]\d{4}){2,5}(?![\w])")
 RE_NUMERO_DOPO_ETICHETTA = re.compile(r"(?i:(?<![\w])(?:n\.|n°|nr\.|no\.|num\.|#|rep\.|racc\.|cron\.|mat\.?|pos\.)|\bnumber\b|\bnumero\b|\bmatricola(?:\s+[a-zà-ù]+)?|\buser\s+id|\bid)"
-                                      r"[ \t]*:?[ \t]*(?P<v>(?:[A-Z]{1,4}[ ](?=\d{4}/\d))?(?:\d{1,3}(?:\.\d{3})+|\d{2,8}(?:[ ]\d{2,8}){1,4}|\d{3,12}(?:/\d{2,4})?))(?![\w]|[.,]\d)")
+                                      r"[ \t]*(?::[ \t]*)?(?P<v>(?:[A-Z]{1,4}[ ](?=\d{4}/\d))?(?:\d{1,3}(?:\.\d{3})+|\d{2,8}(?:[ ]\d{2,8}){1,4}|\d{3,12}(?:/\d{2,4})?))(?![\w]|[.,]\d)")
 RE_NORMATIVA_EN = re.compile(r"(?i)(?:section|sec\.|§|u\.?s\.?c\.?|c\.?f\.?r\.?|act|chapter|rule|title|artt?\.|articol[oi]|comma|c\.c\.|c\.p\.c?\.|"
                              r"delibera(?:zione)?|determina|direttiva)\s*(?:n\.?\s*|no\.?\s*)?$")
 RE_ANNI = re.compile(r"(?:19|20)\d\d[\-/](?:(?:19|20)?\d\d)")
@@ -1226,7 +1266,7 @@ def _codice_plausibile(v: str) -> bool:
 RE_NORMATIVA_CON_DATA = re.compile(
     r"(?i)(?<![\w])(?:legge|l\.|d\.?\s?lgs|decreto[\s-]+legislativo|decreto[\s-]+legge|d\.?\s?l\.|d\.?\s?p\.?\s?r|"
     r"d\.?\s?p\.?\s?c\.?\s?m|d\.?\s?m\.|r\.?\s?d\.|regolamento(?:\s+\(?ue\)?)?|direttiva(?:\s+\(?ue\)?)?|circolare)\.?\s+"
-    r"(?:del\s+)?(?:\d{1,2}°?\s+[a-zà-ù]+\.?\s+\d{4}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*,?\s*(?:n\.|n°|nr\.?|numero)?\s*$")
+    r"(?:del\s+)?(?:\d{1,2}°?\s+[a-zà-ù]+\.?\s+\d{4}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*(?:,\s*)?(?:n\.|n°|nr\.?|numero)?\s*$")
 
 
 def _dopo_normativa(testo: str, inizio: int) -> bool:
@@ -1317,7 +1357,7 @@ def luoghi_it(testo: str) -> list[Span]:
                             and not RE_SIGLA_DOPO.match(testo, a + len(cand))):
                         continue  # «DEBITI DEI SOCI»: una parola comune è una località solo con «nato a», «frazione», il CAP…
                 out.append(Span(a, a + len(cand), "CITTA", cand, 0.75))
-                cap = re.match(r"[ \t]*,?[ \t]*\(?(\d{5})(?![\d/.,]\d|\d)", testo[a + len(cand):])  # «Treviso 31100», «Carpi (41012)»
+                cap = re.match(r"[ \t]*(?:,[ \t]*)?\(?(\d{5})(?![\d/.,]\d|\d)", testo[a + len(cand):])  # «Treviso 31100», «Carpi (41012)»
                 if cap:
                     x = a + len(cand) + cap.start(1)
                     out.append(Span(x, x + 5, "CAP", cap.group(1), 0.85))
@@ -1412,6 +1452,9 @@ def trova_indirizzi(testo: str) -> list[Span]:
                 and (norm(parole[0][2]) in NOMI or RE_PARTICELLA_PRIMA.search(testo[max(0, m.start() - 8):m.start()])
                      or RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()]))):
             continue  # «l'Avv. Casale Mattia», «Casale Ester», «Avv. Della Corte Ugo»: un cognome, non una via senza civico
+        if (not (civico_dopo and civico_dopo.group("civ")) and norm(pref) in COGNOMI and len(parole) <= 3
+                and all(norm(p[2]) in NOMI for p in parole)):
+            continue  # «CASALE ROSARIA ha depositato», «Riva Marco»: cognome e nome, non un casale o una riva
         nome_ini, nome_fine = parole[0][0], parole[-1][1]
         fine = nome_fine
         civ = RE_CIVICO.match(testo, nome_fine)

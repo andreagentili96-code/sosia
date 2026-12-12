@@ -176,3 +176,155 @@ def celle_nascita(testo: str) -> set:
 def celle_ferme_ritorno(testo: str) -> tuple[list, list]:
     """Come celle_ferme, solo per i testi tabellari (al ritorno i riferimenti fuori dalle tabelle non servono)."""
     return celle_ferme(testo) if tabellare(testo) else ([], [])
+
+
+# ------------------------------------------------------------------ persone e date di nascita in tabelle e JSON scritti come testo
+# Un foglio passato come testo (celle unite da TAB), una tabella Markdown, un CSV o un JSON incollati in un documento:
+# «Lucia | Bortolami» sotto «Nome | Cognome», o «"nome": "Lucia", "cognome": "Bortolami"», non hanno il contesto
+# della prosa («il sig.», «nata a») e restavano veri. Le intestazioni e le chiavi lo danno, come fa già il formato
+# xlsx con le colonne. Per non scambiare per persone i nomi di prodotti o di voci («Nome | Prezzo»), una riga conta
+# solo se ha il nome e il cognome, o un nome accanto a un altro dato personale (codice fiscale, IBAN, email,
+# telefono, nascita, indirizzo).
+_INDIZIO_PERSONE = re.compile(r"(?i)nome|cognome|nominativ|surname|first.?name|last.?name|full.?name|nascita|birth|\bdob\b")
+_CHIAVE_JSON = re.compile(r'"(?P<k>[^"\n]{1,40})"[ \t]*:[ \t]*"(?P<v>[^"\\\n]{1,80})"')
+_GRAFFA = re.compile(r"[{}]")
+_RUOLO_CHIAVE = {
+    "nome": "nome", "first_name": "nome", "firstname": "nome", "given_name": "nome", "nome_di_battesimo": "nome",
+    "name": "nome?",
+    "cognome": "cognome", "last_name": "cognome", "lastname": "cognome", "surname": "cognome", "family_name": "cognome",
+    "nominativo": "nominativo", "nome_cognome": "nominativo", "nome_e_cognome": "nominativo", "cognome_nome": "nominativo",
+    "cognome_e_nome": "nominativo", "full_name": "nominativo", "fullname": "nominativo", "nome_completo": "nominativo",
+    "sesso": "sesso", "genere": "sesso", "sex": "sesso", "gender": "sesso",
+    "citta": "citta", "comune": "citta", "city": "citta", "residenza": "citta", "luogo_di_nascita": "citta",
+    "luogo_nascita": "citta", "comune_di_nascita": "citta", "comune_nascita": "citta",
+}
+_NASCITA = re.compile(r"(?:^|_)(?:data_(?:di_)?nascita|nascita|nat[oa]_il|dob|birth_?date|date_of_birth|birthday)$")
+_PERSONALE = re.compile(r"(?:^|_)(?:cf|c_f|codice_fiscale|cod_fisc|codicefiscale|fiscal_code|tax_code|iban|e_?mail|mail|pec|"
+                        r"telefono|tel|cellulare|cell|phone|mobile|indirizzo|address|domicilio)$")
+
+
+def _chiave(k: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", R.norm(k).strip()).strip("_")
+
+
+def _ruolo(k: str) -> str | None:
+    c = _chiave(k)
+    if c in _RUOLO_CHIAVE:
+        return _RUOLO_CHIAVE[c]
+    if _NASCITA.search(c):
+        return "nascita"
+    if _PERSONALE.search(c):
+        return "personale"
+    return None
+
+
+def _da_tenere(ruoli: dict) -> dict | None:
+    """Le colonne (o chiavi) di una persona, se il gruppo lo merita: nome e cognome, o un nome con un dato personale."""
+    tipi = set(ruoli.values())
+    personale = bool(tipi & {"personale", "nascita"})
+    nome = "nome" in tipi or "nominativo" in tipi or ("nome?" in tipi and "cognome" in tipi)
+    if not ((nome and ("cognome" in tipi or personale)) or ("cognome" in tipi and personale)):
+        return None
+    return {k: ("nome" if r == "nome?" else r) for k, r in ruoli.items()
+            if r in ("nome", "nome?", "cognome", "nominativo", "sesso", "citta")}
+
+
+def _json(testo: str, righe: list, nascite: list):
+    gruppo: dict = {}
+    fine = 0
+
+    def chiudi():
+        col = _da_tenere({k: r for k, (r, _) in gruppo.items()})
+        if col is not None:
+            righe.append((col, {k: v for k, (_, v) in gruppo.items()}))
+    for m in _CHIAVE_JSON.finditer(testo):
+        if gruppo and _GRAFFA.search(testo, fine, m.start()):  # un altro oggetto
+            chiudi()
+            gruppo = {}
+        fine = m.end()
+        r = _ruolo(m.group("k"))
+        if r == "nascita":
+            nascite.append(m.group("v"))
+        if r is not None:
+            gruppo[m.group("k")] = (r, m.group("v"))
+    if gruppo:
+        chiudi()
+
+
+def _separatore(riga: str) -> str | None:
+    if "\t" in riga:
+        return "\t"
+    if riga.lstrip().startswith("|") and riga.count("|") >= 3:
+        return "|"
+    for sep in (";", ","):
+        if riga.count(sep) >= 2:
+            return sep
+    return None
+
+
+def _celle(riga: str, sep: str) -> list:
+    celle = riga.split(sep)
+    if sep == "|":  # «| a | b |»: i pezzi vuoti prima e dopo i bordi non sono celle
+        if celle and not celle[0].strip():
+            celle = celle[1:]
+        if celle and not celle[-1].strip():
+            celle = celle[:-1]
+    return [c.strip().strip("*_`#").strip().strip('"') for c in celle]
+
+
+def _tabelle(testo: str, righe: list, nascite: list):
+    from .formati.xlsx import classifica_colonne  # qui: i formati dipendono dalla sessione
+    linee = testo.split("\n")
+    i = 0
+    while i < len(linee):
+        sep = _separatore(linee[i])
+        if sep is None or not _INDIZIO_PERSONE.search(linee[i]) or len(linee[i]) > 4000:
+            i += 1
+            continue
+        intest = _celle(linee[i].rstrip("\r"), sep)
+        col = classifica_colonne(dict(enumerate(intest)))
+        ruoli = {c: t for c, t in col.items() if t in ("nome", "cognome", "nominativo", "sesso", "citta")}
+        for c, h in enumerate(intest):
+            r = _ruolo(h)
+            if c not in ruoli and r in ("nascita", "personale"):
+                ruoli[c] = r
+        col_nascita = [c for c, r in ruoli.items() if r == "nascita"]
+        tenute = _da_tenere(ruoli)
+        i += 1
+        if tenute is None and not col_nascita:
+            continue
+        while i < len(linee):
+            r = linee[i].rstrip("\r")
+            if sep == "|" and re.fullmatch(r"[\s|:\-]+", r):  # riga di separazione del Markdown
+                i += 1
+                continue
+            if sep not in r or not r.strip():
+                break
+            celle = _celle(r, sep)
+            unite = 0  # riga del Markdown spezzata dalla scansione: senza la «|» finale continua nella riga dopo
+            while (sep == "|" and unite < 3 and len(celle) < len(intest) - 1 and not r.rstrip().endswith("|")
+                   and i + 1 < len(linee) and linee[i + 1].strip()):
+                i += 1
+                unite += 1
+                r = r.rstrip() + " " + linee[i].rstrip("\r").lstrip()
+                celle = _celle(r, sep)
+            if len(celle) < len(intest) - (1 if sep == "|" else 0):
+                break
+            if tenute:
+                righe.append((tenute, {c: celle[c] for c in tenute if c < len(celle)}))
+            nascite.extend(celle[c] for c in col_nascita if c < len(celle) and celle[c])
+            i += 1
+
+
+def persone_tabellari(testo: str) -> tuple[list, list]:
+    """([(colonne, riga)], [testi delle celle di nascita]) delle tabelle e dei JSON del testo: colonne {chiave: ruolo}
+    come classifica_colonne del formato xlsx, riga {chiave: testo}. Senza una parola da intestazione di persona (una
+    ricerca sola) non si legge altro."""
+    righe: list = []
+    nascite: list = []
+    if not _INDIZIO_PERSONE.search(testo):
+        return righe, nascite
+    if '":' in testo or '" :' in testo:
+        _json(testo, righe, nascite)
+    _tabelle(testo, righe, nascite)
+    return righe, nascite

@@ -6,6 +6,34 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Unusual characters no longer hide personal data: non-breaking and narrow spaces («Mario Rossi»), zero-width
+  characters and soft hyphens inside words, PDF ligatures («Raﬀaele»), full-width letters and decomposed accents
+  (NFD) are read as the plain text; outside the replacements the text stays byte-for-byte the same. On restore,
+  citations and offices kept on the way out («INPS DI SALERNO») are found the same way, so a city name that
+  later became a fake for another city is no longer changed inside them.
+- A lone surrogate in the text (bad decoding, JSON «\ud83d») stopped pseudonymization and saving the session.
+- Placeholders already written in the text (a pseudonymized text passed again): new placeholders no longer reuse
+  their numbers, so the whole document is no longer swallowed by a single placeholder; their digits are not codes.
+- People and birth dates in tables and JSON passed as text (Markdown, CSV with «;», «,» or TAB, spreadsheet text,
+  `"nome": "…", "cognome": "…"`) stayed real without prose context; rows with a name and a surname (or a name and
+  another personal field) are now registered like spreadsheet columns, and dates under a birth-date header or key
+  are birth dates. Phone numbers in comma-separated cells are recognized.
+- Large sessions: a known street named like a city, word or famous person («via Roma», «Piazza Dante») replaced that
+  word in every later document («Roma, 12 marzo» → «degli Abeti, 12 marzo»); now only next to the street type or a
+  house number.
+- Restore: a fake case or document number born later («11/2024») no longer alters a real date that contains it
+  («08/11/2024» → «08/15/2024»).
+- OCR-damaged e-mail addresses stayed real: a space or line break inside the domain («@esempio-p osta.it») or in the
+  part before «@» («mario.ros si@…»).
+- Birth dates damaged by OCR stayed real with `date="nascita"`: split across lines («nata a Ravenna↵(RA) il
+  26/08/1992», «nato a↵Milano», «il↵02/02/1962»), «nat0», «l1» for «il».
+- A surname that is also a street type followed by a first name («CASALE ROSARIA», «Riva Marco») was read as a rural
+  address and the fake kept the surname («CASALE DELLE CAMELIE»).
+- Quadratic times on crafted or unusual input: long runs of spaces or TABs (spreadsheet rows with thousands of empty
+  cells, PDF text with wide gaps), very long words (base64 blocks), hyphenated chains and runs of apostrophes took
+  tens of seconds; placeholder and person lookups no longer scan the whole map. Very long texts passed whole (hundreds
+  of thousands of characters) checked every match against every protected zone: 400,000 characters went from about
+  42 to 26 seconds.
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

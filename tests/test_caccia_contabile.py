@@ -323,3 +323,13 @@ def test_iniziale_e_cognome_dopo_rimborso_nel_mastrino():
                 "22/11/2019     7397  Rimborso a S. D'Angelo                  64.10.007 Cancelleria e stampati      25.861,63\n")
     assert "Cammarano" not in f and "D'Angelo" not in f and "4.231,68" in f and "66.20.003" in f
     assert s.pseudonimizza("Bonifico a S. Giovanni Rotondo\n").testo == "Bonifico a S. Giovanni Rotondo\n"
+
+
+def test_cliente_dello_scadenzario_con_cognome_fuori_elenco_o_secondo_nome():
+    s = sessione()
+    f = giro(s, "VOLLARO NUNZIA                     76462190810        FT 2023/01889     05/02/2023       18.448,01\n"
+                "GRECO CRESCENZO                    79130100724        1419              13/07/2018       42.460,75\n"
+                "Memoli Simona Assunta\tMMLSMN47M66A091S\t\t\t275/B\t2024-07-17 00:00:00\t5843.95\n")
+    assert "VOLLARO" not in f and "GRECO" not in f and "Memoli" not in f
+    assert "FT 2023/01889" in f and "42.460,75" in f and "275/B" in f and "5843.95" in f
+    assert "TOTALE CLIENTE" in giro(s, "TOTALE CLIENTE                     76462190810        1419\n")

@@ -90,6 +90,20 @@ RE_CAMPO_MODELLO = re.compile(
 RE_CELLA_MAIUSCOLA = re.compile(r"(?:^|(?<=\t)|(?<=  ))[ ]?([A-ZÀ-Ý][A-ZÀ-Ý'’]+(?: [A-ZÀ-Ý][A-ZÀ-Ý'’]+){1,3})(?=\t|  |[ ]?$)", re.M)
 
 
+_RE_CODICE_ANAGRAFICA = re.compile(r"(?<![\w])(?:\d{11}|[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z])(?![\w])")
+
+
+def _secondo_nome(dopo) -> bool:
+    """Dopo il nome c'è solo un secondo nome di battesimo («Memoli Simona Assunta»), non un cognome."""
+    return len(dopo) == 1 and norm(dopo[0][2]) in NOMI_BASE and norm(dopo[0][2]) not in COGNOMI
+
+
+def _cella_di_anagrafica(testo: str, i: int) -> bool:
+    """Nella stessa riga, dopo la cella, c'è una partita IVA o un codice fiscale: la cella è il nome del cliente."""
+    fine = testo.find("\n", i)
+    return bool(_RE_CODICE_ANAGRAFICA.search(testo, i, len(testo) if fine < 0 else fine))
+
+
 def _riga_maiuscola(testo: str, i: int) -> bool:
     a = testo.rfind("\n", 0, i) + 1
     b = testo.find("\n", i)
@@ -415,6 +429,11 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         if (any(n in NOMI for n in ns) and all(n in NOMI or n in COGNOMI for n in ns)
                 and not any(n in dati.LESSICO_NON_NOMI or n in dati.NON_NOMI or n in dati.LUOGHI_IT for n in ns)):
             aggiungi(ws, "etichetta", 0.85)
+        elif (len(ns) == 2 and any(n in NOMI and n not in dati.NOMI_PAROLA for n in ns)
+              and not any(n in dati.LESSICO_NON_NOMI or n in dati.NON_NOMI for n in ns)
+              and all(n in NOMI or n in COGNOMI or n not in _PAROLE_COMUNI and n not in dati.LUOGHI_IT for n in ns)
+              and _cella_di_anagrafica(testo, m.end())):
+            aggiungi(ws, "etichetta", 0.85)  # «VOLLARO NUNZIA   76462190810», «GRECO CRESCENZO   VLLNNZ72P53H703S»
     for m in RE_CAMPO_MODELLO.finditer(testo):  # «2 Cognome CAMMARANO  3 Nome GELSOMINA» (CU, F24): campi senza i due punti
         parole = [(m.start(k), m.end(k), m.group(k)) for k in ("v1", "v2") if m.group(k)]
         if not any(norm(p[2]) in dati.LESSICO_NON_NOMI or norm(p[2]) in dati.NON_NOMI and norm(p[2]) not in _PARTICELLE_COGNOME
@@ -459,8 +478,10 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
               and dopo[0][2].isupper() == w.isupper()):
             aggiungi([(m.start(), m.end(), w), dopo[0]], "dizionario", 0.85)  # «Ilaria Esposito», «Pierpaolo Romano»
         elif prima and (w.isupper() or prima[2].isupper() or norm(prima[2]) in COGNOMI or (
-                n in NOMI_BASE and n not in dati.NOMI_PAROLA and not dopo and _cognome_sconosciuto(prima[2], minuscole))):
-            aggiungi([prima, (m.start(), m.end(), w)], "dizionario", 0.8)  # «ROSSI MARIO», «Rossi Mario», «Bracalenti Giuseppe»
+                n in NOMI_BASE and n not in dati.NOMI_PAROLA and (not dopo or _secondo_nome(dopo))
+                and _cognome_sconosciuto(prima[2], minuscole))):
+            # «ROSSI MARIO», «Rossi Mario», «Bracalenti Giuseppe», «Memoli Simona Assunta» (con il secondo nome)
+            aggiungi([prima, (m.start(), m.end(), w)] + (dopo[:1] if dopo and _secondo_nome(dopo) else []), "dizionario", 0.8)
         elif n not in dati.NOMI_PAROLA and n in NOMI_BASE and (not _inizio_frase(testo, m.start()) or modalita == "fuga"):
             aggiungi([(m.start(), m.end(), w)], "nome-solo", 0.7)
         elif n not in dati.NOMI_PAROLA and n in NOMI_BASE and re.match(r"[ \t]*[,:]", testo[m.end():]):

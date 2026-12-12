@@ -46,6 +46,9 @@ All notable changes to this project are documented here. Format based on
   payer was left in clear.
 - «Rimborso a G. Cammarano», «Rimborso a S. D'Angelo» in a ledger column: an initial and an unlisted surname after a
   payment description were left in clear («S.» was always read as «San»).
+- Customer names in printed schedules: a cell like «VOLLARO NUNZIA» or «GRECO CRESCENZO» followed on the same row by
+  a VAT number or tax code is a person even when the surname is unlisted or is also a place; «Memoli Simona Assunta»
+  (surname, first name, second name) kept the unlisted surname.
 - In printed ledgers and schedules, an OCR-damaged VAT number without label («4720l986O32») is replaced; a cell
   holding only a document number («288/P», «2019-FE-037114») and an OCR-damaged invoice number («Fattura n.
   6I6/2022») stay identical instead of being changed or turned into placeholders.

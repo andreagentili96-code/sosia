@@ -46,6 +46,139 @@ All notable changes to this project are documented here. Format based on
   known surname («Blessing Okonkwo», «Okonkwo Blessing»).
 - «María» no longer stays real when «Maria» is already known: a Spanish accent on «i» or «u» next to another vowel
   is accepted as the same name.
+- Bank statement descriptions: an abbreviation after a name («BONIFICO SEPA DA ROSSI MARIO CAUS: …», «SOCIO ROSSI
+  MARIO CF …») became the fake surname while the real surname stayed in clear; «A FAVORE DI ROSSI MARIO» made «DI
+  ROSSI» a different person with another fake surname; a surname that is also a town before a first name («DA FASANO
+  ANNA», «Cognome: Ferrara») stayed real or became a fake town.
+- Bank codes: «ABI<TAB>03545<TAB>CAB<TAB>39097» (spreadsheet cells) and the F24 «codice banca/poste/agenzia 08776
+  CAB/sportello 34840» left the CAB real or turned «CAB» into a town; a VAT number split by a line break after
+  «P.IVA» stayed real; the tax code inside an e-invoice file name («IT<tax code>_00012.xml») stayed real.
+- Amounts after «documento» or «fattura» («Totale documento 15467.33», «Totale fattura 1.234,56») were changed as
+  document numbers.
+- In table rows, invoice numbers with letters or a prefix («FATT. 315/E», «FPR 253/22», «FT 2023/05784»,
+  «2022-FE-000448») stay identical; a ledger word that is also a town («13.02.002 Soci c/versamenti») and the sheet
+  name in «[[foglio Foglio1]]» are no longer changed.
+- «A FAVORE DI DESIDERIO RAFFAELE» (a first name used as surname) no longer makes «DI DESIDERIO» a surname; a known
+  surname with a particle («Da Desiderio») no longer swallows the preposition in «bonifico da DESIDERIO NICOLA»; the
+  surname «Della Corte» is no longer read as the address «Corte Giuseppe».
+- Tax forms: fields without a colon («2 Cognome CAMMARANO  3 Nome GELSOMINA» in the CU, «cognome, denominazione o
+  ragione sociale PISAPIA   nome FEDERICA» in the F24) stayed real; «Cap 80100  Indirizzo VIA INDUSTRIALE» made
+  «Indirizzo VIA INDUSTRIALE» a town; an uppercase first name outside the curated list right after a payment
+  description («VS DISPOSIZIONE DI BONIFICO A: VALLE GELSOMINA») stayed real.
+- «BON. DA VINCENZO RIVA PER FATTURA N. 2020-FE-047888» was read as the address «RIVA PER FATTURA N. 2020» with the
+  town «FE» (the person stayed real); «ESTR EMI DEL VERSAMENTO» (OCR) made «DEL VERSAMENTO» a surname; an OCR-damaged
+  VAT number («39686I80587») was read as a postcode and a town; a tax code printed in the F24 boxes («R V I V C N 4 4
+  D 1 3 H 7 0 3 Q») stayed real.
+- A street first seen in capitals («VIA INDUSTRIALE 12») and later in normal case («via Industriale 12») came back as
+  a placeholder; a known street name inside a company name («Lavanderia Industriale Aurora S.r.l.») was changed.
+- An uppercase name alone in a table column («BRUNO NUNZIA», «APICELLA GIANPAOLO ANGELO») stayed real when its first
+  names were outside the curated list; «VIA ROMA» followed by an amount in the next column took the amount as street
+  number and changed it; the OCR form «codice banca/p0ste/agenzia» of the F24 left the bank code real.
+- More names in ledgers and registers: «Bonifico a Riva Loredana» (not the street «Riva Loredana»), «DELLA CORTE
+  ROSA» followed by an amount column, «Crescenzo Ricci» (a first name outside the curated list), «A FAVORE DI TORTORA
+  GELSOMINA PATRIZIA» (a surname that is also a town), «RUSSO GENNARO» in a shareholder register followed by a tax
+  code starting with «RSS» (no longer read as a company form «SS»), «CAB/sp0rtello» (OCR).
+- «PEC» (certified e-mail) after «a» or «41/A» became a town; a spreadsheet cell holding only an invoice number
+  («102/2019», «FPR 157/19») could come back as a placeholder when the same number had been replaced elsewhere.
+- «Bonifico a Riva Vincenzo Maria» in a ledger was read as a street («Riva …») followed by first names, so the
+  person came back as a placeholder; «Corso Vittorio Emanuele» is still a street.
+- «BON. DA LUCIA BARBIERI», «BONIFICO DA MARIO ROSSI»: «DA» + first name was read as one surname («Da Lucia») and the
+  payer was left in clear.
+- «Rimborso a G. Cammarano», «Rimborso a S. D'Angelo» in a ledger column: an initial and an unlisted surname after a
+  payment description were left in clear («S.» was always read as «San»).
+- Customer names in printed schedules: a cell like «VOLLARO NUNZIA» or «GRECO CRESCENZO» followed on the same row by
+  a VAT number or tax code is a person even when the surname is unlisted or is also a place; «Memoli Simona Assunta»
+  (surname, first name, second name) kept the unlisted surname.
+- F24 read by OCR: the bank code after «c0dice banca/p0ste/agenzia» (zero for «o») stayed in clear.
+- In printed ledgers and schedules, an OCR-damaged VAT number without label («4720l986O32») is replaced; a cell
+  holding only a document number («288/P», «2019-FE-037114») and an OCR-damaged invoice number («Fattura n.
+  6I6/2022») stay identical instead of being changed or turned into placeholders.
+- Large spreadsheets are about 30% faster: overlaps with the untouchable cells are checked with a binary search
+  instead of a scan of every cell.
+- A tax code right after a name («SOCIO FERRARA ANTONIETTA CF FRRNNT…») made the label «CF» part of the first name, so
+  every later «CF» in the session was replaced as a name.
+- Common English surnames that are also medical eponyms (Baker, McDonald) are replaced as people again; the eponym after its disease («cisti di Baker») stays.
+- Clinical scales that are also towns or surnames (Bristol, Glasgow, Harris…) no longer freeze a following UK postcode or street number.
+- `sosia verifica` no longer counts dates as phone numbers left real, nor 11 digits inside a longer number as a VAT number left real.
+- Court and legal deeds (OCR-scanned): a birth date after a line break («nata a Eboli (SA) il↵24.07.1976») is moved
+  like the others; public offices split by a line break («Agenzia delle↵Entrate», «Tribunale di↵Salerno») and land
+  registry and notary offices («Conservatoria dei Registri Immobiliari», «Ufficio Provinciale del Territorio»,
+  «Consiglio Notarile», «Registro delle Imprese») stay real, as does a detached section split by a line break («TAR
+  Campania, sezione↵staccata di Salerno»).
+- Surnames that are months or common words («Maggio Vanessa», «APRILE Diego», «Dott.ssa FIORELLA MARZO»,
+  «GIUDICE MATTIA», «Geom. P. Maggio») are replaced when next to a first name, a title or «nato a»; the months and
+  words elsewhere are untouched. «Casale», «Corte» and the like next to a first name or a title are a surname, not a
+  street prefix. «Nello» next to a surname is a first name. A first name and a surname split by a line break
+  («Sig. Edoardo↵Pellegrini») are replaced together.
+- Deed numbers written as «RG 7637/2017», «n. 536/2025 R.G.», «Cass.↵n. …» or «al n. 69368 di registro
+  particolare» stay real.
+- The same city or surname written with a straight apostrophe in one document and a curly one in another
+  («L'Aquila», «L’Aquila», «D’Ambrosio») no longer comes back as a placeholder ⟦S…⟧.
+- A company whose legal form is on the next line («Officine Meccaniche Sarnesi↵S.p.A.») is recognised, so its name
+  is not taken for a surname.
+- Birth dates misread by OCR («nato il 2l.02.1965», «11 gennaio I943») are moved like the others and come back
+  exactly as written; before, they stayed real.
+- «avv. J. Dell'Aquila»: the surname after an initial is read whole, so «Dell» no longer becomes a surname that
+  later changes «DELL'EREDITÀ». A heading split by OCR («VERB ALE DI UDIENZA») is not a name and a surname.
+- Spreadsheets as tabular text: with `date="nascita"`, the dates in a column headed «Data di nascita» («Nato il»,
+  «DOB»…) are moved as birth dates; other date columns stay as they are.
+- Unusual characters no longer hide personal data: non-breaking and narrow spaces («Mario Rossi»), zero-width
+  characters and soft hyphens inside words, PDF ligatures («Raﬀaele»), full-width letters and decomposed accents
+  (NFD) are read as the plain text; outside the replacements the text stays byte-for-byte the same. On restore,
+  citations and offices kept on the way out («INPS DI SALERNO») are found the same way, so a city name that
+  later became a fake for another city is no longer changed inside them.
+- A lone surrogate in the text (bad decoding, JSON «\ud83d») stopped pseudonymization and saving the session.
+- Placeholders already written in the text (a pseudonymized text passed again): new placeholders no longer reuse
+  their numbers, so the whole document is no longer swallowed by a single placeholder; their digits are not codes.
+- People and birth dates in tables and JSON passed as text (Markdown, CSV with «;», «,» or TAB, spreadsheet text,
+  `"nome": "…", "cognome": "…"`) stayed real without prose context; rows with a name and a surname (or a name and
+  another personal field) are now registered like spreadsheet columns, and dates under a birth-date header or key
+  are birth dates; Markdown rows wrapped by OCR are joined. Phone numbers in comma-separated cells are recognized.
+- Large sessions: a known street named like a city, word or famous person («via Roma», «Piazza Dante») replaced that
+  word in every later document («Roma, 12 marzo» → «degli Abeti, 12 marzo»); now only next to the street type or a
+  house number.
+- Restore: a fake case or document number born later («11/2024») no longer alters a real date that contains it
+  («08/11/2024» → «08/15/2024»).
+- OCR-damaged e-mail addresses stayed real: a space or line break inside the domain («@esempio-p osta.it») or in the
+  part before «@» («mario.ros si@…»).
+- Birth dates damaged by OCR stayed real with `date="nascita"`: split across lines («nata a Ravenna↵(RA) il
+  26/08/1992», «nato a↵Milano», «il↵02/02/1962»), «nat0», «l1» for «il».
+- A surname that is also a street type followed by a first name («CASALE ROSARIA», «Riva Marco») was read as a rural
+  address and the fake kept the surname («CASALE DELLE CAMELIE»).
+- Quadratic times on crafted or unusual input: long runs of spaces or TABs (spreadsheet rows with thousands of empty
+  cells, PDF text with wide gaps), very long words (base64 blocks), hyphenated chains and runs of apostrophes took
+  tens of seconds; placeholder and person lookups no longer scan the whole map. Very long texts passed whole (hundreds
+  of thousands of characters) checked every match against every protected zone: 400,000 characters went from about
+  42 to 26 seconds.
+- Medical documents (`sanitari="segnala"`, sensitive texts in «fuga» mode): eponyms after a disease, sign or test
+  («morbo di Parkinson», «malattia di Crohn», «sindrome di↵Wolff-Parkinson-White», «tuba di Eustachio»), drugs with
+  their dose («Sertralina 50 mg», «Sinemet 100/25 mg», «Tachipirina 1O00 mg»), specialties and lab tests
+  («Reumatologia», «Vitamina B12», «Sideremia (FE)», «Calcio (Ca)»), blood pressure, scores and clinical codes
+  («PA 130/80», «MMSE 18/30», «Glasgow Coma Scale 15/15», «Child-Pugh B», «38,7°C», «CA 19-9», «cod. 332.0») are no
+  longer taken for surnames, cities or case numbers. A patient's name next to them is still replaced («test di Mario
+  Rossi», «Sig.ra Anna Parkinson»). New module `medicina.py` and word list `lessico_medico.py`.
+- With `atti_pubblici=True`, hospitals and health authorities stay real and whole («A.O. dei Colli», «P.O. Martiri di
+  Villa Malta», «AORN Antonio Cardarelli», «Fondazione G. Pascale», «Azienda Ospedaliera "Sant'Anna e San
+  Sebastiano"», also across a line break); a patient written right after the name is still replaced.
+- Birth dates in spreadsheet rows: a date cell in a «Data nascita» column, or matching the tax code on the same row
+  (also in a piece of a long sheet without its header), is moved with `date="nascita"`; name and surname matching the
+  tax code on the same row are replaced even when they are common words («SCARPA Sabato»).
+- «Domenica» and «Sabato» used as first names next to a surname, after a title or a «Nome» label stayed real;
+  «Prof.ssa S. Sanna» was read as a saint's name and kept real; «Inf.» and «infermiere» are now titles; «che Sabato
+  Colombo, nato a …» is a person even when both words are common words; «Dott. Sabato Lanzetta» stayed real.
+- A birth date after a line break («nata a Villadose il↵29-03-1994», «Nato/a a: Pietrelcina↵(BN) il …») or after
+  «n.» next to a tax code written in groups or with a month name («n. 16.01.1995 C.F.: CNT DNT 95A16 H097V») stayed
+  real. A town name running onto the next line after a postcode («81337 CANCELLO ED↵ARNONE») raised an error.
+- «Dr.ssa» and «DR.SSA» are titles («MMG Dr.ssa Leone» stayed real).
+- Phone numbers misread by OCR («Tel.: 366 6I23413», «0894l13229») became placeholders or were half replaced.
+- Multi-word towns («San Giorgio a Cremano», «Capriati a Volturno», «San Pietro al Tanagro», «Fiorano↵Canavese»,
+  «res. a», «nata il 3-4-1950 in …», «Nato/a a: …», «81975 CAPRIATI A VOLTURNO») were replaced in pieces or left
+  partly real; «Montefalcone di Val Fortore» became «Montefalcone di» plus a fake person; «San Mango sul Calore
+  (AV)», «Comune di nascita: SANTA CROCE DEL SANNIO» and «Santa Maria la Carità» stayed real in whole or in part.
+- A second first name at the end of a sheet cell («Rizzo⇥Donato Enzo⇥…») stayed real; «Federica Corti (C.F.
+  CRTFRC…)» was not matched with its tax code because «Federica Corti» was read as one first name.
+- Town names with an elided article («Valle dell’Angelo», «82532 Fragneto l'Abate (BN)», «Sant'Angelo d'Alife») were
+  replaced only in part.
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

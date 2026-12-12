@@ -291,7 +291,7 @@ class Cassaforte:
                 chiave = _scrypt(self.parola, base64.b64decode(testa["sale"]))
             aad = json.dumps(testa, sort_keys=True).encode()
             chiaro = AESGCM(chiave).decrypt(base64.b64decode(j["nonce"]), base64.b64decode(j["dati"]), aad)
-            d = json.loads(chiaro.decode("utf-8"))
+            d = json.loads(chiaro.decode("utf-8", "surrogatepass"))
             dt.datetime.fromisoformat(testa["scadenza"])
             return d, testa
         except Exception as e:
@@ -346,7 +346,7 @@ class Cassaforte:
                         raise ConflittoSessione(f"Con il nome «{nome}» è già salvata un'altra sessione: non la sovrascrivo "
                                                 "(caricarla, oppure eliminarla prima)")
                     conflitti = sessione.unisci(disco)
-            chiaro = json.dumps(sessione.a_dizionario(), ensure_ascii=False).encode("utf-8")
+            chiaro = json.dumps(sessione.a_dizionario(), ensure_ascii=False).encode("utf-8", "surrogatepass")
             testa = {"versione": 1, "id": sessione.id, "scadenza": sessione.scadenza, "metodo": self.metodo}
             if self.metodo == "dpapi":
                 chiave = secrets.token_bytes(32)

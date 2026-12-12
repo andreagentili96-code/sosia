@@ -382,16 +382,10 @@ def _nome_valido(nome: str, usati: set) -> bool:
 
 def _segnaposto(s, vero: str) -> str:
     """Forma corta che torna esatta (la mappa della sessione la conosce): per i nomi di foglio impossibili."""
-    for tok, v in s.segnaposti.items():
-        if v == vero:
-            return tok
-    s._n_segnaposto += 1
-    tok = f"⟦S{s._n_segnaposto}⟧"
-    while tok in s.segnaposti:
-        s._n_segnaposto += 1
-        tok = f"⟦S{s._n_segnaposto}⟧"
-    s.segnaposti[tok] = vero
-    s._toccata()
+    n = len(s.segnaposti)
+    tok = s._segnaposto(vero)
+    if len(s.segnaposti) != n:
+        s._toccata()
     return tok
 
 

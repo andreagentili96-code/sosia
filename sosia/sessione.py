@@ -24,13 +24,14 @@ from . import dati, generatori as G, validatori as V
 from . import dati_en as DE
 from . import giuridico as GIU
 from . import inglese as EN
+from . import medicina as MED
 from . import prefiltro as PF
 from . import riconoscitori as R
 from . import tabelle as TAB
 from .dati import norm
-from .intervalli import Intervalli
+from .intervalli import Intervalli, Zone
 from .termini import calcola as calcola_termine
-from .date import DataTrovata, convenzione_date, formato_lungo, nascita_prima, scegli_delta, sposta, trova_date, RE_SENTENZA
+from .date import DataTrovata, convenzione_date, date_ocr, formato_lungo, nascita_prima, scegli_delta, sposta, trova_date, RE_SENTENZA
 
 log = logging.getLogger("sosia")
 
@@ -42,6 +43,10 @@ _TIPI_RITORNO = ("CF", "IBAN", "PIVA", "CARTA", "TELEFONO", "TARGA", "DOCUMENTO"
 _CIFRE = {"PIVA", "CARTA", "NUMERO", "SSN", "ITIN", "NHS", "ROUTING", "SORTCODE"}
 _FONTI_EN = {"title", "cue", "label", "last-first", "dictionary", "first-name", "surname"}
 _SANTI = {"san", "santa", "santo", "sant'", "s.", "ss.", "beata", "beato", "madonna"}
+# Parole di funzione che sono anche nomi di battesimo: con la maiuscola e accanto a un cognome sono il nome («Nello»)
+_NOMI_FUNZIONE = {"nello"}
+# una O, l o I accanto a una cifra o a un separatore: forse una data letta male dall'OCR («I943», «2l.02», «17.lO.1997»)
+_RE_LETTERA_IN_CIFRE = re.compile(r"[\d./-][OolI]|[OolI][\d./-]")
 # «In Fede», «Buon Natale», «Buona Pasqua»: formule in cui un nome che è anche una parola è la parola
 _FORMULE_NOME_PAROLA = {"in", "buon", "buona", "buone", "buoni"}
 
@@ -132,6 +137,71 @@ ISTRUZIONI_MARCATORI = (
     "Le annotazioni [età N anni] o [age N] nel documento sono già calcolate rispetto a oggi.")
 RE_MARCATORE = re.compile(r"⟦\s*(?P<tipo>OGGI|ETA|ETÀ|GIORNI|SCADENZA|TERMINE)\s*(?::\s*(?P<arg>[^⟧]{1,70}))?⟧", re.I)
 RE_SEGNAPOSTO = re.compile(r"⟦S\d+⟧")
+# Caratteri che un modello legge come quelli comuni e le regole no: spazi non separabili e stretti, invisibili (a
+# larghezza zero, trattino morbido, BOM), legature dei PDF («ﬁ», «ﬀ»), lettere e cifre a larghezza piena, accenti
+# scomposti (NFD, testi da macOS e da alcuni PDF). Vedi Sessione._pseudonimizza_normalizzato.
+_SPAZI_STRANI = frozenset("              　")
+_INVISIBILI = frozenset("​‌‍⁠﻿­")
+_STRANI = re.compile("[" + "".join(sorted(_SPAZI_STRANI | _INVISIBILI)) + "ﬀ-ﬆ！-～̀-ͯ]")
+_PEZZO_STRANO = re.compile("(?s:.)[̀-ͯ]+|[" + "".join(sorted(_SPAZI_STRANI | _INVISIBILI))
+                           + "ﬀ-ﬆ！-～]")
+
+
+# Vie note il cui nome è anche una città, una parola, un nome o un personaggio («via Roma», «Corso Garibaldi», «Piazza
+# Dante»): in una sessione grande la via di un documento faceva cambiare la parola in tutti i successivi («Roma, 12
+# marzo» diventava «degli Abeti, 12 marzo», «come scrisse Dante» → «come scrisse dei Gabbiani»). Da sole si
+# sostituiscono solo dopo il tipo di strada («via», «P.zza», «Corso») o prima del civico.
+_PRIMA_DI_VIA = re.compile(r"(?i)(?<![\w.])(?:" + "|".join(re.escape(p) for p in sorted(dati.PREFISSI_STRADA, key=len, reverse=True))
+                           + r")[ \t]+(?:(?:di|del|della|dei|degli|delle|dello|d['’]|dell['’])[ \t]*)?$")
+_CIVICO_DOPO_VIA = re.compile(r"(?i),?[ \t]*(?:n\.|n°|nr\.?|civ\.?)?[ \t]*\d{1,4}(?:[ \t]?/[ \t]?[a-z0-9]{1,3}|[a-z](?![a-z]))?"
+                              r"(?![\d.,/\-]\d|\d|[ \t]*(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|"
+                              r"settembre|ottobre|novembre|dicembre|gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)\b)")
+
+
+_TIPI_NUMERICI_INCOLLABILI = frozenset(("PRATICA", "DOCUMENTO", "CODICE", "NUMERO", "CAP"))
+
+
+def _via_pubblica(reale: str) -> bool:
+    n = norm(reale)
+    ultima = n.split()[-1] if n.split() else n
+    return any(x in dati.LUOGHI_IT or x in dati.CELEBRI or x in PF.PAROLE_COMUNI or x in R.NOMI or x in R.COGNOMI
+               for x in (n, ultima))
+
+
+def _contesto_via(testo: str, a: int, b: int) -> bool:
+    return bool(_PRIMA_DI_VIA.search(testo, max(0, a - 40), a) or _CIVICO_DOPO_VIA.match(testo, b))
+
+
+def _normalizza(testo: str) -> tuple[str, list, list]:
+    """Testo normalizzato (vedi _STRANI) e, per ogni suo carattere, inizio e fine del pezzo dell'originale da cui
+    viene. Gli invisibili spariscono; il resto del testo si copia a blocchi."""
+    out, inizi, fini, cur = [], [], [], 0
+    for m in _PEZZO_STRANO.finditer(testo):
+        a, b = m.span()
+        out.append(testo[cur:a])
+        inizi.extend(range(cur, a))
+        fini.extend(range(cur + 1, a + 1))
+        c = testo[a]
+        if c in _INVISIBILI:
+            r = ""
+        elif c in _SPAZI_STRANI:
+            r = " "
+        elif "ﬀ" <= c <= "ﬆ":
+            r = unicodedata.normalize("NFKC", c)
+        elif "！" <= c <= "～":
+            r = chr(ord(c) - 0xFEE0)
+        else:
+            r = c
+        if b - a > 1:  # lettera e accenti scomposti: si ricompongono (NFC)
+            r = unicodedata.normalize("NFC", r + testo[a + 1:b])
+        out.append(r)
+        inizi.extend([a] * len(r))
+        fini.extend([b] * len(r))
+        cur = b
+    out.append(testo[cur:])
+    inizi.extend(range(cur, len(testo)))
+    fini.extend(range(cur + 1, len(testo) + 1))
+    return "".join(out), inizi, fini
 # Nomi letti male dalla scansione: «Espos1to», «FE0RANTE» (cifra al posto di una lettera), «ESPOSlTO» (l al posto di I),
 # «Esp osito» (spazio in mezzo). Se la forma pulita è una persona nota, la variante prende lo stesso alias con lo
 # stesso difetto («Zanard1», «Zan ardi»): la persona resta riconoscibile e il ripristino ridà la forma letta.
@@ -158,17 +228,68 @@ def _tocca(s, intervalli: list) -> bool:
     return k > 0 and intervalli[k - 1][1] > s.inizio
 
 
+def _dentro_un_codice(a: int, b: int, codici: list) -> bool:
+    """any(x <= a and b <= y and b - a < y - x for x, y in codici), senza scorrere tutti i codici di un foglio lungo
+    quando la zona [a, b) non sta neanche vicino a uno di essi."""
+    from bisect import bisect_right
+    if not isinstance(codici, _Codici):
+        codici = _Codici(codici)
+    k = bisect_right(codici.inizi, a)
+    if k == 0 or codici.max_fine[k - 1] < b:
+        return False
+    return any(x <= a and b <= y and b - a < y - x for x, y in codici.ordinati[:k])
+
+
+class _Codici:
+    __slots__ = ("ordinati", "inizi", "max_fine")
+
+    def __init__(self, codici):
+        self.ordinati = sorted(codici)
+        self.inizi = [x for x, _ in self.ordinati]
+        self.max_fine, m = [], -1
+        for _, y in self.ordinati:
+            m = max(m, y)
+            self.max_fine.append(m)
+
+class _Intervalli:
+    """Domande su una lista di intervalli (a, b) in tempo logaritmico: in un testo intero di centinaia di migliaia di
+    caratteri, «any(a < fine and inizio < b for a, b in fermi)» per ogni occorrenza rendeva il lavoro quadratico.
+    Stesse risposte di quei confronti."""
+    __slots__ = ("inizi", "max_fine")
+
+    def __init__(self, intervalli):
+        ordinati = sorted(intervalli)
+        self.inizi = [a for a, _ in ordinati]
+        self.max_fine, m = [], -1
+        for _, b in ordinati:
+            m = max(m, b)
+            self.max_fine.append(m)
+
+    def tocca(self, inizio: int, fine: int) -> bool:
+        """C'è un (a, b) con a < fine e inizio < b?"""
+        from bisect import bisect_left
+        k = bisect_left(self.inizi, fine)
+        return k > 0 and self.max_fine[k - 1] > inizio
+
+    def contiene(self, inizio: int, fine: int) -> bool:
+        """C'è un (a, b) con a <= inizio e fine <= b?"""
+        from bisect import bisect_right
+        k = bisect_right(self.inizi, inizio)
+        return k > 0 and self.max_fine[k - 1] >= fine
+
+
 def _fuori_dai_fermi(persone: list, fermi: list) -> list:
     """Le parole di una persona che cadono in una zona intoccabile si tolgono («Anna Brafumardu Pres.»: resta
     «Anna Brafumardu»); la persona resta se le rimane almeno una parola."""
     out = []
+    zone = Zone(fermi)
     for p in persone:
-        if not any(a < p.fine and p.inizio < b for a, b in fermi):
+        if not zone.tocca(p.inizio, p.fine):
             out.append(p)
             continue
         if p.ruoli:
             continue
-        parole = [w for w in p.parole if not any(a < w[1] and w[0] < b for a, b in fermi)]
+        parole = [w for w in p.parole if not zone.tocca(w[0], w[1])]
         if parole:
             out.append(R.PersonaCandidata(parole[0][0], parole[-1][1], parole, p.genere, p.confidenza, p.fonte))
     return out
@@ -205,7 +326,7 @@ def _nomina_persona(nome: str, forma: str) -> bool:
     return bool(noti) and (_FORMA_PERSONE.fullmatch(forma.strip()) is not None or len(noti) == len(parole))
 
 
-_FORMA_DOPO_RAGIONE = r"(?P<forma>[ \t]*,?[ \t]*(?:" + dati.FORME_SOCIETARIE + r"))?"
+_FORMA_DOPO_RAGIONE = r"(?P<forma>[ \t]*(?:,[ \t]*)?(?:" + dati.FORME_SOCIETARIE + r"))?"
 
 
 def _regex_ragione(nome: str):
@@ -320,6 +441,18 @@ def _caso_parola(campione: str, parola: str) -> str:
     return parola
 
 
+def _preposizione_davanti(w: str) -> bool:
+    """«da DESIDERIO», «di ROSSI»: la particella in minuscolo davanti a un cognome tutto maiuscolo è una preposizione."""
+    par, _, resto = w.partition(" ")
+    return par.islower() and par in ("da", "di", "de", "del", "della", "dal", "dalla", "lo", "la", "li") and resto.isupper()
+
+
+def _nome_dopo(testo: str, fine: int, parola: str) -> bool:
+    """«BONIFICO A FAVORE DI FASANO PATRIZIA»: subito dopo c'è un nome di battesimo con le stesse maiuscole."""
+    m = re.match(r"[ \t]([^\W\d_][\w'’]+)", testo[fine:fine + 40])
+    return bool(m and norm(m.group(1)) in R.NOMI and m.group(1).isupper() == parola.isupper())
+
+
 def _anni_compiuti(nascita: dt.date, oggi: dt.date) -> int:
     return oggi.year - nascita.year - ((oggi.month, oggi.day) < (nascita.month, nascita.day))
 
@@ -356,6 +489,9 @@ def classe_caso(s: str) -> str:
     return "title"
 
 
+_CIFRE_OCR = str.maketrans("OIl", "011")
+
+
 def canon(tipo: str, s: str) -> str:
     if tipo in ("CF", "IBAN", "TARGA", "DOCUMENTO", "CODICE", "NINO", "PASSAPORTO", "PATENTE", "VIN", "CATASTO", "CONTO"):
         return re.sub(r"[\s\-./]", "", s).upper()
@@ -364,7 +500,9 @@ def canon(tipo: str, s: str) -> str:
     if tipo in _CIFRE:
         return re.sub(r"\D", "", re.sub(r"^IT", "", s.strip(), flags=re.I))
     if tipo == "TELEFONO":
-        d = re.sub(r"\D", "", s)
+        # «366 6I23413»: le cifre lette male dall'OCR contano, e restano diverse da quelle giuste (lo stesso numero
+        # scritto pulito altrove ha un suo finto: ciascuno torna com'era)
+        d = re.sub(r"[^\dOIl]", "", s)
         if d.startswith("0039") and len(d) > 11:
             d = d[4:]
         elif d.startswith("39") and len(d) > 10 and s.strip().startswith(("+", "39")):
@@ -632,6 +770,11 @@ _TIPI_CORTI = frozenset(TIPI_EN + ("CODICE",))
 _TIPI_VERIFICA = ("IBAN", "CF", "PIVA", "EMAIL", "TELEFONO", "INDIRIZZO")   # verifica_uscita
 _CLASSI_VERIFICA = ("finto", "vero_rimasto", "sconosciuto")
 _TIPI_NUMERICI = ("TELEFONO", "PIVA", "CODICE", "NUMERO", "PRATICA", "DOCUMENTO", "CARTA", "IBAN", "CF")
+
+
+# date in cifre, per il controllo dei telefoni di verifica_uscita: «02/03/2021», «2.3.21», «2021-03-02 00:00:00»
+_RE_DATA_VERIFICA = re.compile(r"(?<!\d)(?:\d{1,2}[ \t]?[/.\-][ \t]?\d{1,2}[ \t]?[/.\-][ \t]?(?:\d{4}|\d{2})"
+                               r"|(?:19|20)\d\d-\d\d-\d\d(?:[ T]\d\d:\d\d(?::\d\d)?)?)(?!\d)")
 
 
 def _telefono_in(gruppo: str, c: str) -> bool:
@@ -935,6 +1078,10 @@ class Sessione:
         self.nascite: dict[str, str] = {}         # date="nascita": data di nascita vera -> finta (ISO)
         self.segnaposti: dict[str, str] = {}   # «⟦S3⟧» -> testo vero (pezzi che con un finto non tornerebbero identici)
         self._n_segnaposto = 0
+        self._segnaposti_inv = None  # [dizionario indicizzato, sua lunghezza, pezzo -> segnaposto] (solo in memoria)
+        self._persone_ind = None  # [lista indicizzata, sua lunghezza, {(nomi, cognome)}] (solo in memoria)
+        self._garanzia_rinviata = False  # vedi _pseudonimizza_normalizzato
+        self._nascite_tab: set = set()  # date di nascita delle tabelle e dei JSON del testo in corso (solo in memoria)
         self.ragioni: dict[str, dict] = {}        # ragione sociale vera (norm) -> {"n": forma vista, "p": [partite IVA], "s": 0/1}
         self.piva_ferme: set[str] = set()         # partite IVA delle denominazioni intoccabili: restano vere
         self._indice_ragioni = None               # (numero di ragioni, prima parola -> [(chiave, regex)]) solo in memoria
@@ -1237,8 +1384,17 @@ class Sessione:
             self._registra_unita(cognome.strip(), "cognome", None, vietati)
             cg = re.sub(r"\s+", " ", norm(cognome.strip()))
         p = {"nomi": nomi, "cognome": cg}
-        if p not in self.persone and (nomi or cg):
+        # indice in memoria delle persone già registrate: «p not in self.persone» scorreva la lista (5 ms a persona con
+        # 50.000 persone in mappa)
+        ind = self._persone_ind
+        if ind is None or ind[0] is not self.persone or ind[1] != len(self.persone):
+            ind = self._persone_ind = [self.persone, len(self.persone),
+                                       {(tuple(x.get("nomi") or ()), x.get("cognome")) for x in self.persone}]
+        chiave = (tuple(nomi), cg)
+        if chiave not in ind[2] and (nomi or cg):
             self.persone.append(p)
+            ind[1] += 1
+            ind[2].add(chiave)
         if nomi and cg:  # «Mario Rossi» → «Luca Galimberti»: allora «M. Rossi» → «L. Galimberti», se la lettera è libera
             chiave, f = f"{cg}|{self.unita[nomi[0]]['r'][0].upper()}", self.unita[nomi[0]]["f"][0].upper()
             usate = {v for k, v in self.iniziali.items() if k.startswith(cg + "|")}
@@ -1258,13 +1414,27 @@ class Sessione:
         if cls not in sup:
             sup[cls] = reale
             self._toccata()
+        ap = "’" if "’" in reale else "'" if "'" in reale else ""
+        if ap and ap not in voce.get("apostrofi", ""):  # «L'Aquila» e «L’Aquila», «D'Amico» e «D’Amico» in documenti diversi
+            voce["apostrofi"] = voce.get("apostrofi", "") + ap
+            self._toccata()
         return out
 
     def _forma_vera(self, voce: dict, finto_visto: str, per_parola: bool = True) -> str:
         sup = voce.get("superfici", {}).get(classe_caso(finto_visto))
-        if sup is not None and (classe_caso(finto_visto) != "title" or finto_visto[:1].isupper()):
-            return sup
-        return applica_caso(finto_visto, voce["r"], per_parola)
+        # una via finta comincia anche in minuscolo («degli Speziali») ed è comunque la forma «title» della via vera
+        if sup is not None and (classe_caso(finto_visto) != "title" or finto_visto[:1].isupper() or not per_parola):
+            return self._apostrofo_del_testo(voce, sup)
+        return self._apostrofo_del_testo(voce, applica_caso(finto_visto, voce["r"], per_parola))
+
+    def _apostrofo_del_testo(self, voce: dict, vero: str) -> str:
+        """Lo stesso valore visto con l'apostrofo dritto e con quello curvo: torna con l'apostrofo che usa il testo
+        che si ripristina, se ne usa uno solo. Prima tornava sempre il primo visto: ritorno diverso, e nei documenti
+        con l'altro apostrofo la città o il cognome uscivano come segnaposto ⟦S…⟧."""
+        stile = getattr(self, "_apostrofo_ritorno", None)
+        if stile and len(voce.get("apostrofi", "")) > 1:
+            return vero.replace("'" if stile == "’" else "’", stile)
+        return vero
 
     # ------------------------------------------------------------------ valori
     def _valore(self, tipo: str, reale: str, crea, elenco: str | None = None) -> dict:
@@ -1666,11 +1836,81 @@ class Sessione:
         """usa_ner: True = modello su tutto il testo; False = solo regole; «auto» = prefiltro e modello solo sulle frasi
         con parole maiuscole sconosciute (nomi rari, soprannomi, paesi piccoli). Gli esiti restano in memoria finché
         nessun dato registrato dopo compare nel testo."""
+        if _STRANI.search(testo):
+            return self._pseudonimizza_normalizzato(testo, usa_ner, ner_massimo)
+        return self._pseudonimizza_testo(testo, usa_ner, ner_massimo)
+
+    def _pseudonimizza_normalizzato(self, testo: str, usa_ner, ner_massimo) -> Esito:
+        """Testi con spazi non separabili, caratteri invisibili (a larghezza zero, trattino morbido), legature dei PDF
+        («ﬁ»), lettere a larghezza piena o accenti scomposti (NFD): un modello li legge come il testo normale, le regole
+        no («Mario\\u00a0Rossi», «Ma\\u200brio», «Raﬀaele» restavano veri). Si cerca sul testo normalizzato, poi le
+        sostituzioni tornano sulle posizioni dell'originale; fuori dalle sostituzioni il testo resta identico. Dove il
+        finto non ridarebbe esattamente l'originale (un invisibile dentro un nome) c'è il segnaposto di sempre."""
+        self._controlla_scadenza()
+        normale, inizi, fini = _normalizza(testo)
+        self._garanzia_rinviata = True  # il ritorno si controlla una volta sola, qui sotto sull'originale (era doppio)
+        try:
+            e = self._pseudonimizza_testo(normale, usa_ner, ner_massimo)
+        finally:
+            self._garanzia_rinviata = False
+        sost = []
+        for a, b, nuovo, tipo in e.sostituzioni:
+            x, y = (inizi[a], fini[b - 1]) if b > a else (inizi[a] if a < len(inizi) else len(testo),) * 2
+            if y - x == b - a == len(nuovo) and testo[x:y] != normale[a:b]:
+                # «+39 333 123 4567»: il finto ha gli stessi gruppi; riprende gli spazi dell'originale
+                nuovo = "".join(o if o in _SPAZI_STRANI and n == " " else n for o, n in zip(testo[x:y], nuovo))
+            if sost and x < sost[-1][1]:  # due sostituzioni nella stessa legatura: un solo pezzo, che torna esatto
+                x = min(x, sost[-1][0])
+                y = max(y, sost[-1][1])
+                sost[-1] = (x, y, self._segnaposto(testo[x:y], testo), "SEGNAPOSTO")
+                continue
+            sost.append((x, y, nuovo, tipo))
+        out, cur = [], 0
+        for a, b, nuovo, _ in sost:
+            out += [testo[cur:a], nuovo]
+            cur = b
+        out.append(testo[cur:])
+        finto, sost, n_segnaposti = self._garantisci_ritorno(testo, "".join(out), sost)
+        conteggi, avvisi = dict(e.conteggi), list(e.avvisi)
+        if n_segnaposti:
+            conteggi["SEGNAPOSTO"] = conteggi.get("SEGNAPOSTO", 0) + n_segnaposti
+            avvisi.append(f"{n_segnaposti} pezzi sostituiti con un segnaposto ⟦S…⟧: con un dato finto il ritorno non "
+                          "sarebbe stato identico all'originale")
+        return Esito(finto, sost, conteggi, avvisi, [], e.dettagli)
+
+    def _dati_tabellari(self, testo: str):
+        """Tabelle (fogli come testo, Markdown, CSV) e JSON scritti nel testo: le persone delle righe con nome e cognome
+        (o nome e un altro dato personale) si registrano come fa il formato xlsx con le colonne, e le date sotto
+        un'intestazione o una chiave di nascita sono date di nascita (con date="nascita" si spostano). Vedi
+        tabelle.persone_tabellari."""
+        self._nascite_tab = set()
+        righe, nascite = TAB.persone_tabellari(testo)
+        if righe:
+            from .formati.xlsx import registra_riga
+            for col, riga in righe:
+                if "cognome" not in col.values():
+                    # una colonna «Nome» senza colonna del cognome con «Ferrari Chantal Rina»: è il nominativo intero
+                    # (registrato come tre nomi, «Ferrari» diventava un nome e «S. Ferrari» restava vero)
+                    col = {c: ("nominativo" if t == "nome" and len((riga.get(c) or "").split()) > 1 else t)
+                           for c, t in col.items()}
+                for c, t in col.items():  # una parola comune che non è un nome noto («Affitto») non diventa una persona
+                    v = riga.get(c)
+                    if t in ("nome", "cognome", "nominativo") and v and all(
+                            norm(w) in PF.PAROLE_COMUNI and norm(w) not in R.NOMI and norm(w) not in R.COGNOMI
+                            for w in v.split()):
+                        riga[c] = ""
+                registra_riga(riga, col, self)
+        for x in nascite:
+            for d in trova_date(x, self.oggi_reale.year, False, self.convenzione, oggi=self.oggi_reale):
+                if d.granularita == "giorno":
+                    self._nascite_tab.add(d.data.isoformat())
+
+    def _pseudonimizza_testo(self, testo: str, usa_ner, ner_massimo) -> Esito:
         self._controlla_scadenza()
         if usa_ner is True and self.config.ner_modo == "auto":
             usa_ner = "auto"
         import hashlib
-        chiave = (hashlib.sha256(testo.encode("utf-8")).hexdigest(), str(usa_ner))
+        chiave = (hashlib.sha256(testo.encode("utf-8", "surrogatepass")).hexdigest(), str(usa_ner))
         voce = self._cache_esiti.get(chiave)
         if voce is not None:
             # dopo nuove voci in mappa l'esito vale solo se torna ancora identico: un alias o una data finta nati
@@ -1683,6 +1923,7 @@ class Sessione:
         self._modo = self.config.modalita
         if self._solo_nascita:
             self._registra_date_vere(testo)
+        self._dati_tabellari(testo)
         if self.config.fuga_sensibili and self._modo != "fuga" and R.testo_sensibile(testo[:30000]):
             self._modo = "fuga"  # referti, cartelle, atti, sentenze: nel dubbio si sostituisce
         self._minuscole_doc = R.parole_minuscole(testo) if self._modo == "fuga" else None
@@ -1826,7 +2067,8 @@ class Sessione:
         # è anche un cognome, dentro un luogo riconosciuto come tale, è un pezzo del luogo
         luoghi = [(x.inizio, x.fine) for x in schemi if x.tipo in ("CITTA", "CAP_CITTA", "UFFICIO") and x.confidenza >= 0.75]
         if luoghi:
-            persone = [x for x in persone if not (x.fonte in ("fuga", "cognome") and any(a <= x.inizio and x.fine <= b for a, b in luoghi))]
+            zl = _Intervalli(luoghi)
+            persone = [x for x in persone if not (x.fonte in ("fuga", "cognome") and zl.contiene(x.inizio, x.fine))]
             # «Tribunale di Salerno … Salerno, lì 15/06/2020», «ASL SALERNO»: un cognome che è anche il nome di una città
             # già letta come città nello stesso testo, preso da solo (senza titolo né nome di battesimo), è quella città:
             # prima diventava un cognome finto in un punto e una città finta in un altro
@@ -1856,8 +2098,11 @@ class Sessione:
         # ferma vinceva e il codice fiscale vero restava in chiaro.
         codici = [(x.inizio, x.fine) for x in schemi if x.tipo in ("CF", "IBAN") and x.confidenza >= 0.95]
         if codici and fermi:
-            fermi = [(a, b) for a, b in fermi if not any(x <= a and b <= y and b - a < y - x for x, y in codici)]
+            codici = _Codici(codici)
+            fermi = [(a, b) for a, b in fermi if not _dentro_un_codice(a, b, codici)]
         atti = self._zone_atti(testo)  # enti e numeri degli atti (atti_pubblici): anche brevi («ASL SA/1», «812/2023»)
+        # eponimi e farmaci lasciati veri («frattura di Galeazzi»): al ritorno restano anche se sono l'alias di qualcuno
+        atti = atti + [(a, b) for a, b in self._zone_mediche(testo) if re.search(r"[^\W\d_]{3}", testo[a:b])]
         brevi = set(atti)
         for a, b in self._zone_giu[1] + atti:  # citazioni e leggi lasciate vere: al ritorno restano come sono
             if b - a > 12 or (a, b) in brevi:
@@ -1866,7 +2111,8 @@ class Sessione:
                     self.zone_viste.add(imp)
                     self._toccata()
         if fermi:  # denominazioni intoccabili: nessun dato, nessuna persona e nessun valore noto le tocca
-            schemi = [x for x in schemi if not any(a < x.fine and x.inizio < b for a, b in fermi)]
+            zone = Zone(fermi)
+            schemi = [x for x in schemi if not zone.tocca(x.inizio, x.fine)]
             persone = _fuori_dai_fermi(persone, fermi)
             celle_data = set(self._celle_di(testo)[1])  # le celle di data restano date: si spostano se la configurazione lo chiede
             schemi += [R.Span(a, b, "FERMO", testo[a:b]) for a, b in fermi if (a, b) not in celle_data]
@@ -1924,12 +2170,29 @@ class Sessione:
                     persone.append(R.PersonaCandidata(a, b, [(a, b, testo[a:b])], None, 0.5, "attesa-modello"))
         # anche con date=False le date si cercano: restano vere ma proteggono dai falsi «telefoni» e codici
         date = trova_date(testo, self.oggi_reale.year, cfg.anni_contesto, conv, oggi=self.oggi_reale)
+        # «dott. APRILE Diego», «per Maggio Vanessa, nata a…»: il mese accanto al nome di battesimo è il cognome
+        mesi_cognome = [(p.inizio, p.fine) for p in persone if any(norm(w[2]) in R._COGNOMI_DI_PAROLA for w in p.parole)
+                        and (p.fonte == "iniziale" or len(p.parole) >= 2 and any(norm(w[2]) in R.NOMI for w in p.parole))]
+        if mesi_cognome:
+            date = [d for d in date if not (d.speciale.get("tipo") == "mese_solo"
+                                            and any(a <= d.inizio and d.fine <= b for a, b in mesi_cognome))]
         if not cfg.date:
             for d in date:
                 d.ferma = True
         elif self._solo_nascita:  # solo le date di nascita si spostano
+            in_colonna = TAB.celle_nascita(testo)  # le celle della colonna «Data di nascita» di una tabella
             for d in date:
-                d.ferma = not (d.granularita == "giorno" and nascita_prima(testo, d.inizio))
+                d.ferma = not (d.granularita == "giorno" and (d.inizio in in_colonna or nascita_prima(testo, d.inizio)
+                                                               or d.data.isoformat() in self._nascite_tab))
+            # date di nascita lette male dall'OCR («nato il 2l.02.1965»): prima restavano vere
+            ocr = [d for d in date_ocr(testo, self.oggi_reale.year) if nascita_prima(testo, d.inizio)
+                   and not any(x.inizio < d.fine and d.inizio < x.fine and not (d.inizio <= x.inizio and x.fine <= d.fine)
+                               for x in date)] if _RE_LETTERA_IN_CIFRE.search(testo) else []
+            for d in ocr:
+                d.ferma = False
+            if ocr:  # «11 gennaio I943»: la data intera prende il posto di «11 gennaio»
+                date = sorted([x for x in date if not any(d.inizio <= x.inizio and x.fine <= d.fine for d in ocr)] + ocr,
+                              key=lambda d: d.inizio)
         else:  # la data della nostra sentenza dentro una citazione («n. 1234/2026 del Tribunale di Roma del 14 marzo 2026»)
             schemi = self._libera_date_nostre(testo, date, schemi)
         span_date = [R.Span(d.inizio, d.fine, "DATA", d.testo, 1.0, {"data": d}) for d in date]
@@ -1943,8 +2206,9 @@ class Sessione:
             schemi = [s for s in schemi if not (s.tipo in ("PRATICA", "CODICE", "NUMERO") and _data_ocr(s.testo)
                                                 and not nascita_prima(testo, s.inizio))]
         # Un numero che è una data valida non è un telefono (salvo indizio esplicito «tel.»).
+        zd = _Intervalli([(d.inizio, d.fine) for d in span_date])
         schemi = [s for s in schemi if not ((s.tipo == "TELEFONO" and s.confidenza < 0.95 or s.confidenza <= 0.5) and
-                                            any(d.inizio < s.fine and s.inizio < d.fine for d in span_date))]
+                                            zd.tocca(s.inizio, s.fine))]
         # «DTSTART:20250310», «20250310_atto»: data, non codice (indirizzi web ed email restano interi)
         tecniche = [x for x in span_date if x.meta["data"].speciale.get("tipo") in ("tecnica", "codice")]
         for x in tecniche:
@@ -1967,7 +2231,8 @@ class Sessione:
         # Le aziende non vanno spezzate dai nomi di persona dentro la ragione sociale.
         vietati = {norm(w) for w in re.findall(r"[\w'’]+", testo)}
         self._testo_norm = norm(testo)
-        self._parole_testo = vietati | {norm(m) for m in re.findall(rf"[{dati.LETTERE_MAIUSCOLE}][\w'’]+(?:\s[{dati.LETTERE_MAIUSCOLE}][\w'’]+)+", testo)}
+        # {1,60}: in una parola lunghissima ogni maiuscola rileggeva tutto il resto della parola (tempi quadratici)
+        self._parole_testo = vietati | {norm(m) for m in re.findall(rf"[{dati.LETTERE_MAIUSCOLE}][\w'’]{{1,60}}(?:\s[{dati.LETTERE_MAIUSCOLE}][\w'’]+)+", testo)}
         for s in scelti:
             if s.tipo == "PERSONA":
                 p = s.meta["cand"]
@@ -1981,7 +2246,8 @@ class Sessione:
                     else:
                         cognome = testo[a:b]
                 # «Di», «DEL», «Dl» da soli non sono mai un nome né un cognome
-                nomi = [x for x in nomi if norm(x) not in GIU.PAROLE_FUNZIONE]
+                nomi = [x for x in nomi if norm(x) not in GIU.PAROLE_FUNZIONE
+                        or (norm(x) in _NOMI_FUNZIONE and x[:1].isupper() and cognome)]  # «Nello Tripodi», «MELIS NELLO»
                 if cognome and re.sub(r"\s+", " ", norm(cognome)) in GIU.PAROLE_FUNZIONE:
                     cognome = None
                 if not nomi and not cognome:
@@ -2037,7 +2303,9 @@ class Sessione:
                 dettagli.append((s.tipo, s.testo, nuovo))
         out.append(testo[cur:])
         risultato = "".join(out)
-        risultato, sostituzioni, n_segnaposti = self._garantisci_ritorno(testo, risultato, sostituzioni)
+        n_segnaposti = 0
+        if not self._garanzia_rinviata:  # testo normalizzato: la garanzia si fa una volta sola, sull'originale
+            risultato, sostituzioni, n_segnaposti = self._garantisci_ritorno(testo, risultato, sostituzioni)
         if n_segnaposti:
             conteggi["SEGNAPOSTO"] = n_segnaposti
             avvisi.append(f"{n_segnaposti} pezzi sostituiti con un segnaposto ⟦S…⟧: con un dato finto il ritorno non "
@@ -2068,6 +2336,23 @@ class Sessione:
             return finto, sostituzioni, 0
         import difflib
         usati = 0
+        if "⟦" in originale and self.segnaposti:
+            # segnaposti della sessione già scritti nel testo (un testo pseudonimizzato ripassato): al ritorno
+            # diventerebbero il loro pezzo vero. Ognuno va coperto da un segnaposto suo, che ridà la scritta: lasciati
+            # al confronto generico, quelli vicini finivano in un unico pezzo con le parole accanto.
+            scritti = [(m.start(), m.end()) for m in RE_SEGNAPOSTO.finditer(originale) if m.group(0) in self.segnaposti
+                       and not any(x < m.end() and m.start() < y for x, y, _, _ in sostituzioni)]
+            if scritti:
+                sostituzioni = sorted(sostituzioni + [(a, b, self._segnaposto(originale[a:b], originale), "SEGNAPOSTO")
+                                                      for a, b in scritti])
+                usati += len(scritti)
+                out, cur = [], 0
+                for a, b, n, _ in sostituzioni:
+                    out += [originale[cur:a], n]
+                    cur = b
+                out.append(originale[cur:])
+                finto = "".join(out)
+                self._toccata()
         for _ in range(4):
             tornato = self.ripristina(finto, controllo=True).testo
             if tornato == originale:
@@ -2102,7 +2387,7 @@ class Sessione:
                 for x in sostituzioni:  # un segnaposto copre per intero le sostituzioni che tocca
                     if a < x[1] and x[0] < b:
                         a, b = min(a, x[0]), max(b, x[1])
-                tok = self._segnaposto(originale[a:b])
+                tok = self._segnaposto(originale[a:b], originale)
                 nuove.append((a, b, tok, "SEGNAPOSTO"))
                 usati += 1
             nuove.sort()
@@ -2122,7 +2407,7 @@ class Sessione:
             finto = "".join(out)
             self._toccata()
         # ultima difesa: tutto il testo come segnaposto (non succede sui banchi, ma il testo alterato non deve uscire)
-        tok = self._segnaposto(originale)
+        tok = self._segnaposto(originale, originale)
         log.warning("controllo di invarianza: testo intero sostituito da un segnaposto")
         return tok, [(0, len(originale), tok, "SEGNAPOSTO")], usati + 1
 
@@ -2160,23 +2445,34 @@ class Sessione:
             b = y
         return a, b
 
-    def _segnaposto(self, pezzo: str) -> str:
+    def _segnaposto(self, pezzo: str, evita: str = "") -> str:
         """Segnaposto di un pezzo di testo: lo stesso pezzo ha sempre lo stesso segnaposto, anche dopo aver salvato e
-        riaperto la sessione (altrimenti lo stesso testo uscirebbe ogni volta diverso)."""
-        for tok, v in self.segnaposti.items():
-            if v == pezzo:
-                return tok
+        riaperto la sessione (altrimenti lo stesso testo uscirebbe ogni volta diverso). Un segnaposto nuovo non è mai
+        uno di quelli già scritti in `evita` (il testo originale: un testo già pseudonimizzato ripassato, o un altro
+        sistema che usa la stessa grafia). La ricerca del pezzo usa un indice in memoria: con centinaia di migliaia di
+        segnaposti scorrere la mappa a ogni pezzo nuovo rendeva i tempi quadratici."""
+        inv = self._segnaposti_inv
+        if inv is None or inv[0] is not self.segnaposti or inv[1] != len(self.segnaposti):
+            indice: dict = {}
+            for t, v in self.segnaposti.items():
+                indice.setdefault(v, t)  # il primo, come la scansione in ordine
+            inv = self._segnaposti_inv = [self.segnaposti, len(self.segnaposti), indice]
+        tok = inv[2].get(pezzo)
+        if tok is not None:
+            return tok
         self._n_segnaposto += 1
         tok = f"⟦S{self._n_segnaposto}⟧"
-        while tok in self.segnaposti:
+        while tok in self.segnaposti or tok in evita:
             self._n_segnaposto += 1
             tok = f"⟦S{self._n_segnaposto}⟧"
         self.segnaposti[tok] = pezzo
+        inv[1] += 1
+        inv[2][pezzo] = tok
         return tok
 
     def ner_memorizzato(self, testo: str) -> bool:
         import hashlib
-        return self.ner is not None and hashlib.sha256(testo.encode("utf-8")).hexdigest() in self._cache_ner
+        return self.ner is not None and hashlib.sha256(testo.encode("utf-8", "surrogatepass")).hexdigest() in self._cache_ner
 
     def _da_ner(self, testo, schemi, avvisi, zone=None) -> list:
         import hashlib
@@ -2184,7 +2480,7 @@ class Sessione:
         try:
             for a, b in (zone if zone else [(0, len(testo))]):
                 pezzo = testo[a:b]
-                chiave = hashlib.sha256(pezzo.encode("utf-8")).hexdigest()
+                chiave = hashlib.sha256(pezzo.encode("utf-8", "surrogatepass")).hexdigest()
                 t = self._cache_ner.get(chiave)
                 if t is None:
                     t = self.ner.riconosci(pezzo)
@@ -2317,7 +2613,15 @@ class Sessione:
                 return None
             delta = self._delta_nascita(d.data) if self._solo_nascita else self.delta
             nuovo = sposta(d, testo, delta, self._lingua != "it")
-            if self.date_sup.get(nuovo, d.testo) != d.testo:  # «2/10/2025» e «02/10/2025» non devono dare la stessa forma finta
+            if d.speciale.get("cifre_ocr"):
+                # «I2/O3/I961» e «12/03/1961» sono due testi: la forma finta dell'OCR non deve essere quella della data
+                # pulita (spostata di `delta`), se no al ritorno una delle due non torna com'era
+                for extra in range(1, 40):
+                    nuovo = sposta(d, testo, delta + extra, self._lingua != "it")
+                    if self.date_sup.get(nuovo, d.testo) == d.testo:
+                        break
+                delta += extra
+            elif self.date_sup.get(nuovo, d.testo) != d.testo:  # «2/10/2025» e «02/10/2025» non devono dare la stessa forma finta
                 nuovo = sposta(d, testo, delta, self._lingua != "it", zeri_come_originale=True)
             if nuovo not in self.date_sup:
                 self.date_sup[nuovo] = d.testo
@@ -2370,8 +2674,8 @@ class Sessione:
             return G.stampo(v, self._valore("TELEFONO", v, lambda: G.cifre_casuali(rng, len(canon("TELEFONO", v)), True))["f"])
         if t == "TELEFONO":
             naz = canon("TELEFONO", v)
-            f = self._valore("TELEFONO", v, lambda: G.finto_telefono(rng, naz))["f"]
-            cifre = re.sub(r"\D", "", v)
+            f = self._valore("TELEFONO", v, lambda: G.finto_telefono(rng, naz.translate(_CIFRE_OCR)))["f"]
+            cifre = re.sub(r"\D", "", v.translate(_CIFRE_OCR))  # «366 6I23413»: la «I» è una cifra, nel finto torna cifra
             return G.stampo(v, cifre[: len(cifre) - len(naz)] + f)
         if t == "EMAIL" and s.meta.get("rotta"):  # «nome.cognome @pec.it»: si ricompone; il ritorno esatto lo dà un segnaposto
             return self._finto_email(R.email_ricomposta(v))
@@ -2644,11 +2948,36 @@ class Sessione:
         out = [(m.start(), m.end()) for m in rx.finditer(testo)] if rx is not None else []
         for rx in self._rx_schemi_intoccabili:
             out += [(m.start(), m.end()) for m in rx.finditer(testo) if m.end() > m.start()]
+        if "⟦" in testo:  # segnaposti già scritti nel testo («⟦S1000⟧»): le cifre non sono un codice da cambiare
+            out += [(m.start(), m.end()) for m in RE_SEGNAPOSTO.finditer(testo)]
         # di serie: abbreviazioni, riferimenti di legge e citazioni di giurisprudenza (dati pubblici, mai finti)
         if self._zone_giu[0] != testo:
             self._zone_giu = (testo, GIU.zone(testo, self.cause_nostre))
         ferme, date = self._celle_di(testo)
-        return out + self._zone_giu[1] + ferme + date + self._zone_atti(testo)
+        return out + self._zone_giu[1] + ferme + date + self._zone_atti(testo) + self._zone_mediche(testo)
+
+    def _zone_mediche(self, testo: str) -> list:
+        """Eponimi, farmaci con la dose, valori e codici clinici (medicina.py), da lasciare veri; non con
+        sanitari="sostituisci". Una zona con dentro una persona già nota alla sessione (un cognome che non è un eponimo né
+        una parola clinica) non vale: nel dubbio la persona. L'ultimo testo resta in memoria."""
+        if self.config.sanitari == "sostituisci":
+            return []
+        t, valore = getattr(self, "_ultime_zone_mediche", (None, []))
+        if t != testo:
+            valore = []
+            for a, b in MED.zone(testo, R.NOMI, R.COGNOMI):
+                persona = False
+                for w in re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)?", testo[a:b]):
+                    k = norm(w)
+                    u = self.unita.get(k)
+                    if (u and u.get("ruolo") and k not in MED.EPONIMI_TUTTI and not MED.parola_medica(w)
+                            and not self._debole(k)):
+                        persona = True
+                        break
+                if not persona:
+                    valore.append((a, b))
+            self._ultime_zone_mediche = (testo, valore)
+        return valore
 
     def _celle_di(self, testo: str) -> tuple[list, list]:
         """Celle numeriche, riferimenti di cella e numeri di documento (da non toccare) e celle di sola data di un testo
@@ -2663,7 +2992,7 @@ class Sessione:
             return []
         t, valore = getattr(self, "_ultime_zone_atti", (None, []))
         if t != testo:
-            valore = R.enti_pubblici(testo) + R.numeri_atti(testo)
+            valore = R.enti_pubblici(testo) + R.numeri_atti(testo) + R.strutture_sanitarie(testo)
             self._ultime_zone_atti = (testo, valore)
         return valore
 
@@ -2689,11 +3018,16 @@ class Sessione:
         if R.RE_TITOLO.search(testo[max(0, a - 14):a]) or R.RE_STUDIO_PRIMA.search(testo[max(0, a - 80):a]):
             return True  # anche «Studio Associato Verdi»
         vicine =[re.match(r"[ \t]([^\W\d_]+)", testo[b:b + 40]), re.search(r"([^\W\d_]+)[ \t]$", testo[max(0, a - 40):a])]
+        giorno = norm(testo[a:b]) in R._GIORNI_NOMI  # «Domenica Esposito», «Sabato Righetti»: basta il cognome accanto
+        if giorno and re.search(r"(?i)(?:nome|nominativo|paziente)[ \t]*[:\t][ \t]*$", testo[max(0, a - 20):a]):
+            return True  # «NOME\tDOMENICA»
         for m in vicine:
             if m and m.group(1)[:1].isupper():
                 n = norm(m.group(1))
                 u = self.unita.get(n)
                 if (n in R.NOMI and not R.parola_debole(n)) or (u and u["ruolo"] == "nome" and not self._debole(n)):
+                    return True
+                if giorno and ((n in R.COGNOMI and not R.parola_debole(n)) or (u and u["ruolo"] == "cognome" and not self._debole(n))):
                     return True
         return False
 
@@ -2709,6 +3043,17 @@ class Sessione:
         return (self.unita[k].get("ruolo") == "nome" and k in dati.NOMI_PAROLA
                 and R._precedente(testo, a) in _FORMULE_NOME_PAROLA
                 and not self._contesto_di_persona(testo, a, b) and not self._cognome_accanto(testo, b))
+
+    def _cognome_vicino(self, testo: str, a: int, b: int) -> bool:
+        """Subito prima o subito dopo c'è un cognome noto alla sessione o degli elenchi curati («MELIS NELLO»)."""
+        if self._cognome_accanto(testo, b):
+            return True
+        x = re.search(r"([^\W\d_][\w'’]*)[ \t]+$", testo[max(0, a - 40):a])
+        if not x or not x.group(1)[:1].isupper():
+            return False
+        n = norm(x.group(1))
+        u = self.unita.get(n)
+        return n in R.COGNOMI_BASE or bool(u and u.get("ruolo") == "cognome")
 
     def _cognome_accanto(self, testo: str, b: int) -> bool:
         """Dopo il nome viene un cognome noto alla sessione o degli elenchi curati («Fede Gallo»)."""
@@ -2737,12 +3082,20 @@ class Sessione:
     def _occorrenze_note(self, testo: str) -> list:
         rx, indice, candidate = self._schema_noti(testo)
         out = []
-        fermi = self._fermi(testo) if rx is not None else []
+        fermi = Zone(self._fermi(testo)) if rx is not None else None
         for m in (rx.finditer(testo) if rx is not None else ()):
             tipo, k = indice[m.lastgroup]
             w = m.group(0)
-            if fermi and any(a < m.end() and m.start() < b for a, b in fermi):
+            if fermi.tocca(m.start(), m.end()):
                 continue
+            if tipo == "COGNOME" and " " in w and _preposizione_davanti(w):
+                # noto il notaio «Da Desiderio», ma in «bonifico da DESIDERIO NICOLA» «da» è la preposizione: vale
+                # solo quel che segue, se è noto anche da solo
+                m = rx.match(testo, m.start() + w.index(" ") + 1)
+                if m is None:
+                    continue
+                tipo, k = indice[m.lastgroup]
+                w = m.group(0)
             if tipo in ("NOME", "COGNOME", "CITTA", "VIA", "AZIENDA") and w.islower():
                 nel_file = "_" in (testo[m.start() - 1:m.start()] + testo[m.end():m.end() + 1])  # «rossi_mario.pdf»
                 if tipo in ("NOME", "COGNOME") and not self.unita[k].get("min") and self._min_sicuro(k, self.unita[k]["f"]):
@@ -2756,7 +3109,9 @@ class Sessione:
                          or re.match(r"[/\-.]\w", testo[m.end():m.end() + 2]))):
                 continue  # «07/2025» (pratica) dentro la data «01/07/2025»
             if tipo in ("NOME", "COGNOME"):
-                if k in GIU.PAROLE_FUNZIONE or GIU.abbreviazione_col_punto(testo, m.end(), w):
+                if (k in GIU.PAROLE_FUNZIONE and not (k in _NOMI_FUNZIONE and w[:1].isupper()
+                                                       and self._cognome_vicino(testo, m.start(), m.end()))
+                        or GIU.abbreviazione_col_punto(testo, m.end(), w)):
                     continue  # «di», «del» entrati in mappa da soli: mai più sostituiti; «Cass.», «Pres.» neanche
                 if re.match(r"['’](?!s(?![\w]))[a-zà-ÿ]", testo[m.end():m.end() + 3]):
                     continue  # «Com'è», «Dov'era»: una parola elisa non è il cognome noto «Com»
@@ -2774,8 +3129,8 @@ class Sessione:
             prec = R._precedente(testo, m.start()) if tipo in ("NOME", "COGNOME") else ""
             if prec in _SANTI and self.config.modalita != "fuga" and not (prec == "s." and tipo == "COGNOME"):  # «S. Rossi» è un'iniziale
                 continue
-            if tipo == "COGNOME" and prec in _PREPOSIZIONI_LUOGO and k in dati.LUOGHI_IT:
-                continue  # il sig. Ferrara è noto, ma «nato a Ferrara», «per Ferrara» restano la città
+            if tipo == "COGNOME" and prec in _PREPOSIZIONI_LUOGO and k in dati.LUOGHI_IT and not _nome_dopo(testo, m.end(), w):
+                continue  # il sig. Ferrara è noto, ma «nato a Ferrara», «per Ferrara» restano la città (non «DI FASANO ANNA»)
             if (tipo == "COGNOME" and k in dati.COGNOMI_PAROLA and R._denominazione(testo, m.end())
                     and not R.RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()])):
                 continue  # «Villa dei Fiori» resta una struttura anche se la sessione conosce un sig. Villa
@@ -2788,6 +3143,13 @@ class Sessione:
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": self._forma_finta(self.valori[k], w, self.valori[k]["f"], False)}))
             elif tipo == "SANITARIO" and self.config.sanitari != "sostituisci":
                 continue
+            elif (tipo == "VIA" and " " not in w.strip()
+                  and re.match(r"[^\n]{0,40}?(?<![\w])(?i:s\.?\s?r\.?\s?l|s\.?\s?p\.?\s?a|s\.?\s?n\.?\s?c|s\.?\s?a\.?\s?s)\.?(?![\w])",
+                               testo[m.end():m.end() + 50])
+                  and not re.search(rf"(?i)(?<![\w])(?:{R._VIA})[ \t]+$", testo[max(0, m.start() - 20):m.start()])):
+                continue  # nota «VIA INDUSTRIALE», ma «Lavanderia Industriale Aurora S.r.l.» è un aggettivo, non la via
+            elif tipo == "VIA" and _via_pubblica(self.valori[k]["r"]) and not _contesto_via(testo, m.start(), m.end()):
+                continue  # «via Roma 12» nota: «Roma, 12 marzo», «nato a Roma», «come scrisse Dante» restano parole
             elif tipo in ("PRATICA", "DOCUMENTO", "CODICE", "NUMERO", "TARGA", "CAP") + TIPI_EN:
                 f = self.valori[k]["f"]
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": G.stampo(w, canon(tipo, f)) if tipo != "PRATICA" else f}))
@@ -2930,12 +3292,19 @@ class Sessione:
                 if c not in cifre:
                     continue
                 if gruppi is None:  # numeri fatti di gruppi di cifre («081 / 123 45 67», «+39 333.123.4567»)
-                    gruppi = re.findall(r"\+?\d(?:[\d \t.\-/()]|\n(?=\d))*\d", testo)
+                    # le date non sono telefoni: «02/03/2021» ha le cifre di «02 0320 21», ma resta vera di proposito
+                    senza_date = _RE_DATA_VERIFICA.sub(lambda m: " " * len(m.group(0)), testo)
+                    gruppi = re.findall(r"\+?\d(?:[\d \t.\-/()]|\n(?=\d))*\d", senza_date)
                 trovati = [g for g in gruppi if _telefono_in(g, c)]
             else:
                 if piatto is None:
                     piatto = re.sub(r"[\s\-.]", "", testo).upper()
-                trovati = [c] * piatto.count(c)
+                if c not in piatto:
+                    continue
+                # spezzato da spazi, punti, trattini o a capo, ma non dentro un numero o un codice più lungo
+                # («123.123456789031» non contiene la partita IVA «12345678903»)
+                pat = r"[\s.\-]*".join(re.escape(x) for x in c)
+                trovati = [c] * len(re.findall(rf"(?<![0-9A-Za-z])(?<![0-9][.,]){pat}(?![0-9A-Za-z])", testo, re.I))
             extra = len(trovati) - veri_da_schemi.get(k, 0)
             if extra > 0:
                 uscita[tipo]["vero_rimasto"].extend(trovati[:extra])
@@ -2993,6 +3362,8 @@ class Sessione:
         self._controlla_scadenza()
         spans: list[R.Span] = []
         incerti: list[dict] = []
+        dritti, curvi = "'" in testo, "’" in testo
+        self._apostrofo_ritorno = "’" if curvi and not dritti else "'" if dritti and not curvi else None
         for m in RE_SEGNAPOSTO.finditer(testo):
             if m.group(0) in self.segnaposti:
                 spans.append(R.Span(m.start(), m.end(), "CALCOLO", m.group(0), 1.0, {"nuovo": self.segnaposti[m.group(0)]}))
@@ -3013,7 +3384,7 @@ class Sessione:
                 if s.tipo == "TELEFONO":
                     naz_r = canon("TELEFONO", reale)
                     cifre = re.sub(r"\D", "", s.testo)
-                    nuovo = G.stampo(s.testo, cifre[: len(cifre) - len(naz_r)] + naz_r)
+                    nuovo = G.stampo(s.testo, cifre[: len(cifre) - len(naz_r)] + naz_r)  # anche con la «I» dell'OCR
                 elif s.tipo == "PIVA":
                     p = re.match(r"IT\s?", s.testo, re.I).group(0) if s.testo.upper().startswith("IT") else ""
                     nuovo = p + G.stampo(s.testo[len(p):], canon("PIVA", reale))
@@ -3060,7 +3431,7 @@ class Sessione:
                             incerti.append({"testo": w, "inizio": m.start(), "fine": m.end(),
                                             "motivo": "numero civico non presente nella mappa: lasciato com'è"})
                             civ_r = cv
-                        nuovo = applica_caso(via_txt, v["r"]) + m.group(f"sc{i}") + civ_r
+                        nuovo = self._forma_vera(v, via_txt, False) + m.group(f"sc{i}") + civ_r
                     else:
                         nuovo = applica_caso(w, v["r"])
                     pc = m.group(f"pc{i}") if f"pc{i}" in rx.groupindex else None  # groupdict() costruiva migliaia di voci
@@ -3139,16 +3510,28 @@ class Sessione:
         # d) date: spostamento inverso dentro la finestra della sessione
         spans += self._date_inverse(testo, incerti, contesto_anno)
         if self.zone_viste:  # una citazione o una legge letta così negli originali torna com'è («Trib. Roma, …»)
-            ferme = [(a, b) for a, b in GIU.zone(testo, self.cause_nostre)
-                     if b - a > 12 and GIU.impronta(testo[a:b]) in self.zone_viste]
-            ferme += [(a, b) for a, b in self._zone_atti(testo) if GIU.impronta(testo[a:b]) in self.zone_viste]
+            # le zone si leggono come all'andata: sul testo normalizzato («INPS DI SALERNO» con lo spazio stretto
+            # non era una zona, e «SALERNO», finto di un'altra città nata dopo, tornava «PERUGIA»)
+            zt, zi, zf = _normalizza(testo) if _STRANI.search(testo) else (testo, None, None)
+            ferme = [(a, b) for a, b in GIU.zone(zt, self.cause_nostre)
+                     if b - a > 12 and GIU.impronta(zt[a:b]) in self.zone_viste]
+            ferme += [(a, b) for a, b in self._zone_atti(zt) + self._zone_mediche(zt)
+                      if GIU.impronta(zt[a:b]) in self.zone_viste]
+            if zi is not None:
+                ferme = [(zi[a], zf[b - 1]) for a, b in ferme if b > a]
             if ferme:
-                spans = [s for s in spans if s.tipo == "CALCOLO" or not any(a <= s.inizio and s.fine <= b for a, b in ferme)]
+                zf = _Intervalli(ferme)
+                spans = [s for s in spans if s.tipo == "CALCOLO" or not zf.contiene(s.inizio, s.fine)]
         if TAB.tabellare(testo):  # celle numeriche e riferimenti di cella: all'andata non si toccano, al ritorno neanche
             ferme, date_c = TAB.celle_ferme_ritorno(testo)
             if ferme or date_c:
                 spans = [s for s in spans if s.tipo == "CALCOLO" or not (
                     _tocca(s, ferme) or (s.tipo != "DATA" and _tocca(s, date_c)))]
+        # Un numero finto attaccato a una data non è quel numero: il finto «11/2024» di una pratica dentro la data vera
+        # «08/11/2024» la faceva tornare «08/15/2024» (la mappa cresce: un testo pseudonimizzato prima, ripristinato dopo
+        # altri documenti). All'andata vale la stessa regola (_occorrenze_note).
+        spans = [s for s in spans if not (s.tipo in _TIPI_NUMERICI_INCOLLABILI and (
+            re.search(r"\d[/\-.]$", testo[max(0, s.inizio - 2):s.inizio]) or re.match(r"[/\-.]\d", testo[s.fine:s.fine + 2])))]
         finali = R.arbitra(spans)
         out, cur, sostituzioni, conteggi = [], 0, [], {}
         for s in finali:

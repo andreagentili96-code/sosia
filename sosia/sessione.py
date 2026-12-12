@@ -117,6 +117,17 @@ ISTRUZIONI_MARCATORI = (
     "Le annotazioni [età N anni] o [age N] nel documento sono già calcolate rispetto a oggi.")
 RE_MARCATORE = re.compile(r"⟦\s*(?P<tipo>OGGI|ETA|ETÀ|GIORNI|SCADENZA|TERMINE)\s*(?::\s*(?P<arg>[^⟧]{1,70}))?⟧", re.I)
 RE_SEGNAPOSTO = re.compile(r"⟦S\d+⟧")
+# Nomi letti male dalla scansione: «Espos1to», «FE0RANTE» (cifra al posto di una lettera), «ESPOSlTO» (l al posto di I),
+# «Esp osito» (spazio in mezzo). Se la forma pulita è una persona nota, la variante prende lo stesso alias con lo
+# stesso difetto («Zanard1», «Zan ardi»): la persona resta riconoscibile e il ripristino ridà la forma letta.
+_L_OCR = dati.LETTERE_MAIUSCOLE + dati.LETTERE_MINUSCOLE
+_RE_OCR_CIFRA = re.compile(rf"(?<![\w])[{_L_OCR}]+[01][{_L_OCR}01]*(?![\w])")
+_RE_OCR_ELLE = re.compile(r"(?<![\w])[A-Z]+l[A-Zl]*(?![\w])")
+_RE_OCR_SPEZZATA = re.compile(rf"(?<![\w])(?=([{dati.LETTERE_MAIUSCOLE}][{dati.LETTERE_MINUSCOLE}]*) "
+                              rf"([{dati.LETTERE_MINUSCOLE}]{{2,}})(?![\w])|([{dati.LETTERE_MAIUSCOLE}]+) "
+                              rf"([{dati.LETTERE_MAIUSCOLE}]{{2,}})(?![\w]))")
+_GEMELLE_OCR = {"0": "o", "1": "il", "l": "i"}
+_PREPOSIZIONI_LUOGO = {"a", "ad", "da", "per", "in", "verso", "di", "presso", "tra", "fra"}
 RE_ANNOTAZIONE_ETA = re.compile(r" ?\[(?:età \d{1,3} ann[oi]|age \d{1,3})\]")
 
 
@@ -1013,6 +1024,10 @@ class Sessione:
         n = re.sub(r"\s+", " ", norm(testo_unita))
         if n in self.unita:
             return self.unita[n]
+        if self.unita and " " not in testo_unita.strip():  # «Espos1to» trovato come nome nuovo: è l'«Esposito» già noto
+            voce = self._variante_ocr(testo_unita.strip())
+            if voce is not None:
+                return voce
         if ruolo == "nome" and genere is None:
             genere = R.genere_nome(testo_unita) or DE.genere(testo_unita) or ("F" if n.endswith("a") else "M")
         forma = " ".join(w if not w.isupper() or len(w) < 2 else w.capitalize() for w in testo_unita.split())
@@ -1035,6 +1050,96 @@ class Sessione:
         self._registrazioni.append((self._versione + 1, forma.lower()))
         self._toccata()
         return voce
+
+    def _pulite_ocr(self, w: str) -> list:
+        """Forme pulite possibili di una parola letta male («Espos1to» → «Esposito», «Esposlto»)."""
+        alto = classe_caso(w) == "upper"
+        scelte = []
+        for c in w:
+            if c == "0":
+                scelte.append(("O" if alto else "o",))
+            elif c == "1":
+                scelte.append(("I", "L") if alto else ("i", "l"))
+            elif c == "l" and alto:
+                scelte.append(("I",))
+            else:
+                scelte.append((c,))
+        forme = [""]
+        for alt in scelte:
+            forme = [f + a for f in forme for a in alt]
+            if len(forme) > 8:
+                return []
+        return [f for f in forme if f != w]
+
+    def _variante_ocr(self, w: str, pulita: str | None = None) -> dict | None:
+        """Voce di una variante letta male di una persona nota: stesso alias con lo stesso difetto. `pulita`: la forma
+        pulita già nota (parola spezzata); altrimenti si cerca fra le forme pulite possibili. None se non è una variante."""
+        voce_p = None
+        for p in ([pulita] if pulita else self._pulite_ocr(w)):
+            v = self.unita.get(re.sub(r"\s+", " ", norm(p)))
+            if v is not None and len(p) >= 4:
+                voce_p, pulita = v, p
+                break
+        if voce_p is None:
+            return None
+        cls = classe_caso(pulita)
+        f = voce_p["f"]
+        finto = f.upper() if cls == "upper" else f.lower() if cls == "lower" else applica_caso(pulita, f, True)
+        if " " in w and " " not in pulita:  # «Esp osito» → «Zan ardi»
+            k = min(max(1, w.index(" ")), len(finto) - 1)
+            rotto = finto[:k] + " " + finto[k:]
+        elif len(w) == len(pulita) and " " not in finto:
+            out, prese = list(finto), set()
+            for i, (a, b) in enumerate(zip(w, pulita)):
+                if a == b:
+                    continue
+                gemelle = _GEMELLE_OCR.get(a, "")
+                j = i if i < len(out) and out[i].lower() == b.lower() and i not in prese else next(
+                    (j for j in range(1, len(out)) if out[j].lower() in gemelle and j not in prese), None)
+                if j is None:  # nessuna lettera gemella nell'alias: il difetto va nella stessa posizione
+                    j = min(max(1, i), len(out) - 1)
+                prese.add(j)
+                out[j] = a
+            rotto = "".join(out)
+        else:
+            return None
+        n, nf = re.sub(r"\s+", " ", norm(w)), re.sub(r"\s+", " ", norm(rotto))
+        if rotto == finto or nf in self.unita_finte or nf in self.unita or n in self.unita_finte:
+            return None
+        voce = {"ruolo": voce_p["ruolo"], "r": w, "f": rotto, "g": voce_p.get("g"), "superfici": {classe_caso(w): w}}
+        self.unita[n] = voce
+        self.unita_finte[nf] = n
+        self._registrazioni.append((self._versione + 1, w.lower()))
+        self._toccata()
+        return voce
+
+    def _noti_ocr(self, testo: str) -> list:
+        """Occorrenze lette male di persone note che le altre regole non hanno visto: «Espos1to», «Esp osito»."""
+        if not self.unita:
+            return []
+        out = []
+        for rx in (_RE_OCR_CIFRA, _RE_OCR_ELLE):
+            for m in rx.finditer(testo):
+                w = m.group(0)
+                if norm(w) in self.unita or len(w) < 4 or not w[:1].isupper():
+                    continue
+                voce = self._variante_ocr(w)
+                if voce is not None:
+                    out.append(R.Span(m.start(), m.end(), "NOME" if voce["ruolo"] == "nome" else "COGNOME", w, 1.0,
+                                      {"nuovo": voce["f"]}))
+        for m in _RE_OCR_SPEZZATA.finditer(testo):
+            a, b = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+            unita = norm(a + b)
+            if len(a) + len(b) < 5 or unita not in self.unita or (
+                    len(a) > 1 and (norm(a) in PF.PAROLE_COMUNI or norm(a) in dati._GREZZE_IT)):
+                continue  # «La rosa», «Del monte» restano parole anche se la sessione conosce un sig. Larosa
+            w = a + " " + b
+            voce = self.unita.get(norm(w)) or self._variante_ocr(w, a + b)
+            if voce is not None and voce.get("r", "").replace(" ", "").lower() == unita:
+                fine = m.start() + len(w)
+                out.append(R.Span(m.start(), fine, "NOME" if voce["ruolo"] == "nome" else "COGNOME", w, 1.0,
+                                  {"nuovo": self._forma_finta(voce, w, voce["f"], False)}))
+        return out
 
     def registra_persona(self, nome: str | None, cognome: str | None, genere: str | None = None,
                          vietati: set | None = None) -> dict:
@@ -1187,13 +1292,27 @@ class Sessione:
 
     def _finto_cf(self, reale: str) -> str:
         tentativi = [0]
+        compatto = canon("CF", reale)
+        pulito = V.cf_da_ocr(compatto, valido=False)
+        if pulito and pulito != compatto and f"CF|{compatto}" not in self.valori:
+            # letto male dalla scansione («BLLMRC7OA01H7O3I»): un codice valido della stessa persona finta del codice
+            # pulito (stesso nome, stessa nascita), con un altro comune; il ripristino ridà la forma letta
+            base = self._finto_cf(pulito)
+
+            def sporco():
+                tentativi[0] += 1
+                if tentativi[0] > 50:
+                    return self._cf_inventato(pulito, tentativi[0])
+                primi = base[:11] + self._rng.choice(dati.COMUNI)[3]
+                return primi + V.controllo_cf(primi)
+            return self._valore("CF", reale, sporco)["f"]
 
         def crea():
             tentativi[0] += 1
             if tentativi[0] > 1:
                 return self._cf_inventato(reale, tentativi[0])
-            info = V.decodifica_cf(reale, self.oggi_reale)
-            s = reale.upper()
+            s = pulito or compatto  # «BLL MRC 70A01 H703I», «B.L.L.M.R.C…»: il nome si legge dal codice compatto
+            info = V.decodifica_cf(s, self.oggi_reale)
             persona = self._persona_da_cf().get(s[:6])
             if persona is None:
                 persona = (self._rng.choice(dati.ALIAS_COGNOMI), self._rng.choice(dati.ALIAS_NOMI_M + dati.ALIAS_NOMI_F))
@@ -1772,8 +1891,8 @@ class Sessione:
                 sost.append((s.inizio, s.fine, r, s.tipo))
                 dettagli.append((s.tipo, s.testo, r))
         # Occorrenze dei valori già noti (anche di documenti precedenti) e delle unità di nome.
-        noti = self._occorrenze_note(testo)
-        tutti = [R.Span(a, b, t, testo[a:b], 1.0, {"nuovo": n}) for a, b, n, t in sost] + noti
+        noti = self._occorrenze_note(testo) + self._noti_ocr(testo)
+        tutti =[R.Span(a, b, t, testo[a:b], 1.0, {"nuovo": n}) for a, b, n, t in sost] + noti
         finali = R.arbitra(tutti)
         out, cur, sostituzioni, conteggi = [], 0, [], {}
         for s in finali:
@@ -1829,14 +1948,19 @@ class Sessione:
             # pezzi da coprire: le sostituzioni toccate, oppure il testo vero attorno al punto alterato (parole intere)
             pezzi = []
             for a, b in rotti:
-                toccate = [(x, y) for x, y, _, _ in sostituzioni if x < b and a < y]
+                toccate = [(x, y, t) for x, y, _, t in sostituzioni if x < b and a < y]
                 if toccate:
-                    pezzi += toccate
+                    for x, y, t in toccate:
+                        pezzi.append(self._allarga_nome(originale, x, y, sostituzioni) if t in ("NOME", "COGNOME", "INIZIALE")
+                                     else (x, y))
                 else:
                     while a > 0 and not originale[a - 1].isspace():
                         a -= 1
                     while b < len(originale) and not originale[b].isspace():
                         b += 1
+                    # un nome vero che è anche l'alias di un'altra persona: è un nome, e il resto del nome va con lui
+                    if any(norm(w) in self.unita_finte for w in re.findall(r"[^\W\d_][\w'’]*", originale[a:b])):
+                        a, b = self._allarga_nome(originale, a, b, sostituzioni)
                     pezzi.append((a, b))
             pezzi.sort()
             uniti = []
@@ -1873,6 +1997,40 @@ class Sessione:
         tok = self._segnaposto(originale)
         log.warning("controllo di invarianza: testo intero sostituito da un segnaposto")
         return tok, [(0, len(originale), tok, "SEGNAPOSTO")], usati + 1
+
+    def _allarga_nome(self, originale: str, a: int, b: int, sostituzioni: list) -> tuple[int, int]:
+        """Un pezzo di nome che diventa segnaposto porta con sé le parole di nome vere accanto, non sostituite:
+        «Mario Rossi» non deve uscire «Mario ⟦S9⟧». Si allarga di al più due parole per lato, sulla stessa riga o
+        oltre un solo a capo, solo su parole maiuscole che non sono parole comuni (o che sono nomi o cognomi noti)."""
+        def di_nome(w: str) -> bool:
+            if not w[:1].isupper() or len(w) < 2:
+                return False
+            n = norm(w)
+            if n in R.NOMI or n in R.COGNOMI or n in self.unita:
+                return True
+            pulita = n.replace("0", "o").replace("1", "i")
+            return n not in PF.PAROLE_COMUNI and n not in dati.NON_NOMI and pulita not in PF.PAROLE_COMUNI
+
+        def libera(x: int, y: int) -> bool:
+            return not any(s < y and x < e for s, e, _, _ in sostituzioni)
+
+        for _ in range(2):
+            m = re.search(r"([^\W_][\w'’]*)([ \t]+|[ \t]*\n[ \t]*)$", originale[max(0, a - 60):a])
+            if not m:
+                break
+            x = a - len(m.group(0))
+            if not (di_nome(m.group(1)) and libera(x, a)):
+                break
+            a = x
+        for _ in range(2):
+            m = re.match(r"([ \t]+|[ \t]*\n[ \t]*)([^\W_][\w'’]*)", originale[b:b + 60])
+            if not m:
+                break
+            y = b + m.end()
+            if not (di_nome(m.group(2)) and libera(b, y)):
+                break
+            b = y
+        return a, b
 
     def _segnaposto(self, pezzo: str) -> str:
         """Segnaposto di un pezzo di testo: lo stesso pezzo ha sempre lo stesso segnaposto, anche dopo aver salvato e
@@ -2364,9 +2522,9 @@ class Sessione:
 
     def _contesto_di_persona(self, testo: str, a: int, b: int) -> bool:
         """Un titolo prima («il dott. Sentenza») o un nome di battesimo accanto («Sentenza Mario», «Anna COM»)."""
-        if R.RE_TITOLO.search(testo[max(0, a - 14):a]):
-            return True
-        vicine = [re.match(r"[ \t]([^\W\d_]+)", testo[b:b + 40]), re.search(r"([^\W\d_]+)[ \t]$", testo[max(0, a - 40):a])]
+        if R.RE_TITOLO.search(testo[max(0, a - 14):a]) or R.RE_STUDIO_PRIMA.search(testo[max(0, a - 80):a]):
+            return True  # anche «Studio Associato Verdi»
+        vicine =[re.match(r"[ \t]([^\W\d_]+)", testo[b:b + 40]), re.search(r"([^\W\d_]+)[ \t]$", testo[max(0, a - 40):a])]
         for m in vicine:
             if m and m.group(1)[:1].isupper():
                 n = norm(m.group(1))
@@ -2438,6 +2596,8 @@ class Sessione:
             prec = R._precedente(testo, m.start()) if tipo in ("NOME", "COGNOME") else ""
             if prec in _SANTI and self.config.modalita != "fuga" and not (prec == "s." and tipo == "COGNOME"):  # «S. Rossi» è un'iniziale
                 continue
+            if tipo == "COGNOME" and prec in _PREPOSIZIONI_LUOGO and k in dati.LUOGHI_IT:
+                continue  # il sig. Ferrara è noto, ma «nato a Ferrara», «per Ferrara» restano la città
             if (tipo == "COGNOME" and k in dati.COGNOMI_PAROLA and R._denominazione(testo, m.end())
                     and not R.RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()])):
                 continue  # «Villa dei Fiori» resta una struttura anche se la sessione conosce un sig. Villa
@@ -2582,6 +2742,10 @@ class Sessione:
                     nuovo = (re.match(r"IT\s?", s.testo).group(0) if s.testo.upper().startswith("IT") else "") + canon("PIVA", reale)
                 else:
                     nuovo = G.stampo(s.testo, canon(s.tipo, reale)) if s.tipo != "PRATICA" else reale
+                    esatto = re.sub(r"[\s\-./]", "", reale)
+                    if s.tipo == "CF" and not (esatto.isupper() or esatto.islower()) and len(esatto) == len(canon("CF", s.testo)):
+                        it = iter(esatto)  # «BLLMRC70A0lH703I» letto dalla scansione: torna con la sua l minuscola
+                        nuovo = "".join(next(it) if c.isalnum() else c for c in s.testo)
                 spans.append(R.Span(s.inizio, s.fine, s.tipo, s.testo, 1.0, {"nuovo": nuovo}))
             elif not controllo and s.tipo in ("CF", "IBAN", "CARTA", "PIVA", "TELEFONO", "SSN", "NHS", "NINO", "ROUTING"):
                 c = canon(s.tipo, s.testo)
@@ -2661,7 +2825,13 @@ class Sessione:
                 elif tipo == "DOMINIO":
                     spans.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": self.valori[k]["r"].lower()}))
                 else:
-                    spans.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": applica_caso(w, self.valori[k]["r"])}))
+                    r = self.valori[k]["r"]
+                    nuovo = applica_caso(w, r)
+                    if (tipo in _TIPI_A_CARATTERI and re.search(r"\s", w) and not re.search(r"\s", r)
+                            and re.sub(r"[^\W_]", "", r) == re.sub(r"[^\W_]|\s", "", w)
+                            and len(re.sub(r"[\W_]", "", r)) == len(re.sub(r"[\W_]", "", w))):
+                        nuovo = G.stampo(w, re.sub(r"[\W_]", "", r))  # «1123 / 2019»: torna con gli spazi come scritti
+                    spans.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": nuovo}))
             # Iniziali davanti o dopo un cognome finto
             cognomi_f = ind.cognomi_f
             if ind.cognomi_f_doppi or not SCELTA_VELOCE:

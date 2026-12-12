@@ -132,8 +132,9 @@ def _cognome_parola(w: str, nome: str, titolo: bool) -> bool:
     n, nn = norm(w), norm(nome)
     if nn not in NOMI_BASE or nn in dati.NOMI_PAROLA or not w[:1].isupper() or (w.isupper() and not nome.isupper()):
         return False
-    if (n in _GIU.PAROLE_FUNZIONE or n in _GIU.ABBREVIAZIONI or n in _MAI_COGNOMI_DOPO_NOME or n in dati.LUOGHI_IT
-            or (n in COMUNI and n not in COGNOMI) or n in dati.LESSICO_NON_NOMI or n in _DE.COMMON_WORDS):
+    # un luogo che è anche un cognome diffuso dell'elenco curato («Mario Ferrara», «Anna Messina») chiude la persona
+    if (n in _GIU.PAROLE_FUNZIONE or n in _GIU.ABBREVIAZIONI or n in _MAI_COGNOMI_DOPO_NOME
+            or (n in dati.LUOGHI_IT and n not in COGNOMI_BASE) or (n in COMUNI and n not in COGNOMI) or n in dati.LESSICO_NON_NOMI or n in _DE.COMMON_WORDS):
         return False
     if n in dati.NON_NOMI or n.rstrip(".") in dati.NON_NOMI:
         return titolo and n in _COGNOMI_NON_NOMI
@@ -267,6 +268,13 @@ def _pezzi_fuga(testo: str):
             yield m
 
 
+RE_STUDIO = re.compile(r"(?<![\w])(?i:studio)[ \t]+(?i:legale|notarile|tecnico|medico|commerciale|professionale|associato|"
+                       r"avv\.|avvocati|dentistico)(?:[ \t]+(?i:associato|tributario|internazionale))?[ \t]+(?=[A-ZÀ-Ý])")
+# subito prima di un cognome: «Studio Associato |Verdi», «Studio legale Rossi & |Bianchi»
+RE_STUDIO_PRIMA = re.compile(RE_STUDIO.pattern[:-len(r"(?=[A-ZÀ-Ý])")] + r"(?:[A-ZÀ-Ý][\w'’]*[ \t]*(?:&|e|,)[ \t]+){0,3}$")
+_AGGETTIVO = re.compile(r"(?:ic[oaie]|al[ei]|ari[oa]|iv[oa]|ens[ei])$")
+
+
 def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set | frozenset | None = None) -> list[PersonaCandidata]:
     """`minuscole`: parole scritte in minuscolo nel documento intero (se il testo ne è un pezzo); servono a non
     scambiare per nome una parola comune in maiuscolo o a inizio frase."""
@@ -298,6 +306,21 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         t = m.group(0).strip().lower()
         g = "F" if any(t.startswith(x) for x in dati.TITOLI_FEMMINILI) else None
         aggiungi(leggi_parole(testo, m.end(), titolo=True), "titolo", 0.95, g)
+    for m in RE_STUDIO.finditer(testo):  # «Studio Legale Amato», «Studio legale Rossi & Bianchi»: i cognomi dei professionisti
+        pos = m.end()
+        for _ in range(4):
+            parole = leggi_parole(testo, pos, titolo=True)
+            m2 = PAROLA_NOME.match(testo, pos) if not parole else None
+            if m2 and norm(m2.group(0)) in COGNOMI:  # «Studio Associato Verdi e Neri»: un cognome che è anche una parola
+                parole = [(m2.start(), m2.end(), m2.group(0))]
+            if not parole or not all(norm(p[2]) in COGNOMI or norm(p[2]) in NOMI or (
+                    _cognome_sconosciuto(p[2], minuscole) and not _AGGETTIVO.search(norm(p[2]))) for p in parole):
+                break  # «Studio Medico Pediatrico»: una parola, non un cognome
+            aggiungi(parole, "titolo", 0.9)
+            sep = re.match(r"[ \t]*(?:&|e|,|and)[ \t]+", testo[parole[-1][1]:])
+            if not sep:
+                break
+            pos = parole[-1][1] + sep.end()
     for m in RE_INDIZIO.finditer(testo):
         if re.match(r"(?i)nat[oa]\s+a\b", m.group(0)):
             continue  # «nato a Nocera Inferiore»: dopo c'è un luogo (lo prendono le regole delle città), non una persona
@@ -604,6 +627,36 @@ _DC = "[0-9LMNPQRSTUVlmnpqrstuv]"
 RE_CF_GRUPPI = re.compile(rf"(?<![A-Za-z0-9])[A-Za-z]{{3}}[ ]?[A-Za-z]{{3}}[ ]?{_DC}{{2}}[A-EHLMPR-Ta-ehlmpr-t]{_DC}{{2}}[ ]?"
                           rf"[A-Za-z]{_DC}{{3}}[A-Za-z](?![A-Za-z0-9])")
 RE_CF = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{6}[0-9LMNPQRSTUVlmnpqrstuv]{2}[A-EHLMPR-Ta-ehlmpr-t][0-9LMNPQRSTUVlmnpqrstuv]{2}[A-Za-z][0-9LMNPQRSTUVlmnpqrstuv]{3}[A-Za-z](?![A-Za-z0-9])")
+# Codice fiscale sporcato dalla scansione: O al posto di 0, I o l al posto di 1 (e il contrario fra le lettere).
+# Vale solo se, rimesso a posto, ha la cifra di controllo giusta.
+_DO = "[0-9LMNPQRSTUVlmnpqrstuvOoIi]"
+_LO_CF = "[A-Za-z0158]"
+RE_CF_OCR = re.compile(rf"(?<![A-Za-z0-9]){_LO_CF}{{6}}{_DO}{{2}}[A-EHLMPR-Ta-ehlmpr-t]{_DO}{{2}}{_LO_CF}{_DO}{{3}}{_LO_CF}(?![A-Za-z0-9])")
+# «C.F.», «CF», «cod. fisc.», «codice fiscale»: dopo l'etichetta il codice si legge anche spezzato da spazi, punti o a capo
+RE_ETICHETTA_CF = re.compile(r"(?i)(?<![\w])(?:c\.\s?f\.|c\.?f\b|cod(?:ice)?\.?\s*fisc(?:ale\b|\.))")
+
+
+def _cf_dopo_etichetta(testo: str, i: int) -> tuple[int, int] | None:
+    """Inizio e fine di 16 caratteri alfanumerici dopo un'etichetta del codice fiscale, con al più tre separatori
+    (spazio, punto, trattino, a capo) fra un carattere e l'altro."""
+    n, j, k = len(testo), i, 0
+    while j < n and k < 4 and testo[j] in " \t\n:.-":
+        j, k = j + 1, k + 1
+    inizio, presi, sep, fine = j, 0, 0, j
+    while j < n and presi < 16:
+        c = testo[j]
+        if c.isascii() and c.isalnum():
+            presi, sep, j = presi + 1, 0, j + 1
+            fine = j
+        elif c in " \t.-\n" and presi and sep < 3:
+            sep, j = sep + 1, j + 1
+        else:
+            break
+    if presi != 16 or (fine < n and testo[fine].isascii() and testo[fine].isalnum()):
+        return None
+    return inizio, fine
+
+
 RE_PIVA = re.compile(r"(?<![\w])(?:IT\s?)?\d{11}(?!\d)")
 RE_PIVA_CTX = re.compile(r"(?:p\.?\s?iva|partita\s+iva|c\.?f\.?\s*/\s*p\.?\s?iva|vat|codice\s+fiscale)\s*(?:n\.?|n°|:)?\s*(?P<v>(?:IT\s?)?\d{11})(?!\d)", re.I)
 RE_CARTA = re.compile(r"(?<![\d\w])[3-6]\d{3}(?:[ \-_]?\d){9,15}(?!\d)")
@@ -809,6 +862,16 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
         if not val.isupper() and not V.cf_valido(val):
             continue
         add(Span(m.start(), m.end(), "CF", val, 1.0 if V.cf_valido(val) else 0.8))
+    for m in RE_CF_OCR.finditer(testo):  # «BLLMRC7OA01H7O3I»: si sostituisce come il codice pulito
+        val = m.group(0)
+        if (RE_CF.fullmatch(val) and (val.isupper() or V.cf_valido(val))) or sum(c.islower() for c in val) > 3:
+            continue
+        if V.cf_da_ocr(val):
+            add(Span(m.start(), m.end(), "CF", val, 0.95, {"ocr": True}))
+    for m in RE_ETICHETTA_CF.finditer(testo):  # «C.F. B.L.L.M.R.C…», «C.F.:\nBLLMRC70A01\nH703I», «C.F. BLLMRC7OA01…»
+        pos = _cf_dopo_etichetta(testo, m.end())
+        if pos and V.cf_da_ocr(testo[pos[0]:pos[1]], valido=False):
+            add(Span(pos[0], pos[1], "CF", testo[pos[0]:pos[1]], 1.0, {"ocr": True}))
     for m in RE_PIVA_CTX.finditer(testo):
         add(Span(m.start("v"), m.end("v"), "PIVA", m.group("v"), 1.0))
     for m in RE_PIVA.finditer(testo):

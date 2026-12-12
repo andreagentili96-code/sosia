@@ -29,6 +29,23 @@ All notable changes to this project are documented here. Format based on
   corrente», «CC» («c/c 1000/00012345», «c/c n. 12345/67») stayed real or kept their last two digits.
 - Fake landline numbers kept the first two digits of the area code («089…» → «08…»), so the area of the real number
   could be guessed; now only the leading 0 is kept.
+- Tax codes after a label («C.F.», «CF», «cod. fisc.», «codice fiscale») are replaced also when split by dots, spaces
+  or a line break («B.L.L.M.R.C…», «C.F.:\nBLLMRC70A01\nH703I»); before, part of the real code stayed.
+- Tax codes damaged by OCR (O for 0, I or l for 1) became a random string that was not a tax code: now they get a
+  valid fake code of the same fake person (same name and birth, another municipality), always the same for the same
+  spelling, and the restore gives back the damaged original. A spaced tax code («BLL MRC 70A01 H703I») now also
+  matches the fake name of its person.
+- A known person read badly by OCR («Espos1to», «ESPOSlTO», «Esp osito», «E sposito») stayed in clear or got a
+  second alias: now it gets the same alias with the same defect («Zanard1», «Zan ardi»), so the person keeps one name
+  through a long document, and the restore gives back the original spelling.
+- A placeholder ⟦Sn⟧ on one half of a name no longer leaves the other, real half next to it («Mario ⟦S9⟧»): the
+  placeholder takes the adjacent name words that were not replaced.
+- A file number written with spaces («1123 / 2019») next to the same number without them became two placeholders:
+  now it gets the same fake number and comes back with its spaces.
+- A listed surname that is also a town after a first name («Ditta individuale Mario Ferrara», «Anna Messina»)
+  stayed real; a known surname of this kind no longer replaces the town after a preposition («per Ferrara»).
+- Surnames in the names of professional firms («Studio Legale Amato», «Studio legale Rossi & Bianchi», also in an
+  e-mail header) are replaced; firms named by a common word («Studio Medico Pediatrico») stay.
 - Names with Eastern European letters (Latin Extended-A/B: «Ştefan Rădulescu», «Wiśniewski», «Petrović», «Yılmaz»,
   «Łęcka») were not recognised at all, also in «fuga» mode.
 - The prefilter declared clean a short text with a first name in lower case after a greeting or a relative

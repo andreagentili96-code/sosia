@@ -90,7 +90,7 @@ _CITTA = rf"[{_UP}][\w'’]+(?:\s[{_UP}][\w'’]+)?"
 _ORGANO_CITTA = (rf"(?:Trib\.|Tribunale(?:\s+(?:civile|ordinario|penale))?(?:\s+di)?|App\.|C\.\s?App\.|"
                  rf"Corte\s+(?:d['’]\s?[Aa]ppello|di\s+[Aa]ppello|[Aa]pp\.)(?:\s+di)?|T\.\s?A\.\s?R\.|TAR|"
                  rf"G\.\s?d\.\s?P\.|Giudice\s+di\s+[Pp]ace(?:\s+di)?)\s+(?P<citta>{_CITTA})")
-_VOCE_SEZ = (r"(?i:sez(?:ione)?\.?|sezz\.)\s*(?:[Uu]n(?:ite|\.)|[IVX]{1,4}(?:\s?-\s?\d)?|\d{1,2}(?:\s?-\s?\d)?|lav(?:oro)?\.?|"
+_VOCE_SEZ = (r"(?i:sez(?:ione)?\.?|sezz\.)\s*(?:[Uu]n(?:ite|\.)|[Uu]\.?(?=[ \t,;])|[IVX]{1,4}(?:\s?-\s?\d)?|\d{1,2}(?:\s?-\s?\d)?|lav(?:oro)?\.?|"
              r"trib(?:utaria)?\.?|civ(?:ile)?\.?|pen(?:ale)?\.?|feriale|prima|seconda|terza|quarta|quinta|sesta|settima|"
              r"[a-z]{2,6}\.)")
 _VOCI = [
@@ -255,7 +255,15 @@ def _zone(testo: str, nostri: set | frozenset = frozenset()) -> list[tuple[int, 
     out += [(m.start(), m.end()) for m in RE_LEGGE.finditer(testo)]
     out += [(m.start(), m.end()) for m in RE_ARTICOLO.finditer(testo)]
     out += [(m.start(), m.end()) for m in RE_ABBR.finditer(testo)]
+    out += [(m.start(), m.end()) for m in RE_REPERTORIO.finditer(testo)]
     return out
+
+
+# Repertorio e raccolta di un atto (notarile o di cancelleria): numeri di un registro pubblico, identici in ogni grafia
+# («Rep. n. 4521», «repertorio 4521», «Repertorio N. 4521», «Racc. 789», «Raccolta n. 789»). Prima «Rep. n. 4521» si
+# sostituiva e «repertorio 4521» restava vero accanto al suo finto.
+RE_REPERTORIO = re.compile(r"(?i)(?<![\w])(?:rep\.|repertorio|racc\.|raccolta)[ \t]*(?:(?:n\.|n°|nr\.?|numero)[ \t]*)?[:.]?[ \t]*"
+                           r"\d{1,7}(?:[ \t]?/[ \t]?\d{2,4})?(?![\w/])")
 
 
 def impronta(pezzo: str) -> str:

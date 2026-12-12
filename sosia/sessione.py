@@ -222,6 +222,22 @@ def _abbrevia(reale: str, finto: str) -> str:
     return " ".join(out)
 
 
+_OCR_CIFRE = str.maketrans("OoIl", "0011")
+_RE_DATA_O_ANNO = re.compile(r"(?:0?[1-9]|[12]\d|3[01])[/.\-](?:0?[1-9]|1[0-2])[/.\-](?:19|20)?\d\d|(?:19|20)\d\d")
+
+
+def _data_ocr(v: str) -> bool:
+    """«I5/O3/2015», «2O20»: una data o un anno con lettere al posto delle cifre (O per 0, I e l per 1)."""
+    return (not v.isdigit() and any(c in "OoIl" for c in v) and sum(c.isdigit() for c in v) >= 2
+            and _RE_DATA_O_ANNO.fullmatch(v.translate(_OCR_CIFRE)) is not None)
+
+
+def _stessi_separatori(w: str, reale: str) -> bool:
+    """«9368 / 2021» e «1234/2021»: stesse cifre e lettere per numero e posizione, stessi separatori a meno degli spazi."""
+    forma = lambda x: re.sub(r"[0-9A-Za-z]", "x", re.sub(r"\s", "", x))  # noqa: E731
+    return "\n" not in w and "\n" not in reale and re.sub(r"[^ \t]", "", w) != re.sub(r"[^ \t]", "", reale) and forma(w) == forma(reale)
+
+
 class FugaRilevata(RuntimeError):
     """Dopo la sostituzione è rimasto un dato originale: il testo non va inviato."""
 
@@ -259,6 +275,12 @@ class Configurazione:
     # Espressioni regolari di ciò che non va mai toccato: sigle e riferimenti interni («[fonte:ab12cd34 p.3]» si
     # protegge con r"\[fonte:[^\]]*\]"). Si salvano con la sessione.
     schemi_intoccabili: tuple[str, ...] = ()
+    # Archivi di atti: enti pubblici e uffici giudiziari con il loro luogo («Tribunale di Salerno», «ASL Salerno»,
+    # «ASL SA/1», «INPS di Salerno», «Comune di Salerno») e i numeri degli atti (sentenze, ruoli R.G./N.R.G./RGNR,
+    # delibere DGR/DGRC, decreti, repertori, protocolli) restano veri e identici in tutti i documenti. Non sono dati
+    # personali; la città di nascita o di residenza di una persona resta sostituita. Spento di serie: senza, il numero
+    # della propria causa e la città dell'ufficio si sostituiscono (con un solo finto in ogni forma).
+    atti_pubblici: bool = False
 
 
 @dataclass
@@ -1733,6 +1755,23 @@ class Sessione:
         luoghi = [(x.inizio, x.fine) for x in schemi if x.tipo in ("CITTA", "CAP_CITTA", "UFFICIO") and x.confidenza >= 0.75]
         if luoghi:
             persone = [x for x in persone if not (x.fonte in ("fuga", "cognome") and any(a <= x.inizio and x.fine <= b for a, b in luoghi))]
+            # «Tribunale di Salerno … Salerno, lì 15/06/2020», «ASL SALERNO»: un cognome che è anche il nome di una città
+            # già letta come città nello stesso testo, preso da solo (senza titolo né nome di battesimo), è quella città:
+            # prima diventava un cognome finto in un punto e una città finta in un altro
+            citta_doc = {norm(re.sub(r"[ \t]*\([A-Za-z]{2}\)$", "", x.testo)) for x in schemi if x.tipo in ("CITTA", "CAP_CITTA") and x.confidenza >= 0.75}
+            citta_doc |= {norm(testo[a:b]) for x in schemi if x.tipo == "UFFICIO" for a, b in x.meta.get("citta", ())}
+        else:
+            citta_doc = set()
+        # anche una città che la sessione conosce già come città (da un altro documento) e mai come persona
+        def _accanto_a_persona(a: int) -> bool:  # «Anna Salerno», «l'avv. Salerno»: qui è una persona
+            prima = re.search(r"([\w.'’]+)[ \t]+$", testo[max(0, a - 30):a])
+            return bool(prima and (norm(prima.group(1)) in R.NOMI or R.RE_TITOLO.search(testo[max(0, a - 14):a])))
+
+        persone = [x for x in persone if not (
+            x.fonte in ("fuga", "cognome") and len(x.parole) == 1 and norm(x.parole[0][2]) in dati.LUOGHI_IT
+            and (norm(x.parole[0][2]) in citta_doc or (f"CITTA|{norm(x.parole[0][2])}" in self.valori
+                                                       and norm(x.parole[0][2]) not in self.unita))
+            and not _accanto_a_persona(x.inizio))]
         nuove = GIU.numeri_nostri(testo)
         if not nuove <= self.cause_nostre:
             self.cause_nostre |= nuove
@@ -1740,8 +1779,10 @@ class Sessione:
             self._toccata()
         fermi = self._fermi(testo)
         fermi += self._piva_ferme(testo, schemi, aziende_testo)
-        for a, b in self._zone_giu[1]:  # citazioni e leggi lasciate vere: al ritorno restano come sono
-            if b - a > 12:
+        atti = self._zone_atti(testo)  # enti e numeri degli atti (atti_pubblici): anche brevi («ASL SA/1», «812/2023»)
+        brevi = set(atti)
+        for a, b in self._zone_giu[1] + atti:  # citazioni e leggi lasciate vere: al ritorno restano come sono
+            if b - a > 12 or (a, b) in brevi:
                 imp = GIU.impronta(testo[a:b])
                 if imp not in self.zone_viste:
                     self.zone_viste.add(imp)
@@ -1817,6 +1858,11 @@ class Sessione:
         intervalli = [(d.speciale["fine"].inizio, d.speciale["fine"].fine, d.inizio) for d in date if d.speciale.get("tipo") == "inizio"]
         schemi = [s for s in schemi if not (s.tipo in ("PRATICA", "CODICE", "NUMERO")
                                             and any(g <= s.inizio and s.fine <= b for _, b, g in intervalli))]
+        if not cfg.date or self._solo_nascita:
+            # date e anni letti male dall'OCR («I5/O3/2015», «2O20»): con le date vere restano veri, come le altre date;
+            # prima diventavano codici con lettere casuali («2M32»). Le date di nascita restano sostituite.
+            schemi = [s for s in schemi if not (s.tipo in ("PRATICA", "CODICE", "NUMERO") and _data_ocr(s.testo)
+                                                and not nascita_prima(testo, s.inizio))]
         # Un numero che è una data valida non è un telefono (salvo indizio esplicito «tel.»).
         schemi = [s for s in schemi if not ((s.tipo == "TELEFONO" and s.confidenza < 0.95 or s.confidenza <= 0.5) and
                                             any(d.inizio < s.fine and s.inizio < d.fine for d in span_date))]
@@ -2082,6 +2128,7 @@ class Sessione:
                           for m in re.finditer(r"[\w'’-]+(?:\.(?=\w))?", pezzo)]
                 parole = [p for p in parole if p[2][:1].isupper() and len(p[2]) > 1 and not R._non_nome(p[2])
                           and dati.norm(p[2]) not in DE.COMMON_WORDS
+                          and dati.norm(p[2]) not in dati.LESSICO_NON_NOMI  # «GIUDICE ISTRUTTORE», «CONFCOMMERCIO»
                           and not re.fullmatch(r"(?:[LlDd]|[Dd]ell|[Dd]all|[Nn]ell|[Ss]ull|[Uu]n)['’][a-zà-ÿ]\S*", p[2])]  # «L'attore», «D'accordo»
                 for k in range(1, len(parole)):  # «Rosa De La Cruz», «Pieter van der Berg»: le particelle vanno col cognome
                     mezzo = testo[parole[k - 1][1]:parole[k][0]]
@@ -2136,7 +2183,13 @@ class Sessione:
                     x = re.match(r"(\d+)\s?/", str(vv["f"]))
                     if x and len(x.group(1)) == len(numero) and f"CODICE|{x.group(1)}" not in self.valori_finti:
                         return self._valore("CODICE", numero, lambda: x.group(1))["f"]
-        return self._valore("CODICE", numero, lambda: G.finto_numero(self._rng, numero))["f"]
+        def crea():  # «1964» come finto di «5678» sembrerebbe un anno: al ritorno non tornerebbe il numero
+            for _ in range(50):
+                f = G.finto_numero(self._rng, numero)
+                if not re.fullmatch(r"(?:19|20)\d\d", f) or re.fullmatch(r"(?:19|20)\d\d", numero):
+                    break
+            return f
+        return self._valore("CODICE", numero, crea)["f"]
 
     def _sostituto(self, testo: str, s: R.Span, avvisi: list) -> str | None:
         t, v = s.tipo, s.testo
@@ -2157,9 +2210,21 @@ class Sessione:
                         cf = f4.group(1) + f4.group(2) + f4.group(3)[2:]
                         if f"{t}|{canon(t, cf)}" not in self.valori_finti:
                             self._valore(t, corto, lambda: cf)
-                return finto
+                # «n. 1234 / 2021» dopo «n. 1234/2021»: stessa voce, ma la forma resta quella del testo (prima il ritorno
+                # dava «1234/2021» e il pezzo finiva in un segnaposto ⟦S…⟧)
+                fm = re.fullmatch(r"(\d+)\s?/\s?(\d+)", str(finto))
+                return fm.group(1) + m.group(2) + fm.group(2) if fm else finto
             if t == "CODICE" and re.fullmatch(r"\d{1,6}", v):
                 return self._numero_finto(v)
+            if t == "PRATICA" and re.fullmatch(r"\d{1,6}", v) and f"PRATICA|{v}" not in self.valori:
+                return self._numero_finto(v)  # «r.g. 5678 / 2019»: il numero ha lo stesso finto che ha in «5678/2019»
+            mo = re.fullmatch(r"([0-9OIl]{1,6})(\s?/\s?)([0-9OIl]{2}|[0-9OIl]{4})", v)
+            if mo and not (self.config.date and not self._solo_nascita):
+                numero, anno = mo.group(1).translate(_OCR_CIFRE), GIU.anno4(mo.group(3).translate(_OCR_CIFRE))
+                if numero.isdigit() and anno and 1900 <= int(anno) <= self.oggi_reale.year + 1:
+                    # «5678/2O19», «2345/2O21» letti male dall'OCR: il numero ha il finto di «5678», l'anno resta com'è
+                    # (prima: lettere e cifre a caso anche nell'anno, «7E55»)
+                    return self._valore(t, v, lambda: self._numero_finto(numero) + mo.group(2) + mo.group(3))["f"]
         if t == "DATA":
             d: DataTrovata = s.meta["data"]
             if getattr(d, "ferma", False):
@@ -2248,8 +2313,13 @@ class Sessione:
         if t == "DOCUMENTO":
             return G.stampo(v, self._valore("DOCUMENTO", v, lambda: canon("DOCUMENTO", G.finto_documento(rng, v)))["f"])
         if t == "PRATICA":
-            return self._valore("PRATICA", v, lambda: G.finta_pratica(rng, v, self.delta_anni),
-                                G.finta_pratica(G.ZERI, v, self.delta_anni))["f"]
+            # l'anno dentro il numero («5678/2019-A») si sposta solo se si spostano le date degli atti
+            passo = self.delta_anni if self.config.date and not self._solo_nascita else 0
+            f = self._valore("PRATICA", v, lambda: G.finta_pratica(rng, v, passo),
+                             G.finta_pratica(G.ZERI, v, passo))["f"]
+            if _stessi_separatori(v, f):  # «AB 123 / 2020» dopo «AB123/2020»: stesso finto, con gli spazi del testo
+                return G.stampo(v, re.sub(r"[^0-9A-Za-z]", "", f))
+            return f
         if t == "CAP" and (not re.fullmatch(r"\d{5}", v) or (self._lingua == "en" and not self._uk)):
             return self._valore("CAP", v, lambda: EN.finto_cap_en(rng, v, self._uk))["f"]
         if t == "CAP":
@@ -2494,7 +2564,7 @@ class Sessione:
         if self._zone_giu[0] != testo:
             self._zone_giu = (testo, GIU.zone(testo, self.cause_nostre))
         ferme, date = self._celle_di(testo)
-        return out + self._zone_giu[1] + ferme + date
+        return out + self._zone_giu[1] + ferme + date + self._zone_atti(testo)
 
     def _celle_di(self, testo: str) -> tuple[list, list]:
         """Celle numeriche, riferimenti di cella e numeri di documento (da non toccare) e celle di sola data di un testo
@@ -2502,6 +2572,16 @@ class Sessione:
         if self._celle[0] != testo:
             self._celle = (testo, *TAB.celle_ferme(testo))
         return self._celle[1], self._celle[2]
+
+    def _zone_atti(self, testo: str) -> list:
+        """atti_pubblici: enti con il loro luogo e numeri degli atti, da lasciare veri (l'ultimo testo resta in memoria)."""
+        if not self.config.atti_pubblici:
+            return []
+        t, valore = getattr(self, "_ultime_zone_atti", (None, []))
+        if t != testo:
+            valore = R.enti_pubblici(testo) + R.numeri_atti(testo)
+            self._ultime_zone_atti = (testo, valore)
+        return valore
 
     def _debole(self, k: str) -> int:
         """Quanto vale da sola un'unità già in mappa: 0 un nome come gli altri; 2 una parola della lingua o del lessico
@@ -2732,6 +2812,8 @@ class Sessione:
             if s.tipo not in _TIPI_RITORNO:
                 continue
             k = self.valori_finti.get(f"{s.tipo}|{canon(s.tipo, s.testo)}")
+            if not k and s.tipo == "PRATICA" and s.testo.isdigit():  # «r.g. 4873 / 2019»: il numero ha il finto di un CODICE
+                k = self.valori_finti.get(f"CODICE|{s.testo}")
             if k:
                 reale = self.valori[k]["r"]
                 if s.tipo == "TELEFONO":
@@ -2746,6 +2828,8 @@ class Sessione:
                     if s.tipo == "CF" and not (esatto.isupper() or esatto.islower()) and len(esatto) == len(canon("CF", s.testo)):
                         it = iter(esatto)  # «BLLMRC70A0lH703I» letto dalla scansione: torna con la sua l minuscola
                         nuovo = "".join(next(it) if c.isalnum() else c for c in s.testo)
+                    if s.tipo == "PRATICA" and _stessi_separatori(s.testo, reale):  # «AB 614 / 2020» → «AB 123 / 2020»
+                        nuovo = G.stampo(s.testo, re.sub(r"[^0-9A-Za-z]", "", reale))
                 spans.append(R.Span(s.inizio, s.fine, s.tipo, s.testo, 1.0, {"nuovo": nuovo}))
             elif not controllo and s.tipo in ("CF", "IBAN", "CARTA", "PIVA", "TELEFONO", "SSN", "NHS", "NINO", "ROUTING"):
                 c = canon(s.tipo, s.testo)
@@ -2824,6 +2908,10 @@ class Sessione:
                     spans.append(R.Span(m.start(), m.end(), "CITTA", w, 1.0, {"nuovo": "".join(nuovo)}))
                 elif tipo == "DOMINIO":
                     spans.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": self.valori[k]["r"].lower()}))
+                elif tipo in ("CODICE", "PRATICA") and _stessi_separatori(w, self.valori[k]["r"]):
+                    # «9368 / 2021» per il finto «9368/2021»: torna «1234 / 2021», con gli spazi del testo
+                    reale = re.sub(r"[^0-9A-Za-z]", "", self.valori[k]["r"])
+                    spans.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": G.stampo(w, reale)}))
                 else:
                     r = self.valori[k]["r"]
                     nuovo = applica_caso(w, r)
@@ -2853,6 +2941,7 @@ class Sessione:
         if self.zone_viste:  # una citazione o una legge letta così negli originali torna com'è («Trib. Roma, …»)
             ferme = [(a, b) for a, b in GIU.zone(testo, self.cause_nostre)
                      if b - a > 12 and GIU.impronta(testo[a:b]) in self.zone_viste]
+            ferme += [(a, b) for a, b in self._zone_atti(testo) if GIU.impronta(testo[a:b]) in self.zone_viste]
             if ferme:
                 spans = [s for s in spans if s.tipo == "CALCOLO" or not any(a <= s.inizio and s.fine <= b for a, b in ferme)]
         if TAB.tabellare(testo):  # celle numeriche e riferimenti di cella: all'andata non si toccano, al ritorno neanche

@@ -339,6 +339,23 @@ Ordina Manda Fissa Assegna Autorizza Revoca Sospende Ingiunge Rileva Osserva Rit
 Visto Vista Visti Viste Letto Letti Lette Letta Sentito Sentiti Sentita Sentite Udito Uditi Esaminati Esaminato Atteso
 Conclude Chiede Deduce Eccepisce Contesta Espone Impugna Propone Deposita Insiste Cosa Cose Finita Decisa Deciso
 Così Qualora Laddove Pertanto Tuttavia Inoltre Infine Invero Orbene Ebbene Peraltro Nondimeno Sicché Ovvero Nonché""".split()
+# Uffici pubblici, enti, associazioni di categoria e sindacati, appellativi al giudice e formule di chiusura delle
+# relazioni (c.t.u., perizie): in un testo letto «a prova di fuga» una parola maiuscola qui non è mai un cognome.
+LESSICO_GIURIDICO += """FIMMG SNAMI SMI SUMAI ANAAO CIMO FASSID AAROI FIALS NURSIND CGIL CISL UIL UGL USB COBAS CONFSAL
+CONFCOMMERCIO CONFESERCENTI COLDIRETTI CONFAGRICOLTURA CONFARTIGIANATO CASARTIGIANI CONFINDUSTRIA CONFAPI CONFCOOPERATIVE
+LEGACOOP AGCI UNCI ANCE FEDERFARMA ASSOFARM AIOP ARIS ANASTE UNEBA AGIDAE FEDERSANITA ASCOM ANMI ANMIL ANMIC ADICONSUM
+CODACONS ASSOUTENTI FEDERCONSUMATORI ADOC ADUSBEF ALTROCONSUMO CITTADINANZATTIVA ENPAM ONAOSI ENPAV ENPAIA ENASARCO
+INARCASSA CASSAFORENSE IVASS CONSOB COVIP AGCM ARERA ARPA ARPAC ARPAL ARPAE ARPAV ARPAT SOGEI EQUITALIA ADER IPSEMA
+INPDAP ENPALS INPGI CONI ACI MCTC CAF CAAF INCA INAS ITAL ACLI ENASCO EPACA AORN IRCCS ASUR ULSS AUSL ASREM ASUI ARES
+Erariale Erario Demanio Dogane Monopoli Genio Conservatoria Conservatore Catasto Catastale Avvocatura Distrettuale
+Ragioneria Territoriale Ispettorato Motorizzazione Soprintendenza Provveditorato Prefettura Questura Riscossione
+Registri Registro Immobiliari Immobiliare Scolastico Tesoreria Economato Segreteria Anagrafe Previdenza Assistenza
+Occupazione Ospedaliera Ospedaliero Universitaria Universitario Policlinico Distretto Commissariato Capitaneria
+Carabinieri Polizia Municipale Metropolitana Forestale Contabili Contabilità Contabilita Libri Partitario Mastrino
+Illustrissimo Illustrissima Ill Illmo Illma Illmi Ecc Eccmo Eccma Eccellentissimo Eccellentissima Onorevole Onle
+Spettle Pregiatissimo Pregmo Chiarissimo Chiarmo Ossequio Ossequi Ossequiosamente Osservanza Deferenza Devotamente
+Dovevasi Doveva Rimette Rimettendosi Rimettendo Salvis Iuribus Maiora Rimanendo Ringraziando Apprezzamento Quesito
+Quesiti Sottoscritto Sottoscritta Ausiliario Perfetta Repertorio Raccolta Racc Rogito Notarile Distretto""".split()
 LESSICO_NON_NOMI = frozenset({norm(x) for x in LESSICO_GIURIDICO} - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F})
 NON_NOMI |= {norm(x) for x in LESSICO_GIURIDICO if x.isupper()} & LESSICO_NON_NOMI
 # Lessico contabile (mastrini, scadenzari, piani dei conti, estratti conto): intestazioni e voci di bilancio stampate in

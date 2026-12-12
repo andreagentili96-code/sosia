@@ -6,6 +6,19 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- The same company got different results in different documents (or copies of the same deed): kept real in one,
+  partly turned into a person's name in another («EDILTECNICA↵GIORDANO s.r.l.», «la Ediltecnica Giordano»), and then
+  changed everywhere. Company names seen with their legal form are now remembered in the session (saved with the
+  map) and every variant is one unit: case, without «S.r.l.», split across lines, abbreviated («Ediltecnica G. srl»),
+  or in front of the same VAT number. With `aziende=False` they stay real and whole (only the surname of a person
+  already replaced elsewhere still changes); with `aziende=True` all variants share one fake name.
+- «Russo & C. S.n.c.», «Esposito e Figli S.n.c.»: the partner's surname stayed real with `aziende=True`.
+- VAT numbers next to an untouchable name («Villa dei Fiori S.r.l., P.IVA …») stay real, also when they appear alone
+  in later documents; the others keep getting a valid fake (a VAT number already replaced keeps its fake).
+- Bank codes written on their own («ABI 05428 CAB 76170», «cod. ABI») and account numbers after «c/c», «conto
+  corrente», «CC» («c/c 1000/00012345», «c/c n. 12345/67») stayed real or kept their last two digits.
+- Fake landline numbers kept the first two digits of the area code («089…» → «08…»), so the area of the real number
+  could be guessed; now only the leading 0 is kept.
 - Names with Eastern European letters (Latin Extended-A/B: «Ştefan Rădulescu», «Wiśniewski», «Petrović», «Yılmaz»,
   «Łęcka») were not recognised at all, also in «fuga» mode.
 - The prefilter declared clean a short text with a first name in lower case after a greeting or a relative
@@ -189,6 +202,8 @@ All notable changes to this project are documented here. Format based on
   split by a hyphen at the end of a line, "(at)", a comma for a dot, a space next to the dot of the domain.
 
 ### Added
+- `aziende="persone"`: replaces only the company names that name a person (partnerships with a partner's name,
+  names made only of first names and surnames); limited companies stay real.
 - `Configurazione(schemi_intoccabili=(...))`: regular expressions of references never to be touched (about one in five
   8-character hexadecimal ids such as "[fonte:ab12cd34 p.3]" was altered as a code), saved with the session.
 - `Configurazione(intoccabili=(...))`: names that are never replaced nor split, in any letter case, saved with the session.

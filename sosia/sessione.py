@@ -135,6 +135,69 @@ def _fuori_dai_fermi(persone: list, fermi: list) -> list:
     return out
 
 
+# ---------------------------------------------------------------- ragioni sociali
+_RE_FORMA = re.compile(r"(?<![\w])(?:" + dati.FORME_SOCIETARIE + r")(?![\w])", re.I)
+_FORMA_PERSONE = re.compile(r"(?i)s\.?\s?n\.?\s?c\.?|s\.?\s?a\.?\s?s\.?|s\.?\s?s\.?|società semplice")
+_SEP_RAGIONE = r"(?:[ \t]+|[ \t]*\r?\n[ \t]*)"   # «EDILTECNICA\nGIORDANO S.R.L.»: intestazione spezzata o OCR
+_RE_PAROLA_RAGIONE = re.compile(r"(?<![\w&'’.-])[^\W\d_][\w&'’.-]*")
+
+
+def _chiave_ragione(nome: str) -> str:
+    return re.sub(r"\s+", " ", norm(nome)).strip()
+
+
+def _parole_ragione(nome: str) -> list[str]:
+    return [w for w in (norm(re.sub(r"[^\w'’]", "", p)) for p in nome.split()) if len(w) > 1]
+
+
+def _ragione_registrabile(nome: str) -> bool:
+    """Una ragione sociale si ricorda (e lega le sue varianti) solo se non può essere il nome di una persona: almeno
+    una parola che non è un nome né un cognome («Ediltecnica Giordano» sì, «Mario Rossi» o «Giordano» no)."""
+    if len(nome.split()) < 2 or re.search(r"\d", nome):
+        return False
+    return any(len(w) >= 3 and w not in R.NOMI and w not in R.COGNOMI for w in _parole_ragione(nome))
+
+
+def _nomina_persona(nome: str, forma: str) -> bool:
+    """La ragione sociale nomina una persona: società di persone col cognome di un socio («Russo & C. S.n.c.») o
+    nome fatto solo di nomi e cognomi («Mario Rossi S.r.l.»)."""
+    parole = _parole_ragione(nome)
+    noti = [w for w in parole if w in R.NOMI or w in R.COGNOMI]
+    return bool(noti) and (_FORMA_PERSONE.fullmatch(forma.strip()) is not None or len(noti) == len(parole))
+
+
+_FORMA_DOPO_RAGIONE = r"(?P<forma>[ \t]*,?[ \t]*(?:" + dati.FORME_SOCIETARIE + r"))?"
+
+
+def _regex_ragione(nome: str):
+    """Regex di una ragione sociale nota in tutte le sue forme, e la sua forma corta senza la coda dei soci."""
+    parole = nome.split()
+    pezzi = [re.escape(parole[0])] + [
+        f"(?:{re.escape(w)}|{re.escape(w[0])}\\.)" if len(w) > 2 and w[0].isalpha() else re.escape(w) for w in parole[1:]]
+    # «Termoidraulica Russo & C.» si scrive anche «la Termoidraulica Russo»: la coda dei soci è facoltativa
+    j = next((i for i, w in enumerate(parole) if i >= 2 and w in ("&", "e")), None)
+    corta = None
+    if j is not None:
+        corta = _chiave_ragione(" ".join(parole[:j]))
+        corpo = _SEP_RAGIONE.join(pezzi[:j]) + "(?:" + _SEP_RAGIONE + _SEP_RAGIONE.join(pezzi[j:]) + ")?"
+    else:
+        corpo = _SEP_RAGIONE.join(pezzi)
+    return re.compile(r"(?P<nome>" + corpo + ")" + _FORMA_DOPO_RAGIONE + r"(?![\w])", re.I), corta
+
+
+def _abbrevia(reale: str, finto: str) -> str:
+    """«Ediltecnica G.» con la ragione «Ediltecnica Giordano» → «Borealis C.» se il finto della ragione è «Borealis
+    Consulting»: le parole abbreviate restano abbreviate."""
+    fw = finto.split()
+    out = []
+    for i, w in enumerate(reale.split()):
+        abbreviata = re.fullmatch(r"[^\W\d_]{1,3}\.", w) is not None
+        if i < len(fw) or abbreviata:
+            f = fw[min(i, len(fw) - 1)]
+            out.append(f[0] + "." if abbreviata else f)
+    return " ".join(out)
+
+
 class FugaRilevata(RuntimeError):
     """Dopo la sostituzione è rimasto un dato originale: il testo non va inviato."""
 
@@ -146,7 +209,10 @@ class SessioneScaduta(RuntimeError):
 @dataclass
 class Configurazione:
     modalita: str = "bilanciata"          # «bilanciata» oppure «fuga» (sostituisce di più nel dubbio)
-    aziende: bool = False                 # sostituire le ragioni sociali (S.r.l., S.p.A.…)
+    # Ragioni sociali (S.r.l., S.p.A.…). False: restano vere, intere e uguali in ogni documento (si cambiano solo i
+    # nomi delle persone già note che contengono); True: tutte finte, salvo le intoccabili; «persone»: finte solo
+    # quelle che nominano una persona (società di persone e ditte col nome o il cognome del titolare), le altre vere.
+    aziende: bool | str = False
     citta: bool = True
     date: bool | str = True               # True/«tutte»; «nascita» = solo date di nascita (agenti con date vere); False
     anni_contesto: bool = True            # «nel 2019», «anno 2020»
@@ -775,6 +841,9 @@ class Sessione:
         self.nascite: dict[str, str] = {}         # date="nascita": data di nascita vera -> finta (ISO)
         self.segnaposti: dict[str, str] = {}   # «⟦S3⟧» -> testo vero (pezzi che con un finto non tornerebbero identici)
         self._n_segnaposto = 0
+        self.ragioni: dict[str, dict] = {}        # ragione sociale vera (norm) -> {"n": forma vista, "p": [partite IVA], "s": 0/1}
+        self.piva_ferme: set[str] = set()         # partite IVA delle denominazioni intoccabili: restano vere
+        self._indice_ragioni = None               # (numero di ragioni, prima parola -> [(chiave, regex)]) solo in memoria
         self.iniziali: dict[str, str] = {}        # "cognome reale|lettera vera" -> lettera finta        # forma finta -> forma originale («1° ottobre», «03/10»)
         self.ner = ner
         self.ner_atteso = False  # vero mentre il modello si carica: le parole sconosciute si sostituiscono per prudenza
@@ -1515,8 +1584,12 @@ class Sessione:
                           "le sue occorrenze andranno verificate dopo il ripristino")
         modo = getattr(self, "_modo", cfg.modalita)
         schemi = R.trova_schemi(testo, modo, sanitari=cfg.sanitari != "lascia")
-        if cfg.aziende:
-            schemi += R.trova_aziende(testo)
+        aziende_testo = R.trova_aziende(testo) if _RE_FORMA.search(testo) else []
+        tutte_aziende = bool(cfg.aziende) and cfg.aziende != "persone"
+        if tutte_aziende:
+            schemi += aziende_testo
+        elif cfg.aziende == "persone":
+            schemi += [a for a in aziende_testo if _nomina_persona(a.meta["nome"], a.meta["forma"])]
         if not cfg.citta:
             schemi = [s for s in schemi if s.tipo not in ("CITTA", "CAP_CITTA")]
         persone = R.candidati_persone(testo, modo, self._minuscole_doc if modo == "fuga" else None)
@@ -1531,6 +1604,7 @@ class Sessione:
             self._zone_giu = (None, [])
             self._toccata()
         fermi = self._fermi(testo)
+        fermi += self._piva_ferme(testo, schemi, aziende_testo)
         for a, b in self._zone_giu[1]:  # citazioni e leggi lasciate vere: al ritorno restano come sono
             if b - a > 12:
                 imp = GIU.impronta(testo[a:b])
@@ -1541,6 +1615,15 @@ class Sessione:
             schemi = [x for x in schemi if not any(a < x.fine and x.inizio < b for a, b in fermi)]
             persone = _fuori_dai_fermi(persone, fermi)
             schemi += [R.Span(a, b, "FERMO", testo[a:b]) for a, b in fermi]
+        # Ragioni sociali già viste, in ogni loro forma (maiuscole, senza «S.r.l.», a capo, abbreviate, stessa partita
+        # IVA): da sostituire hanno tutte lo stesso finto; da lasciare vere, nessun pezzo diventa una persona.
+        protette = []
+        for a, b, k, nf in self._zone_aziende(testo, schemi, fermi, aziende_testo):
+            if tutte_aziende or (cfg.aziende == "persone" and self.ragioni[k].get("s")):
+                schemi.append(R.Span(a, b, "AZIENDA", testo[a:b], 0.9,
+                                     {"nome": testo[a:nf], "forma": testo[nf:b], "nome_fine": nf, "chiave": k}))
+            else:
+                protette.append((a, b))
         if self.ner is not None and usa_ner and ignote is not None:
             # modalità «auto»: il modello solo sulle frasi con parole sconosciute che le regole non hanno già coperto
             coperti = [(x.inizio, x.fine) for x in schemi] + [(x.inizio, x.fine) for x in persone]
@@ -1612,6 +1695,8 @@ class Sessione:
                     schemi.remove(s)
         if fermi:
             persone = _fuori_dai_fermi(persone, fermi)  # anche quelle del modello
+        if protette:
+            persone = _fuori_dai_fermi(persone, protette)
         prelim = schemi + span_date + [R.Span(p.inizio, p.fine, "PERSONA", testo[p.inizio:p.fine], p.confidenza,
                                               {"cand": p}) for p in persone]
         scelti = R.arbitra(prelim)
@@ -1847,7 +1932,7 @@ class Sessione:
                 if ((cifre >= 5 or (cifre >= 3 and any(c.isalpha() for c in v))) and " " not in v and len(v) <= 30
                         and not trova_date(v) and not re.search(r"[€$]|\d,\d{2}$", v)):
                     schemi.append(R.Span(a, a + len(v), "CODICE", v, x.get("punteggio", 0.8)))
-            elif x["tipo"] == "ORGANIZZAZIONE" and self.config.aziende:
+            elif x["tipo"] == "ORGANIZZAZIONE" and self.config.aziende and self.config.aziende != "persone":
                 schemi.append(R.Span(x["inizio"], x["fine"], "AZIENDA", pezzo, x.get("punteggio", 0.8),
                                      {"nome": pezzo, "forma": "", "nome_fine": x["fine"]}))
         return out
@@ -1881,7 +1966,7 @@ class Sessione:
     def _sostituto(self, testo: str, s: R.Span, avvisi: list) -> str | None:
         t, v = s.tipo, s.testo
         rng = self._rng
-        if t in ("CODICE", "PRATICA"):
+        if t in ("CODICE", "PRATICA") and not s.meta.get("conto"):
             # Numero di una causa: «812/2023», «812/23», «n. 812 del 2023» danno tutti lo stesso numero finto
             m = re.fullmatch(r"(\d{1,6})(\s?/\s?)(\d{2}|\d{4})", v)
             anno = GIU.anno4(m.group(3)) if m else None
@@ -2051,8 +2136,17 @@ class Sessione:
             return self._forma_finta(cv, nome, cv["f"], False) + resto
         if t == "AZIENDA":
             nome = s.meta["nome"]
-            av = self._valore("AZIENDA", nome, lambda: rng.choice(dati.ALIAS_AZIENDE), "")
-            return applica_caso(nome, av["f"]) + testo[s.meta["nome_fine"]:s.fine]
+            k = s.meta.get("chiave")
+            if k in self.ragioni and canon("AZIENDA", nome) != k:  # forma abbreviata o diversa della stessa società
+                base = self._valore("AZIENDA", self.ragioni[k]["n"], lambda: rng.choice(dati.ALIAS_AZIENDE), "")["f"]
+                av = self._valore("AZIENDA", nome, lambda: _abbrevia(nome, base))
+            else:
+                av = self._valore("AZIENDA", nome, lambda: rng.choice(dati.ALIAS_AZIENDE), "")
+            finto = applica_caso(nome, av["f"])
+            pezzi = re.split(r"(\s+)", nome)
+            if "\n" in nome and len(finto.split()) == len(pezzi[0::2]):  # a capo dove era a capo
+                finto = "".join(finto.split()[i // 2] if i % 2 == 0 else x for i, x in enumerate(pezzi))
+            return finto + testo[s.meta["nome_fine"]:s.fine]
         if t == "SANITARIO":
             if self.config.sanitari == "sostituisci":
                 return applica_caso(v, self._valore("SANITARIO", v, lambda: rng.choice(
@@ -2116,6 +2210,104 @@ class Sessione:
         # «_» separa le parole nei nomi di file («Zampetti_Elvio_referto.pdf»)
         rx = re.compile(r"(?<![^\W_])(?<![@.])(?:" + _alternanza(parti, ind.rango_noti) + r")(?![^\W_])", re.I)
         return rx, indice, candidate
+
+    def _piva_ferme(self, testo: str, schemi: list, aziende: list) -> list:
+        """Partite IVA delle denominazioni intoccabili («Villa dei Fiori S.r.l., P.IVA …»): restano vere, qui e in ogni
+        altro documento. Una partita IVA già sostituita in passato tiene il suo finto (stesso vero, stesso finto)."""
+        piva = [s for s in schemi if s.tipo == "PIVA"]
+        if not piva or (self._rx_intoccabili is None and not self.piva_ferme):
+            return []
+        zone = [(m.start(), m.end()) for m in self._rx_intoccabili.finditer(testo)] if self._rx_intoccabili is not None else []
+        altre = [x.inizio for x in aziende] + [s.inizio for s in piva]
+
+        def vicina(s) -> bool:
+            for a, b in zone:
+                # subito dopo la denominazione (forma, sede, «C.F. e P.IVA»), senza altre società, persone o frasi in mezzo
+                mezzo = testo[b:s.inizio]
+                if (b <= s.inizio <= b + 120 and not any(b <= x < s.inizio for x in altre)
+                        and not re.search(r"\n[ \t]*\n|[.;!?][ \t]+[A-Z]", mezzo) and not R.RE_TITOLO.search(mezzo)
+                        and not re.search(r"(?i)\b(?:persona|rappresentat|titolare|ditta|socio|amministrat|tramite|nonch[eé])", mezzo)):
+                    return True
+                # subito prima, separata solo da segni («P.IVA 01234560652 - Villa dei Fiori»)
+                if s.fine <= a and re.fullmatch(r"[\s,;:()\[\]|/\-–]*", testo[s.fine:a]):
+                    return True
+            return False
+
+        out = []
+        for s in piva:
+            c = canon("PIVA", s.testo)
+            if f"PIVA|{c}" in self.valori:
+                continue
+            if c not in self.piva_ferme:
+                if not vicina(s):
+                    continue
+                self.piva_ferme.add(c)
+                self._toccata()
+            out.append((s.inizio, s.fine))
+        return out
+
+    def _trova_ragioni(self, testo: str) -> list:
+        """Occorrenze delle ragioni sociali già viste: (inizio, fine, chiave, fine del nome). Maiuscole e minuscole,
+        a capo fra le parole, con o senza forma societaria; abbreviate («Ediltecnica G. srl») solo con la forma."""
+        ind = self._indice_ragioni
+        if ind is None:
+            ind = self._indice_ragioni = [0, {}, {}]  # voci indicizzate, prima parola -> chiavi, chiave -> regex
+        if ind[0] != len(self.ragioni):  # solo le voci nuove (la mappa di un archivio ne ha migliaia)
+            for k in itertools.islice(self.ragioni, ind[0], None):
+                ind[1].setdefault(norm(self.ragioni[k]["n"].split()[0]), []).append(k)
+            ind[0] = len(self.ragioni)
+        primo, compilate, out = ind[1], ind[2], []
+        for m in _RE_PAROLA_RAGIONE.finditer(testo):
+            for k in primo.get(norm(m.group(0)), ()):
+                if k not in compilate:  # la regex si prepara la prima volta che serve
+                    compilate[k] = _regex_ragione(self.ragioni[k]["n"])
+                rx, corta = compilate[k]
+                x = rx.match(testo, m.start())
+                if x and (x.group("forma") or _chiave_ragione(x.group("nome")) in (k, corta)):
+                    out.append((x.start(), x.end(), k, x.end("nome")))
+        return out
+
+    def _zone_aziende(self, testo: str, schemi: list, fermi: list, aziende: list) -> list:
+        """Registra le ragioni sociali del testo (con la partita IVA che le segue) e ne restituisce le zone:
+        (inizio, fine, chiave, fine del nome)."""
+        aziende = [x for x in aziende if not any(a < x.fine and x.inizio < b for a, b in fermi)]
+        piva = sorted((s for s in schemi if s.tipo == "PIVA"), key=lambda s: s.inizio)
+
+        def piva_dopo(x):
+            limite = min([x.fine + 160] + [y.inizio for y in aziende if y.inizio >= x.fine])
+            return next((s for s in piva if x.fine <= s.inizio < limite), None)
+
+        for x in aziende:
+            k = _chiave_ragione(x.meta["nome"])
+            if k not in self.ragioni:
+                if not _ragione_registrabile(x.meta["nome"]):
+                    continue
+                self.ragioni[k] = {"n": re.sub(r"\s+", " ", x.meta["nome"].strip()), "p": [],
+                                   "s": int(_nomina_persona(x.meta["nome"], x.meta["forma"]))}
+                self._toccata()
+            p = piva_dopo(x)
+            if p is not None and canon("PIVA", p.testo) not in self.ragioni[k]["p"]:
+                self.ragioni[k]["p"].append(canon("PIVA", p.testo))
+                self._toccata()
+        if not self.ragioni:
+            return []
+        zone, occupati = [], Intervalli()
+        for a, b, k, nf in sorted(self._trova_ragioni(testo), key=lambda z: (z[0], -z[1])):
+            if occupati.libero(a, b) and not any(x < b and a < y for x, y in fermi):
+                occupati.aggiungi(a, b)
+                zone.append((a, b, k, nf))
+        # un altro nome davanti alla stessa partita IVA («GIORDANO s.r.l. - P.IVA …»): è la stessa società
+        per_piva = None
+        for x in aziende:
+            p = piva_dopo(x) if occupati.libero(x.inizio, x.fine) else None
+            if p is not None:
+                if per_piva is None:
+                    per_piva = {c: k for k, v in self.ragioni.items() for c in v.get("p", ())}
+                k = per_piva.get(canon("PIVA", p.testo))
+                if k is not None:
+                    occupati.aggiungi(x.inizio, x.fine)
+                    zone.append((x.inizio, x.fine, k, x.meta["nome_fine"]))
+        return zone
 
     def _fermi(self, testo: str) -> list:
         """Intervalli del testo occupati dalle denominazioni intoccabili della configurazione."""
@@ -2734,7 +2926,8 @@ class Sessione:
                 "date_ferme": sorted(self.date_ferme), "date_finte": self.date_finte,
                 "date_sup": self.date_sup, "date_fidate": sorted(self.date_fidate), "finte_note": sorted(self.finte_note), "segnaposti": self.segnaposti, "iniziali": self.iniziali, "convenzione": self.convenzione, "inglese": self.inglese, "lingua": self._lingua,
                 "cause_nostre": sorted(self.cause_nostre), "zone_viste": sorted(self.zone_viste),
-                "date_vere": sorted(self.date_vere), "nascite": self.nascite}
+                "date_vere": sorted(self.date_vere), "nascite": self.nascite,
+                "ragioni": self.ragioni, "piva_ferme": sorted(self.piva_ferme)}
 
     @classmethod
     def da_dizionario(cls, d: dict, ner=None) -> "Sessione":
@@ -2761,6 +2954,8 @@ class Sessione:
         s.zone_viste = set(d.get("zone_viste", []))
         s.date_vere = set(d.get("date_vere", []))
         s.nascite = dict(d.get("nascite", {}))
+        s.ragioni = {k: dict(v) for k, v in d.get("ragioni", {}).items()}
+        s.piva_ferme = set(d.get("piva_ferme", []))
         s.unita_finte = {norm(u["f"]): n for n, u in s.unita.items()}
         s.valori_finti = {f"{k.split('|', 1)[0]}|{canon(k.split('|', 1)[0], v['f'])}": k for k, v in s.valori.items()}
         s._toccata()
@@ -2807,11 +3002,20 @@ class Sessione:
         estremi = list(out.get("date_finte") or []) + list(mio["date_finte"])
         out["date_finte"] = [min(estremi), max(estremi)] if estremi else []
         out["inglese"] = bool(out.get("inglese")) or mio["inglese"]
+        ragioni = out.setdefault("ragioni", {})
+        for k, v in mio["ragioni"].items():
+            if k not in ragioni:
+                ragioni[k] = v
+            else:
+                ragioni[k] = {**ragioni[k], "p": sorted(set(ragioni[k].get("p", [])) | set(v.get("p", [])))}
+        out["piva_ferme"] = sorted(set(out.get("piva_ferme", [])) | set(mio["piva_ferme"]))
         nuova = type(self).da_dizionario(out, self.ner)
         for k in ("creata", "scadenza", "delta", "unita", "unita_finte", "persone", "valori", "valori_finti", "civici",
                   "cap", "date_ferme", "date_finte", "date_sup", "date_fidate", "finte_note", "segnaposti", "iniziali",
-                  "convenzione", "inglese", "_lingua", "cause_nostre", "zone_viste", "date_vere", "nascite"):
+                  "convenzione", "inglese", "_lingua", "cause_nostre", "zone_viste", "date_vere", "nascite",
+                  "ragioni", "piva_ferme"):
             setattr(self, k, getattr(nuova, k))
+        self._indice_ragioni = None
         self._n_segnaposto = max(self._n_segnaposto, nuova._n_segnaposto)
         self._ind, self._basi, self._zone_giu = None, None, (None, [])
         self._impronte, self._cache_stessa_data, self._inversi, self._deboli, self._cache_esiti = {}, {}, {}, {}, {}

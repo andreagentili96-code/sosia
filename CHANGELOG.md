@@ -22,7 +22,10 @@ All notable changes to this project are documented here. Format based on
 - «Domenica» and «Sabato» used as first names next to a surname, after a title or a «Nome» label stayed real;
   «Prof.ssa S. Sanna» was read as a saint's name and kept real; «Inf.» and «infermiere» are now titles; «che Sabato
   Colombo, nato a …» is a person even when both words are common words; «Dott. Sabato Lanzetta» stayed real.
-- A birth date after a line break («nata a Villadose il↵29-03-1994», «Nato/a a: Pietrelcina↵(BN) il …») stayed real.
+- A birth date after a line break («nata a Villadose il↵29-03-1994», «Nato/a a: Pietrelcina↵(BN) il …») or after
+  «n.» next to a tax code written in groups or with a month name («n. 16.01.1995 C.F.: CNT DNT 95A16 H097V») stayed
+  real. A town name running onto the next line after a postcode («81337 CANCELLO ED↵ARNONE») raised an error.
+- «Dr.ssa» and «DR.SSA» are titles («MMG Dr.ssa Leone» stayed real).
 - Phone numbers misread by OCR («Tel.: 366 6I23413», «0894l13229») became placeholders or were half replaced.
 - Multi-word towns («San Giorgio a Cremano», «Capriati a Volturno», «San Pietro al Tanagro», «Fiorano↵Canavese»,
   «res. a», «nata il 3-4-1950 in …», «Nato/a a: …», «81975 CAPRIATI A VOLTURNO») were replaced in pieces or left

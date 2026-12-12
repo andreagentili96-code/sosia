@@ -251,7 +251,11 @@ _RE_CF_RIGA = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{6}([0-9LMNPQRSTUVlmnpqrstuv]
                          r"([0-9LMNPQRSTUVlmnpqrstuv]{2})[A-Za-z][0-9LMNPQRSTUVlmnpqrstuv]{3}[A-Za-z](?![A-Za-z0-9])")
 _OMOCODIA = str.maketrans("LMNPQRSTUV", "0123456789")
 _MESI_CF = "ABCDEHLMPRST"
-_RE_DATA_CELLA = re.compile(r"(?:(?P<a>(?:19|20)\d\d)-(?P<m>\d\d)-(?P<g>\d\d)|(?P<g2>\d{1,2})[/.\-](?P<m2>\d{1,2})[/.\-](?P<a2>(?:19|20)\d\d))")
+_RE_DATA_CELLA = re.compile(r"(?:(?P<a>(?:19|20)\d\d)-(?P<m>\d\d)-(?P<g>\d\d)|(?P<g2>\d{1,2})[/.\-](?P<m2>\d{1,2})[/.\-](?P<a2>(?:19|20)\d\d)"
+                            r"|(?P<g3>\d{1,2})[ \t]+(?P<m3>(?i:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|"
+                            r"novembre|dicembre))[ \t]+(?P<a3>(?:19|20)\d\d))")
+# «CNT DNT 95A16 H097V»: il codice fiscale scritto a gruppi
+_RE_CF_GRUPPI = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{3}) ([A-Za-z]{3}) ([0-9A-Za-z]{5}) ([0-9A-Za-z]{5})(?![A-Za-z0-9])")
 
 
 def _cf_della_data(testo: str, inizio: int) -> bool:
@@ -260,13 +264,16 @@ def _cf_della_data(testo: str, inizio: int) -> bool:
     a = testo.rfind("\n", 0, inizio) + 1
     b = testo.find("\n", inizio)
     riga = testo[a:b if b >= 0 else len(testo)]
-    if len(riga) > 2000 or not re.search(r"[A-Za-z]{6}\d", riga):
+    if len(riga) > 2000:
+        return False
+    riga = _RE_CF_GRUPPI.sub(lambda m: "".join(m.groups()), riga)
+    if not re.search(r"[A-Za-z]{6}\d", riga):
         return False
     d = _RE_DATA_CELLA.match(testo, inizio)
     if not d:
         return False
-    anno, mese, giorno = (int(d.group("a") or d.group("a2")), int(d.group("m") or d.group("m2")),
-                          int(d.group("g") or d.group("g2")))
+    mese = MESI.index(d.group("m3").lower()) + 1 if d.group("m3") else int(d.group("m") or d.group("m2"))
+    anno, giorno = int(d.group("a") or d.group("a2") or d.group("a3")), int(d.group("g") or d.group("g2") or d.group("g3"))
     for m in _RE_CF_RIGA.finditer(riga):
         aa, mm, gg = m.group(1).upper().translate(_OMOCODIA), m.group(2).upper(), m.group(3).upper().translate(_OMOCODIA)
         g = int(gg)

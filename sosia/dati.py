@@ -253,8 +253,8 @@ Valmora Trasporti|Zefiro Meccanica""".replace("\n", "").split("|")
 
 FORME_SOCIETARIE = r"S\.?\s?r\.?\s?l\.?(?:\s?s\.?)?|S\.?\s?p\.?\s?A\.?|S\.?\s?n\.?\s?c\.?|S\.?\s?a\.?\s?s\.?|S\.?\s?s\.?|Soc\.\s?Coop\.?|Società Cooperativa|Società Semplice|Onlus|S\.?\s?c\.?\s?a\.?\s?r\.?\s?l\.?"
 
-TITOLI = r"(?:[Ss]ig(?:\.ra|\.na|nora|nore|nor|\.)|SIG(?:\.RA|\.)|[Dd]ott(?:\.ssa|oressa|ore|or|\.)|DOTT\.(?:SSA)?|[Dd]r\.|[Aa]vv(?:\.to|\.)|AVV\.|[Pp]rof(?:\.ssa|essoressa|essore|\.)|[Ii]ng\.|[Gg]eom\.|[Rr]ag\.|[Aa]rch\.|[Oo]n\.|[Nn]otaio|[Mm]aestro|[Mm]aestra|[Ss]ignorina|[Dd]on|[Ss]uor|[Cc]av\.|[Cc]omm\.|[Mm]ons\.|[Pp]\.\s?[Ii]\.|[Pp]er\.\s?[Ii]nd\.|[Mm]ister|[Mm]r\.|[Mm]rs\.|[Mm]s\.|Inf\.|INF\.|[Ii]nfermier[ae])"
-TITOLI_FEMMINILI = ("sig.ra", "sig.na", "signora", "signorina", "dott.ssa", "dottoressa", "prof.ssa",
+TITOLI = r"(?:[Ss]ig(?:\.ra|\.na|nora|nore|nor|\.)|SIG(?:\.RA|\.)|[Dd]ott(?:\.ssa|oressa|ore|or|\.)|DOTT\.(?:SSA)?|[Dd]r\.(?:ssa|sa)?|DR\.(?:SSA)?|[Aa]vv(?:\.to|\.)|AVV\.|[Pp]rof(?:\.ssa|essoressa|essore|\.)|[Ii]ng\.|[Gg]eom\.|[Rr]ag\.|[Aa]rch\.|[Oo]n\.|[Nn]otaio|[Mm]aestro|[Mm]aestra|[Ss]ignorina|[Dd]on|[Ss]uor|[Cc]av\.|[Cc]omm\.|[Mm]ons\.|[Pp]\.\s?[Ii]\.|[Pp]er\.\s?[Ii]nd\.|[Mm]ister|[Mm]r\.|[Mm]rs\.|[Mm]s\.|Inf\.|INF\.|[Ii]nfermier[ae])"
+TITOLI_FEMMINILI = ("sig.ra", "sig.na", "signora", "signorina", "dott.ssa", "dr.ssa", "dr.sa", "dottoressa", "prof.ssa",
                     "professoressa", "maestra", "suor", "mrs.", "ms.", "avv.ta", "la sottoscritta", "nata")
 
 # Parole che, prima di un nome, lo rendono quasi certamente una persona.

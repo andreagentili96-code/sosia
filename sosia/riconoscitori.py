@@ -1299,8 +1299,10 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
                 if len(citta) == len(m.group("citta")):
                     fine = m.end()
             elif not m.group("prov"):  # «81975 CAPRIATI A VOLTURNO»
-                fine = _allunga_comune(testo, m.start("citta"), fine)
-                citta = re.sub(r"\s+", " ", testo[m.start("citta"):fine])
+                lungo = _allunga_comune(testo, m.start("citta"), fine)
+                if "\n" not in testo[fine:lungo]:  # il nome deve stare tutto nel testo così com'è
+                    fine = lungo
+                    citta = testo[m.start("citta"):fine]
             add(Span(m.start(), fine, "CAP_CITTA", testo[m.start():fine], 0.95, {"citta": citta}))
         for m in RE_CITTA_CTX.finditer(testo):
             c = taglia_luogo(m.group("citta"))

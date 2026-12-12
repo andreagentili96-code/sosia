@@ -42,9 +42,18 @@ _RIF_FORTE = re.compile(
 _INDIZIO_RIF = re.compile(r"[:!](?<=\d:|\w!|'!)\$?[A-Z]")  # comincia da un carattere fisso: veloce
 # numero di fattura o di documento in una descrizione: «Fattura n. 120 del 11/03/2021», «Nota di credito n. 45»
 _DOC = re.compile(
-    r"(?i)(?<![\w])(?:fattur[ae]|fatt\.|ft\.|nota\s+(?:di\s+)?credito|nota\s+(?:di\s+)?debito|n\.\s?c\.|documento|"
+    r"(?i)(?<![\w])(?:fattur[ae]|fatt\.|ft\.|ft(?=[ \t])|nota\s+(?:di\s+)?credito|nota\s+(?:di\s+)?debito|n\.\s?c\.|documento|"
     r"doc\.|registrazione|reg\.|bolletta|ricevuta|scontrino|mandato|reversale|movimento|mov\.|partita|rata)"
-    r"[ \t]*(?:n(?:\.|°|r\.?|um\.?|umero)?[ \t]*)?(?P<v>[1-9]\d{0,7}(?:/\d{2,4})?)(?![\w/]|[.,]\d)")
+    r"[ \t]*(?:n(?:\.|°|r\.?|um\.?|umero)?[ \t]*)?"
+    # «120», «120/2021», «315/E», «FPR 253/22», «FT 2023/05784», «2022-FE-000448», «6I6/2022» (letto dall'OCR)
+    r"(?P<v>(?:(?-i:[A-Z]{1,4})[ \t])?(?:(?-i:(?=[\dOIl]{0,7}\d)[1-9OIl][\dOIl]{0,7})(?:/(?:\d{2,6}|(?-i:[A-Z]{1,3})))?|(?:19|20)\d\d[/-]\d{1,6}"
+    r"|(?:19|20)\d\d-(?-i:[A-Z]{1,4})-\d{1,8}))(?![\w/]|[.,]\d)")
+# cella che è da sola il numero del documento, nella colonna «Doc.» di uno scadenzario: «288/P», «2019-FE-037114»
+_DOC_SOLO = re.compile(r"[1-9]\d{0,5}/[A-Z]{1,3}|(?:19|20)\d\d-[A-Z]{1,4}-(?=[\dOIl]*\d)[\dOIl]{1,8}")  # anche «2023-FE-06I076»
+# etichette delle coordinate bancarie: la cella numerica che le segue («ABI<TAB>03545<TAB>CAB<TAB>39097») è il codice
+# della banca, della filiale o del conto, non un importo (le regole di sempre la sostituiscono)
+_ETICHETTA_BANCA = re.compile(r"(?i)(?:cod(?:ice)?\.?[ ]*)?(?:abi|cab|cin)(?:/sportello)?|a\.b\.i\.|c\.a\.b\.|c/c|c\.c\.|"
+                              r"conto[ ]+corrente|n\.?[ ]*(?:c/c|conto)|iban")
 _CODICE_CONTO = re.compile(r"\d{1,4}(?:\.\d{1,6}){1,3}(?=[ ]+[^\W\d])")
 # righe di tabella: con un TAB (fogli di calcolo), o con almeno due spazi larghi fra colonne (stampe e PDF di gestionali)
 _RIGA_TAB = re.compile(r"[^\n]*\t[^\n]*")
@@ -111,17 +120,22 @@ def celle_ferme(testo: str) -> tuple[list, list]:
     if not tabellare(testo):
         return ferme, date
     for a0, r in _righe(testo):
+        etichetta = ""
         for c in (_CELLA_TAB if "\t" in r else _CELLA_SPAZI).finditer(r):
             s = c.group(0)
             if not s.strip():
                 continue
             a = a0 + c.start() + (len(s) - len(s.lstrip()))
-            s = s.strip()
+            s, prima = s.strip(), etichetta
+            etichetta = s
             if not any(ch.isdigit() for ch in s):
                 continue
             if _DATA.fullmatch(s):
                 date.append((a, a + len(s)))
             elif _numero(s):
+                if not (len(prima) <= 20 and _ETICHETTA_BANCA.fullmatch(prima.rstrip(":. "))):
+                    ferme.append((a, a + len(s)))
+            elif _DOC_SOLO.fullmatch(s):
                 ferme.append((a, a + len(s)))
             else:
                 ferme += [(a + m.start("c"), a + m.end("c")) for m in _RIF.finditer(s)]  # la sola cella

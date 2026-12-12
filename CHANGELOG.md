@@ -6,6 +6,36 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Bank statement descriptions: an abbreviation after a name («BONIFICO SEPA DA ROSSI MARIO CAUS: …», «SOCIO ROSSI
+  MARIO CF …») became the fake surname while the real surname stayed in clear; «A FAVORE DI ROSSI MARIO» made «DI
+  ROSSI» a different person with another fake surname; a surname that is also a town before a first name («DA FASANO
+  ANNA», «Cognome: Ferrara») stayed real or became a fake town.
+- Bank codes: «ABI<TAB>03545<TAB>CAB<TAB>39097» (spreadsheet cells) and the F24 «codice banca/poste/agenzia 08776
+  CAB/sportello 34840» left the CAB real or turned «CAB» into a town; a VAT number split by a line break after
+  «P.IVA» stayed real; the tax code inside an e-invoice file name («IT<tax code>_00012.xml») stayed real.
+- Amounts after «documento» or «fattura» («Totale documento 15467.33», «Totale fattura 1.234,56») were changed as
+  document numbers.
+- In table rows, invoice numbers with letters or a prefix («FATT. 315/E», «FPR 253/22», «FT 2023/05784»,
+  «2022-FE-000448») stay identical; a ledger word that is also a town («13.02.002 Soci c/versamenti») and the sheet
+  name in «[[foglio Foglio1]]» are no longer changed.
+- «A FAVORE DI DESIDERIO RAFFAELE» (a first name used as surname) no longer makes «DI DESIDERIO» a surname; a known
+  surname with a particle («Da Desiderio») no longer swallows the preposition in «bonifico da DESIDERIO NICOLA»; the
+  surname «Della Corte» is no longer read as the address «Corte Giuseppe».
+- Tax forms: fields without a colon («2 Cognome CAMMARANO  3 Nome GELSOMINA» in the CU, «cognome, denominazione o
+  ragione sociale PISAPIA   nome FEDERICA» in the F24) stayed real; «Cap 80100  Indirizzo VIA INDUSTRIALE» made
+  «Indirizzo VIA INDUSTRIALE» a town; an uppercase first name outside the curated list right after a payment
+  description («VS DISPOSIZIONE DI BONIFICO A: VALLE GELSOMINA») stayed real.
+- «BON. DA VINCENZO RIVA PER FATTURA N. 2020-FE-047888» was read as the address «RIVA PER FATTURA N. 2020» with the
+  town «FE» (the person stayed real); «ESTR EMI DEL VERSAMENTO» (OCR) made «DEL VERSAMENTO» a surname; an OCR-damaged
+  VAT number («39686I80587») was read as a postcode and a town; a tax code printed in the F24 boxes («R V I V C N 4 4
+  D 1 3 H 7 0 3 Q») stayed real.
+- A street first seen in capitals («VIA INDUSTRIALE 12») and later in normal case («via Industriale 12») came back as
+  a placeholder; a known street name inside a company name («Lavanderia Industriale Aurora S.r.l.») was changed.
+- In printed ledgers and schedules, an OCR-damaged VAT number without label («4720l986O32») is replaced; a cell
+  holding only a document number («288/P», «2019-FE-037114») and an OCR-damaged invoice number («Fattura n.
+  6I6/2022») stay identical instead of being changed or turned into placeholders.
+- Large spreadsheets are about 30% faster: overlaps with the untouchable cells are checked with a binary search
+  instead of a scan of every cell.
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

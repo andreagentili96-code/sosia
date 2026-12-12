@@ -359,7 +359,8 @@ Quesiti Sottoscritto Sottoscritta Ausiliario Perfetta Repertorio Raccolta Racc R
 LESSICO_NON_NOMI = frozenset({norm(x) for x in LESSICO_GIURIDICO} - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F})
 NON_NOMI |= {norm(x) for x in LESSICO_GIURIDICO if x.isupper()} & LESSICO_NON_NOMI
 # Lessico contabile (mastrini, scadenzari, piani dei conti, estratti conto): intestazioni e voci di bilancio stampate in
-# maiuscolo («RATEI PASSIVI», «ERARIO C/IVA», «GIROCONTO») non sono cognomi. Stesse regole del lessico giuridico.
+# maiuscolo («RATEI PASSIVI», «ERARIO C/IVA», «GIROCONTO») e le sigle delle causali bancarie dopo un nome («ROSSI
+# MARIO CAUS: SALDO FATT.», «SOCIO ROSSI MARIO CF …») non sono cognomi. Stesse regole del lessico giuridico.
 LESSICO_CONTABILE = """Mastrino Mastrini Partitario Contabile Contabili Contabilità Esercizio Pag Pagina Conto Conti
 Contropartita Contropartite Dare Avere Saldo Saldi Progressivo Riporto Totale Totali Subtotale Causale Movimento Movimenti
 Registrazione Registrazioni Documento Protocollo Giroconto Giroconti Storno Storni Rateo Ratei Risconto Risconti Erario
@@ -370,7 +371,11 @@ Svalutazione Sopravvenienza Sopravvenienze Plusvalenza Minusvalenza Oneri Proven
 Manutenzione Riparazioni Assicurazioni Consulenze Valori Bollati Postali Telefoniche Elettrica Energia Pulizia Locali
 Passivi Passive Attivi Attive Estratto Corrispettivi Anticipi Finanziamento Finanziamenti Mutuo Commissioni Bancarie
 Tasse Tributi Contanti Rimanenze Magazzino Stipendi Salari Trasferte Rimborsi Omaggi Cespiti Cespite Immobilizzazioni
-Patrimoniale Economico Partita Partite Aperte Chiusura Apertura Mora Bollo""".split()
+Patrimoniale Economico Partita Partite Aperte Chiusura Apertura Mora Bollo
+Caus Fatt Fattura Fatture Ft Fpr Nr Rif Ord Disp Disposizione Favore Trn Cro Bic Iban Abi Cab Cin Sdd Rid Mav Rav Pos Atm
+Sepa Mandato Ordinante Beneficiario Accredito Addebito Versamento Prelievo Assegno Assegni Pagamento Pagamenti Rimborso
+Rimborsi Stipendio Competenze Cedolino Netto Lordo Matricola Cf Piva Cod Fisc Vs Ns Utenza Delega Sportello Filiale
+Valuta""".split()
 LESSICO_NON_NOMI = LESSICO_NON_NOMI | (frozenset(norm(x) for x in LESSICO_CONTABILE) - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F})
 # quelle che non sono nomi né cognomi in nessun elenco non sono mai nomi: «Esposito Gennaro<TAB>Pag 4» non è una
 # persona di tre parole, «ERARIO C/IVA» non è il sig. Erario

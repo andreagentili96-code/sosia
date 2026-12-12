@@ -28,7 +28,7 @@ from . import prefiltro as PF
 from . import riconoscitori as R
 from . import tabelle as TAB
 from .dati import norm
-from .intervalli import Intervalli
+from .intervalli import Intervalli, Zone
 from .termini import calcola as calcola_termine
 from .date import DataTrovata, convenzione_date, formato_lungo, nascita_prima, scegli_delta, sposta, trova_date, RE_SENTENZA
 
@@ -143,17 +143,42 @@ def _tocca(s, intervalli: list) -> bool:
     return k > 0 and intervalli[k - 1][1] > s.inizio
 
 
+def _dentro_un_codice(a: int, b: int, codici: list) -> bool:
+    """any(x <= a and b <= y and b - a < y - x for x, y in codici), senza scorrere tutti i codici di un foglio lungo
+    quando la zona [a, b) non sta neanche vicino a uno di essi."""
+    from bisect import bisect_right
+    if not isinstance(codici, _Codici):
+        codici = _Codici(codici)
+    k = bisect_right(codici.inizi, a)
+    if k == 0 or codici.max_fine[k - 1] < b:
+        return False
+    return any(x <= a and b <= y and b - a < y - x for x, y in codici.ordinati[:k])
+
+
+class _Codici:
+    __slots__ = ("ordinati", "inizi", "max_fine")
+
+    def __init__(self, codici):
+        self.ordinati = sorted(codici)
+        self.inizi = [x for x, _ in self.ordinati]
+        self.max_fine, m = [], -1
+        for _, y in self.ordinati:
+            m = max(m, y)
+            self.max_fine.append(m)
+
+
 def _fuori_dai_fermi(persone: list, fermi: list) -> list:
     """Le parole di una persona che cadono in una zona intoccabile si tolgono («Anna Brafumardu Pres.»: resta
     «Anna Brafumardu»); la persona resta se le rimane almeno una parola."""
     out = []
+    zone = Zone(fermi)
     for p in persone:
-        if not any(a < p.fine and p.inizio < b for a, b in fermi):
+        if not zone.tocca(p.inizio, p.fine):
             out.append(p)
             continue
         if p.ruoli:
             continue
-        parole = [w for w in p.parole if not any(a < w[1] and w[0] < b for a, b in fermi)]
+        parole = [w for w in p.parole if not zone.tocca(w[0], w[1])]
         if parole:
             out.append(R.PersonaCandidata(parole[0][0], parole[-1][1], parole, p.genere, p.confidenza, p.fonte))
     return out
@@ -303,6 +328,18 @@ def _caso_parola(campione: str, parola: str) -> str:
     if lettere and lettere[0].isupper() and parola[:1].islower():
         return parola[:1].upper() + parola[1:]
     return parola
+
+
+def _preposizione_davanti(w: str) -> bool:
+    """«da DESIDERIO», «di ROSSI»: la particella in minuscolo davanti a un cognome tutto maiuscolo è una preposizione."""
+    par, _, resto = w.partition(" ")
+    return par.islower() and par in ("da", "di", "de", "del", "della", "dal", "dalla", "lo", "la", "li") and resto.isupper()
+
+
+def _nome_dopo(testo: str, fine: int, parola: str) -> bool:
+    """«BONIFICO A FAVORE DI FASANO PATRIZIA»: subito dopo c'è un nome di battesimo con le stesse maiuscole."""
+    m = re.match(r"[ \t]([^\W\d_][\w'’]+)", testo[fine:fine + 40])
+    return bool(m and norm(m.group(1)) in R.NOMI_BASE and m.group(1).isupper() == parola.isupper())
 
 
 def _anni_compiuti(nascita: dt.date, oggi: dt.date) -> int:
@@ -1230,7 +1267,8 @@ class Sessione:
 
     def _forma_vera(self, voce: dict, finto_visto: str, per_parola: bool = True) -> str:
         sup = voce.get("superfici", {}).get(classe_caso(finto_visto))
-        if sup is not None and (classe_caso(finto_visto) != "title" or finto_visto[:1].isupper()):
+        # una via finta comincia anche in minuscolo («degli Speziali») ed è comunque la forma «title» della via vera
+        if sup is not None and (classe_caso(finto_visto) != "title" or finto_visto[:1].isupper() or not per_parola):
             return sup
         return applica_caso(finto_visto, voce["r"], per_parola)
 
@@ -1814,7 +1852,8 @@ class Sessione:
         # ferma vinceva e il codice fiscale vero restava in chiaro.
         codici = [(x.inizio, x.fine) for x in schemi if x.tipo in ("CF", "IBAN") and x.confidenza >= 0.95]
         if codici and fermi:
-            fermi = [(a, b) for a, b in fermi if not any(x <= a and b <= y and b - a < y - x for x, y in codici)]
+            codici = _Codici(codici)
+            fermi = [(a, b) for a, b in fermi if not _dentro_un_codice(a, b, codici)]
         atti = self._zone_atti(testo)  # enti e numeri degli atti (atti_pubblici): anche brevi («ASL SA/1», «812/2023»)
         brevi = set(atti)
         for a, b in self._zone_giu[1] + atti:  # citazioni e leggi lasciate vere: al ritorno restano come sono
@@ -1824,7 +1863,8 @@ class Sessione:
                     self.zone_viste.add(imp)
                     self._toccata()
         if fermi:  # denominazioni intoccabili: nessun dato, nessuna persona e nessun valore noto le tocca
-            schemi = [x for x in schemi if not any(a < x.fine and x.inizio < b for a, b in fermi)]
+            zone = Zone(fermi)
+            schemi = [x for x in schemi if not zone.tocca(x.inizio, x.fine)]
             persone = _fuori_dai_fermi(persone, fermi)
             celle_data = set(self._celle_di(testo)[1])  # le celle di data restano date: si spostano se la configurazione lo chiede
             schemi += [R.Span(a, b, "FERMO", testo[a:b]) for a, b in fermi if (a, b) not in celle_data]
@@ -2691,12 +2731,20 @@ class Sessione:
     def _occorrenze_note(self, testo: str) -> list:
         rx, indice, candidate = self._schema_noti(testo)
         out = []
-        fermi = self._fermi(testo) if rx is not None else []
+        fermi = Zone(self._fermi(testo)) if rx is not None else None
         for m in (rx.finditer(testo) if rx is not None else ()):
             tipo, k = indice[m.lastgroup]
             w = m.group(0)
-            if fermi and any(a < m.end() and m.start() < b for a, b in fermi):
+            if fermi.tocca(m.start(), m.end()):
                 continue
+            if tipo == "COGNOME" and " " in w and _preposizione_davanti(w):
+                # noto il notaio «Da Desiderio», ma in «bonifico da DESIDERIO NICOLA» «da» è la preposizione: vale
+                # solo quel che segue, se è noto anche da solo
+                m = rx.match(testo, m.start() + w.index(" ") + 1)
+                if m is None:
+                    continue
+                tipo, k = indice[m.lastgroup]
+                w = m.group(0)
             if tipo in ("NOME", "COGNOME", "CITTA", "VIA", "AZIENDA") and w.islower():
                 nel_file = "_" in (testo[m.start() - 1:m.start()] + testo[m.end():m.end() + 1])  # «rossi_mario.pdf»
                 if not (tipo in ("NOME", "COGNOME") and (self.unita[k].get("min") or nel_file
@@ -2716,8 +2764,8 @@ class Sessione:
             prec = R._precedente(testo, m.start()) if tipo in ("NOME", "COGNOME") else ""
             if prec in _SANTI and self.config.modalita != "fuga" and not (prec == "s." and tipo == "COGNOME"):  # «S. Rossi» è un'iniziale
                 continue
-            if tipo == "COGNOME" and prec in _PREPOSIZIONI_LUOGO and k in dati.LUOGHI_IT:
-                continue  # il sig. Ferrara è noto, ma «nato a Ferrara», «per Ferrara» restano la città
+            if tipo == "COGNOME" and prec in _PREPOSIZIONI_LUOGO and k in dati.LUOGHI_IT and not _nome_dopo(testo, m.end(), w):
+                continue  # il sig. Ferrara è noto, ma «nato a Ferrara», «per Ferrara» restano la città (non «DI FASANO ANNA»)
             if (tipo == "COGNOME" and k in dati.COGNOMI_PAROLA and R._denominazione(testo, m.end())
                     and not R.RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()])):
                 continue  # «Villa dei Fiori» resta una struttura anche se la sessione conosce un sig. Villa
@@ -2730,6 +2778,11 @@ class Sessione:
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": self._forma_finta(self.valori[k], w, self.valori[k]["f"], False)}))
             elif tipo == "SANITARIO" and self.config.sanitari != "sostituisci":
                 continue
+            elif (tipo == "VIA" and " " not in w.strip()
+                  and re.match(r"[^\n]{0,40}?(?<![\w])(?i:s\.?\s?r\.?\s?l|s\.?\s?p\.?\s?a|s\.?\s?n\.?\s?c|s\.?\s?a\.?\s?s)\.?(?![\w])",
+                               testo[m.end():m.end() + 50])
+                  and not re.search(rf"(?i)(?<![\w])(?:{R._VIA})[ \t]+$", testo[max(0, m.start() - 20):m.start()])):
+                continue  # nota «VIA INDUSTRIALE», ma «Lavanderia Industriale Aurora S.r.l.» è un aggettivo, non la via
             elif tipo in ("PRATICA", "DOCUMENTO", "CODICE", "NUMERO", "TARGA", "CAP") + TIPI_EN:
                 f = self.valori[k]["f"]
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": G.stampo(w, canon(tipo, f)) if tipo != "PRATICA" else f}))
@@ -2999,7 +3052,7 @@ class Sessione:
                             incerti.append({"testo": w, "inizio": m.start(), "fine": m.end(),
                                             "motivo": "numero civico non presente nella mappa: lasciato com'è"})
                             civ_r = cv
-                        nuovo = applica_caso(via_txt, v["r"]) + m.group(f"sc{i}") + civ_r
+                        nuovo = self._forma_vera(v, via_txt, False) + m.group(f"sc{i}") + civ_r
                     else:
                         nuovo = applica_caso(w, v["r"])
                     pc = m.group(f"pc{i}") if f"pc{i}" in rx.groupindex else None  # groupdict() costruiva migliaia di voci

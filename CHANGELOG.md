@@ -40,6 +40,8 @@ All notable changes to this project are documented here. Format based on
 - An e-mail with spaces around «@» and a domain split by OCR is protected as a whole.
 - In English texts, a capitalised word at the start of a quoted line («> Ho parlato…») is no longer learned as a
   surname.
+- In English texts, «to», «by», «from» or «cc» at the end of a line no longer introduce a name on the next line
+  («… solleci to⏎Gentile Vitale Francesco»).
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

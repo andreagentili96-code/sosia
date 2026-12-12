@@ -490,6 +490,8 @@ def candidati_persone_en(testo: str) -> list[PersonaCandidata]:
         g = "F" if t in ("mrs", "ms", "miss", "dame", "lady") else "M" if t in ("mr", "sir", "lord") else None
         aggiungi(leggi_parole_en(testo, m.end()), "title", 0.95, g)
     for m in RE_INDIZIO.finditer(testo):
+        if "\n" in m.group(0) and ":" not in m.group(0) and re.match(r"(?i)(?:to|by|from|cc)\b", m.group(0)):
+            continue  # «… solleci to⏎Gentile Vitale Francesco»: una preposizione in fondo alla riga non introduce la riga dopo
         parole = leggi_parole_en(testo, m.end(), 3)
         if parole and (len(parole) >= 2 or any(norm(p[2]) in NOMI or norm(p[2]) in COGNOMI for p in parole)):
             aggiungi(parole, "cue", 0.9)

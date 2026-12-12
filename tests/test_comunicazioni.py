@@ -364,3 +364,12 @@ def test_parola_maiuscola_in_testa_a_una_riga_citata_non_e_un_cognome():
     finto = _giro(s, testo)
     assert "> Ho parlato" in finto, finto
     assert "ho" not in s.unita
+
+
+def test_preposizione_inglese_in_fondo_alla_riga_non_introduce_un_nome():
+    s = _s()
+    testo = ("Oggetto: Pratica 112/2024 - solleci to\nGentile Vitale Francesco,\n"
+             "As discussed with PELLEGRINI ANNUNZIATA, meeting: the documents are ready.")
+    finto = _giro(s, testo)
+    assert "\nGentile " in finto, finto
+    assert "gentile" not in s.unita

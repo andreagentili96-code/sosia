@@ -644,7 +644,13 @@ _PARTICELLE_LUOGO = {"di", "del", "della", "dei", "delle", "in", "sul", "al", "a
 RE_CITTA_CTX = re.compile(rf"(?<![\w])(?i:nat[oa]\s+a|nat[oa]\s+il\s+[\w./ ]{{4,22}}?\s+a|residente\s+(?:a|in)|domiciliat[oa]\s+(?:a|in)|"
                           rf"con\s+sede\s+(?:legale\s+)?(?:a|in)|sit[oa]\s+in|abitante\s+a|vive\s+a|trasferit[oa]\s+a|comune\s+di|"
                           rf"frazione|fraz\.|localit[aà]['’]?|loc\.|quartiere|rione|borgata)\s+(?P<citta>{_LUOGO})(?:[ \t]*\((?P<prov>[A-Z]{{2}})\))?")
-RE_AZIENDA = re.compile(rf"(?P<nome>(?:[{_UP}][\w&'’.-]*[ \t]+){{1,4}}?)(?P<forma>{dati.FORME_SOCIETARIE})(?![\w])")
+# «Termoidraulica Russo & C. S.n.c.», «Esposito e Figli S.n.c.»: «&» ed «e» uniscono i nomi dei soci (prima il nome
+# era solo «C.» e il cognome del socio restava vero)
+RE_AZIENDA = re.compile(rf"(?P<nome>(?:[{_UP}][\w&'’.-]*[ \t]+(?:(?:&|e)[ \t]+)?){{1,4}}?)(?P<forma>{dati.FORME_SOCIETARIE})(?![\w])")
+# Coordinate bancarie scritte a parte (atti notarili, mastrini): «ABI 05428 CAB 76170», «c/c n. 1000/00012345»
+RE_ABI_CAB = re.compile(r"(?<![\w])(?:(?i:cod(?:ice)?\.?[ \t]*)?(?i:abi|cab)|A\.B\.I\.|C\.A\.B\.)[ \t]*(?:n\.|:)?[ \t]*(?P<v>\d{5})(?!\d)")
+RE_CONTO_CTX = re.compile(r"(?<![\w])(?:(?i:c/c|c\.c\.|conto[ \t]+corrente|conto[ \t]+bancario|conto[ \t]+di[ \t]+deposito)|CC)"
+                          r"[ \t]*(?:(?i:n\.|n°|nr\.?|num\.|numero)[ \t]*)?:?[ \t]*(?P<v>\d[\d/.\-]*\d)(?![\w/\-]|[.,]\d)")
 RE_CAP_ETICHETTA = re.compile(r"(?i:\bc\.?a\.?p\.?)\s*(?:[:.]|(?i:è|e'))?\s*(?P<v>\d{5})(?!\d)")
 RE_CARTA_MASCHERATA = re.compile(r"(?<![\d*])\d{4}[ -]?[\d*]{4}[ -]?[\d*]{4}[ -]?[\d*]{3,4}(?![\d*])")
 RE_CITTA_SIGLA = re.compile(rf"(?P<citta>[{_UP}][\w'’]+(?:[ \t][{_UP}][\w'’]+){{0,2}})[ \t]*\((?P<prov>[A-Z]{{2}})\)")
@@ -808,6 +814,11 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
     for m in RE_PIVA.finditer(testo):
         if V.piva_valida(m.group(0)):
             add(Span(m.start(), m.end(), "PIVA", m.group(0), 0.9))
+    for m in RE_ABI_CAB.finditer(testo):  # da soli dicono banca e filiale del conto (l'IBAN finto ne ha altri)
+        add(Span(m.start("v"), m.end("v"), "CODICE", m.group("v"), 0.95))
+    for m in RE_CONTO_CTX.finditer(testo):
+        if len(_cifre(m.group("v"))) >= 5:  # «c/c 12345/67» non è una causa del 1967: tutte le cifre cambiano
+            add(Span(m.start("v"), m.end("v"), "CODICE", m.group("v"), 0.95, {"conto": True}))
     for m in RE_CARTA.finditer(testo):
         if V.luhn_valido(m.group(0)) and 13 <= len(_cifre(m.group(0))) <= 19:
             add(Span(m.start(), m.end(), "CARTA", m.group(0), 0.9))

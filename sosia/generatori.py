@@ -77,7 +77,10 @@ def finta_carta(rng, reale: str) -> str:
 
 
 def finto_telefono(rng, cifre_naz: str) -> str:
-    """Cifre nazionali finte: si conserva il tipo (cellulare 3xx o fisso 0x) e la lunghezza."""
+    """Cifre nazionali finte: si conserva il tipo (cellulare 3xx o fisso 0) e la lunghezza. Del fisso resta solo lo 0:
+    la seconda cifra del prefisso dice la zona («089», «0828»: Salerno e provincia) e cambia sempre."""
+    if cifre_naz.startswith("0") and len(cifre_naz) > 2 and cifre_naz[1] != "0":
+        return "0" + rng.choice([c for c in "123456789" if c != cifre_naz[1]]) + cifre_casuali(rng, len(cifre_naz) - 2)
     tieni = 3 if cifre_naz.startswith("3") else 2
     return cifre_naz[:tieni] + cifre_casuali(rng, len(cifre_naz) - tieni)
 

@@ -172,6 +172,14 @@ def test_intestazione_spezzata_dall_ocr_non_e_una_persona():
     assert _giro(s, t) == t
 
 
+def test_mittente_della_chat_noto_che_e_anche_una_parola_inglese():
+    s = _s()
+    _giro(s, "Ho parlato con la sig.ra Blessing Okonkwo, nata a Lagos il 03/04/1990.\n")
+    finto = _giro(s, "[08/10/24, 13:42] Blessing: ok\n[08/10/24, 13:45] Mario Rossi: va bene\n"
+                     "08/10/2024, 13:50 - Blessing: a dopo\n")
+    assert "Blessing" not in finto, finto
+
+
 def test_nome_noto_che_e_anche_un_mese_inglese():
     s = _s()
     finto = _giro(s, "- chiamare Huang Jun 351 2635837 x documenti\n")
@@ -179,6 +187,21 @@ def test_nome_noto_che_e_anche_un_mese_inglese():
     t = "On Tue, 17 Jun 2025 at 05:15, Gennaro Serra wrote:\n> ok, ci vediamo il 3 Jun 2025\n"
     finto = _giro(s, t)
     assert "17 Jun 2025" in finto and "3 Jun 2025" in finto and "Serra" not in finto, finto
+
+
+def test_ufficio_immigrazione_spezzato_dall_ocr_non_e_un_cognome():
+    s = _s()
+    t = ("Ricordati che la pratica presso l’Ufficio Immigrazione de lla Questura di Salerno è ferma; poi senti Domenico "
+         "Santoro per la firma.\nti confermo che l’udienza davanti al Tribunale di Salerno (R.G. n. 732/2O17) è rinviata "
+         "al 10/03/2025 ore l6:38.\n> Ricordati che il ricovero a Villa dei Fiori è previsto per il 07/09/2021.")
+    assert "Ufficio Immigrazione de lla Questura" in _giro(s, t)
+
+
+def test_media_omessi_della_chat_non_e_una_citta():
+    s = _s()
+    t = ("18/10/2024, 20:40 - Amadou: <Media omessi>\n"
+         "20/10/24, 15:16 - Amadou: the hearing at the Tribunale di Salerno was postponed, on behalf of the client\n")
+    assert "<Media omessi>" in _giro(s, t)
 
 
 # ------------------------------------------------------------------ telefoni nei testi inglesi
@@ -189,6 +212,43 @@ def test_finiti_i_numeri_555_i_telefoni_inglesi_hanno_ancora_un_finto():
     e = s.pseudonimizza(testo)
     assert s.ripristina(e.testo).testo == testo
     assert "(617) 200-0000" not in e.testo
+
+
+def test_cellulare_italiano_in_un_testo_inglese_ha_un_finto_italiano():
+    s = _s()
+    t = "Dear John, as discussed with the client, please call Mario on 340 177 7355 before the hearing. Best regards"
+    finto = _giro(s, t)
+    assert "177 7355" not in finto and "555" not in finto and " 340 " in finto, finto
+    assert "555" not in _giro(s, "Il cell. di Mario è +39 340 177 7355.")
+
+
+@pytest.mark.parametrize("numero", ["338.973.97.50", "0039 320-5218489"])
+def test_cellulare_italiano_con_punti_o_trattino_in_un_testo_inglese(numero):
+    s = _s()
+    finto = _giro(s, f"Dear John, as discussed with the client, please call Mario on {numero} before the hearing.")
+    assert numero not in finto and "555" not in finto, finto
+
+
+@pytest.mark.parametrize("reg", ["Reg. U E 2016/679", "R eg. UE 2016/679", "d .lgs. 286/1998"])
+def test_regolamento_ue_spezzato_dall_ocr(reg):
+    s = _s()
+    t = (f"> Messaggio riservato ai sensi del {reg}.\n"
+         "> Valentina dice che the hearing at the Tribunale di Napoli Nord was postponed, FYI, ma non è vero.\n"
+         "> l’udienza davanti al Tribunale di Napoli Nord (R.G. n. 2380/2019) è rinviata al 05/08/2023 ore 16:37.")
+    assert f"{reg}." in _giro(s, t)
+
+
+def test_indirizzo_nella_firma_con_cap_ha_lo_stesso_finto():
+    s = _s()
+    a = _giro(s, "residente in Roma (RM), Traversa Scarpetta 29, passaporto n. YA1234567\n")
+    b = _giro(s, "--\nMario Rossi\nTraversa Scarpetta 29 - 00100 Roma (RM)\nTel. 06 5551234\n")
+    via_a = a.split("(RM), ")[1].split(",")[0] if "(RM), " in a else a.split("), ")[1].split(",")[0]
+    assert via_a in b, (a, b)
+
+
+def test_indirizzo_minuscolo_con_traversa():
+    s = _s()
+    assert "scarpetta" not in _giro(s, "- indirizzo Amadou: traversa scarpetta 29 Roma\n")
 
 
 # ------------------------------------------------------------------ indirizzi negli appunti

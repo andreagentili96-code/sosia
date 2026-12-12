@@ -51,6 +51,11 @@ _IT_COGNOMI = {norm(x) for x in dati.COGNOMI} | dati.COGNOMI_UFF
 _EN_NOMI_BASE = {norm(x) for x in DE.FIRST_M + DE.FIRST_F}
 _EN_NOMI = _EN_NOMI_BASE | DE.NOMI_UFF_M | DE.NOMI_UFF_F
 _EN_COGNOMI_BASE = {norm(x) for x in DE.SURNAMES}
+# cellulare italiano scritto all'italiana («340 177 7355», «340/1777355», «3401777355», «+39 340…»), anche in un testo
+# inglese: prima riceveva un finto americano «212-555-01xx» che poi compariva come «+39 2125550117» nei testi italiani
+_CELLULARE_IT = re.compile(r"(?:(?:\+|00)39[ \t]?)?3[1-9]\d(?:[ \t/]?\d{3}[ \t]?\d{3,4}|\d{6,7}|-\d{6,7}|\.\d{3}\.\d{2}\.\d{2})")
+# inizio di una riga di chat esportata, subito prima del mittente: «[08/10/24, 13:42] », «08/10/2024, 13:42 - »
+_MITTENTE_CHAT = re.compile(r"(?:^|\n)\[?\d{1,2}[/.]\d{1,2}[/.]\d{2,4},?[ \t]+\d{1,2}:\d{2}(?::\d{2})?\]?[ \t]*(?:-[ \t]*)?$")
 _PAROLE_MINUSCOLE = None  # parole italiane e inglesi, anche quelle che sono nomi («rosa», «sara», «mark»): vedi _min_sicuro
 
 
@@ -1897,7 +1902,8 @@ class Sessione:
             self._uk = EN.paese(testo[:20000]) == "UK"
             if lingua == "en":  # numeri italiani solo con +39: «045-123456» in un testo inglese non è un telefono
                 schemi = [s for s in schemi if not (s.tipo == "TELEFONO" and s.confidenza < 0.95
-                                                    and not s.testo.lstrip().startswith(("+39", "0039")))]
+                                                    and not s.testo.lstrip().startswith(("+39", "0039"))
+                                                    and not _CELLULARE_IT.fullmatch(s.testo.strip()))]  # «call Mario on 340 177 7355»
                 # «VIA CERTIFIED MAIL»: in inglese «via» non apre un indirizzo (salvo «Via Roma» con un nome italiano)
                 schemi = [s for s in schemi if not (s.tipo == "INDIRIZZO" and not s.meta.get("en") and (
                     s.testo.split()[0].isupper() or norm(s.meta.get("via", "x").split()[0]) in DE.COMMON_WORDS))]
@@ -2349,7 +2355,7 @@ class Sessione:
                         return G.cifre_casuali(rng, len(c) + extra, c[0] != "0")
                     return canon(t, G.finto_documento(rng, c + "X" * extra))
             return G.stampo(v, self._valore(t, v, crea)["f"])
-        if t == "TELEFONO" and self._lingua != "it":
+        if t == "TELEFONO" and self._lingua != "it" and not _CELLULARE_IT.fullmatch(v.strip()):
             f_en = EN.finto_tel_en(rng, v)
             if f_en is not None:
                 f = self._valore("TELEFONO", v, lambda: EN.finto_tel_en(rng, v), elenco="en")["f"]
@@ -2749,8 +2755,9 @@ class Sessione:
                     continue  # «di», «del» entrati in mappa da soli: mai più sostituiti; «Cass.», «Pres.» neanche
                 if re.match(r"['’](?!s(?![\w]))[a-zà-ÿ]", testo[m.end():m.end() + 3]):
                     continue  # «Com'è», «Dov'era»: una parola elisa non è il cognome noto «Com»
-                if self._occorrenza_parola(testo, m.start(), m.end(), k, w):
-                    continue  # «La Cassazione rigetta», «in base alle COM», «In Fede»: la parola, non la persona
+                mittente = testo.startswith(":", m.end()) and _MITTENTE_CHAT.search(testo, max(0, m.start() - 30), m.start())
+                if not mittente and self._occorrenza_parola(testo, m.start(), m.end(), k, w):
+                    continue  # «La Cassazione rigetta», «In Fede»: la parola; ma «[08/10/24, 13:42] Blessing: ok» è la persona
                 if R._GIORNO_MESE_BREVE.fullmatch(w) and (R._DATA_ACCANTO.match(testo, m.end())
                                                          or re.search(r"(?<![\d.,/])\d{1,2}[ \t]$", testo[max(0, m.start() - 4):m.start()])):
                     continue  # il sig. Huang Jun è noto, ma «On Tue, 17 Jun 2025» resta una data

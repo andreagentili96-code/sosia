@@ -268,7 +268,8 @@ def trova_schemi_en(testo: str) -> list[Span]:
         add(Span(m.start(), m.end(), "CITTA", m.group(0), 0.75))
     out += luoghi_da_dizionario(testo)
     out += luoghi_gb_ufficiali(testo)
-    return out
+    # «<Media omessi>», «<Media omitted>» delle chat esportate: non la città di Media (Pennsylvania)
+    return [s for s in out if not (s.tipo == "CITTA" and testo[s.inizio - 1:s.inizio] == "<")]
 
 
 RE_SEQ_MAIUSCOLE = re.compile(r"(?<![\w'’-])[" + _UP + r"][\w'’.-]*(?:[ \t](?:[" + _UP + r"][\w'’.-]*|(?:upon|on|in|le|de|la|of|a|y|na|nan|an)(?=[ \t][" + _UP + r"])))*")

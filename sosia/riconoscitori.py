@@ -113,6 +113,19 @@ def _cognome_sconosciuto(parola: str, minuscole=frozenset()) -> bool:
             and n not in minuscole and n not in _GIU.ABBREVIAZIONI and n not in dati.LUOGHI_IT)
 
 
+_PAROLE_IT = None
+
+
+def _solo_inglese(parola: str) -> bool:
+    """«Blessing», «Gift», «Precious»: parola inglese che in italiano non esiste (né parola, né comune, né funzione)."""
+    global _PAROLE_IT
+    if _PAROLE_IT is None:
+        _PAROLE_IT = frozenset(norm(r) for r in dati._righe_diz("parole_comuni_it.txt"))
+    n = norm(parola)
+    return (n in _PAROLE_COMUNI and n not in _PAROLE_IT and n not in _GIU.PAROLE_FUNZIONE and n not in dati.NON_NOMI
+            and n not in COMUNI and n not in dati.LUOGHI_IT)
+
+
 def _non_nome(parola: str) -> bool:
     n = norm(parola)
     return (n in _GIU.PAROLE_FUNZIONE or n in dati.NON_NOMI or n.rstrip(".") in dati.NON_NOMI or n in COMUNI or n in _DE.COMMON_WORDS
@@ -155,7 +168,11 @@ def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = Tru
         if _GIU.abbreviazione_col_punto(testo, m.end(), w):
             break  # «Anna Brafumardu Pres. Rel.»: «Pres.» è il presidente, non un pezzo del cognome
         secondo_nome = dopo_nome and not parole and norm(w) in NOMI_BASE and norm(w) not in dati.NOMI_PAROLA  # «Paolo Maria»
-        if _non_nome(w) and not secondo_nome and not (parole and norm(w) in COMUNI and norm(w) in COGNOMI):
+        # «la sig.ra Blessing Okonkwo», «il sig. Godwin Mensah»: dopo un titolo, una parola solo inglese seguita da
+        # un'altra maiuscola è il nome di battesimo (nomi africani e filippini che in inglese sono parole)
+        inglese_nome = (titolo and not parole and not w.isupper() and _solo_inglese(w)
+                        and re.match(rf"[ \t][{_UP}][{_LO}]", testo[m.end():m.end() + 3]))
+        if _non_nome(w) and not secondo_nome and not inglese_nome and not (parole and norm(w) in COMUNI and norm(w) in COGNOMI):
             prima = parole[0][2] if titolo and len(parole) == 1 else nome_prima if not parole else None
             if prima and " " not in w and _cognome_parola(w, prima, titolo) and not _denominazione(testo, m.end()):
                 parole.append((m.start(), m.end(), w))  # il cognome chiude la persona
@@ -997,7 +1014,7 @@ def taglia_luogo(s: str) -> str:
         parole.pop()
     return " ".join(parole)
 RE_CODICE_BARRA = re.compile(r"(?<![\w/.-])[A-Z0-9]{1,8}(?:[/-][A-Z0-9]{1,10}){1,3}(?![\w/-])")
-RE_NORMATIVA_VICINA = re.compile(r"(?i)(?<![\w])(?:legge|l\.|d\.?\s?lgs|d\.?\s?p\.?\s?r|d\.?\s?l\.|art[ \t]?\.|reg[ \t]?\.|regolamento|direttiva|dpcm|circolare)\.?\s*(?:\(?ue\)?\s*)?(?:n\.?\s*)?$")  # «Reg . UE»: lo spazio dell'OCR
+RE_NORMATIVA_VICINA = re.compile(r"(?i)(?<![\w])(?:legge|l\.|d[ \t]?\.?\s?l[ \t]?gs|d\.?\s?p\.?\s?r|d\.?\s?l\.|art[ \t]?\.|r[ \t]?e[ \t]?g[ \t]?\.|regolamento|direttiva|dpcm|circolare)\.?\s*(?:\(?u[ \t]?e\)?\s*)?(?:n\.?\s*)?$")  # «Reg . UE», «U E»: OCR
 RE_NUMERO_LUNGO = re.compile(r"(?<![\w.,/])\d{6,}(?![\w,]|\.\d)")
 RE_PATOLOGIE = re.compile(r"(?<![\w])(?:" + "|".join(re.escape(p) for p in sorted(dati.PATOLOGIE, key=len, reverse=True)) + r")(?![\w])", re.I)
 _VIA = "|".join(re.escape(p) for p in sorted(dati.PREFISSI_STRADA, key=len, reverse=True))
@@ -1395,6 +1412,8 @@ def trova_indirizzi(testo: str) -> list[Span]:
         primo = via.split()[0]
         if _non_nome(primo) and norm(primo) not in ("don", "san", "santa"):
             continue
+        if RE_VIA.match(testo, m.start("via")):
+            continue  # «Traversa Scarpetta 29 - 00100 Roma»: c'è il prefisso, la trova RE_VIA (prima: due finti diversi)
         if norm(via) in dati.LUOGHI_IT or norm(primo) in _LESSICO_PRE:
             continue  # «Verona 12, …» è una città; «Pagina 3, …» no
         if m.group("c") is not None and norm(m.group("c")) not in dati.LUOGHI_IT:
@@ -1460,7 +1479,7 @@ def trova_indirizzi(testo: str) -> list[Span]:
             out.append(Span(fine + cap.start("cap"), fine + cap.end("cap"), "CAP", cap.group("cap"), 0.9))
     # Appunti scritti in fretta, tutto in minuscolo: «via posillipo 124», «corso vittorio emanuele 155», «vico lungo
     # gelso 3». Solo con il numero civico subito dopo, e mai «via pec 2 volte».
-    if "via " in testo or "corso " in testo or "piazza " in testo or "vico " in testo or "viale " in testo:
+    if any(p in testo for p in ("via ", "corso ", "piazza", "vico", "viale ", "largo ", "traversa ")):
         for m in RE_VIA_MINUSCOLA.finditer(testo):
             nome = m.group("via")
             nucleo = [w for w in re.split(r"[ \t'’]+", nome) if w and norm(w) not in _PARTICELLE_VIA]

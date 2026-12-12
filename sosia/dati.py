@@ -196,6 +196,9 @@ Operatore Operatrice Agente Utente Cliente Interlocutore Chiamante Cap Tel Fax C
 # firme automatiche delle email («Sent from my Samsung Galaxy», «Inviato dal mio Huawei»): marche, non persone
 NON_NOMI |= {norm(x) for x in """Samsung Galaxy iPhone iPad Android Huawei Xiaomi Redmi Outlook Gmail WhatsApp Telegram
 BlackBerry Motorola Nokia OnePlus Thunderbird Tiscali Fastweb Legalmail""".split()}
+# uffici pubblici: «l'Ufficio Immigrazione de lla Questura» (OCR) faceva di «Immigrazione» un cognome per tutta la sessione
+NON_NOMI |= {norm(x) for x in """Immigrazione Questura Motorizzazione Anagrafe Ispettorato Cancelleria Ragioneria
+Tesoreria Urbanistica Commissariato Carabinieri Avvocatura Catasto Demanio Dogane Accettazione""".split()}
 
 # Comuni: nome, sigla provincia, CAP principale, codice catastale (Belfiore).
 # Tabella ridotta ai capoluoghi più grandi: basta per inventare indirizzi e codici fiscali verosimili.

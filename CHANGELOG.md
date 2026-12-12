@@ -23,6 +23,13 @@ All notable changes to this project are documented here. Format based on
   known first name that is also an English month or weekday («Jun», «Mar») is left alone inside dates («17 Jun
   2025»); «Reg . UE 2016/679» with the OCR space stays real in mixed Italian/English texts; an OCR-split heading
   («VERB ALE DI RIUNIONE») is no longer taken for a person.
+- An Italian mobile number in an English text («call Mario on 340 177 7355») is protected and gets an Italian fake
+  (before it stayed real, or got a US «555» fake that later showed up as «+39 212 555 0117»); a street with its prefix
+  in an e-mail signature («Traversa Scarpetta 29 - 00100 Roma») gets the same fake as everywhere else; law
+  references split by OCR («Reg. U E 2016/679», «R eg. UE», «d .lgs. 286/1998») stay real; «Ufficio Immigrazione» and
+  other public offices are no longer learned as surnames; «<Media omessi>» in exported chats is no longer the US town
+  of Media; «la sig.ra Blessing Okonkwo» is recognised, and a known chat sender is replaced even when the name is
+  also an English word («[08/10/24, 13:42] Blessing: ok»).
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

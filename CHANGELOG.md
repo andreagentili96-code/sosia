@@ -6,6 +6,7 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Common English surnames that are also medical eponyms (Baker, McDonald) are replaced as people again; the eponym after its disease («cisti di Baker») stays.
 - Clinical scales that are also towns or surnames (Bristol, Glasgow, Harris…) no longer freeze a following UK postcode or street number.
 - `sosia verifica` no longer counts dates as phone numbers left real, nor 11 digits inside a longer number as a VAT number left real.
 - Court and legal deeds (OCR-scanned): a birth date after a line break («nata a Eboli (SA) il↵24.07.1976») is moved

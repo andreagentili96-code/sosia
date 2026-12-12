@@ -22,6 +22,7 @@ import re
 from . import dati
 from .dati import norm
 from .lessico_medico import EPONIMI, LESSICO_MEDICO
+from . import dati_en as _DE
 
 _UP = dati.LETTERE_MAIUSCOLE if hasattr(dati, "LETTERE_MAIUSCOLE") else "A-ZÀ-ÖØ-Þ"
 
@@ -34,8 +35,10 @@ RE_SUFFISSO_FARMACO = re.compile(
     r"azepina|trigina|tiapina|peridone|prazolo|fenac|ossetina|alopram|triptilina|barbital|racetam)$")
 
 
-# i nomi e i cognomi degli elenchi curati («Colonna», «Forte», «Ferro») restano possibili persone
-LESSICO = frozenset(norm(x) for x in LESSICO_MEDICO) - {norm(x) for x in dati.COGNOMI + dati.NOMI_M + dati.NOMI_F}
+# i nomi e i cognomi degli elenchi curati («Colonna», «Forte», «Ferro», e i cognomi inglesi comuni «Baker», «McDonald»)
+# restano possibili persone: l'eponimo resta vero comunque dopo la sua malattia («cisti di Baker», vedi zone())
+LESSICO = frozenset(norm(x) for x in LESSICO_MEDICO) - {norm(x) for x in dati.COGNOMI + dati.NOMI_M + dati.NOMI_F
+                                                         + list(_DE.SURNAMES)}
 EPONIMI_TUTTI = frozenset(norm(x) for x in EPONIMI)
 
 

@@ -165,3 +165,18 @@ def test_scale_cliniche_che_sono_citta_o_cognomi_non_fermano_indirizzi():
         assert x not in out, x
     for x in ("Glasgow Coma Scale 15/15", "Barthel 45/100", "MMSE: 24/30", "Bristol tipo 4"):
         assert x in out, x
+
+
+def test_eponimi_che_sono_cognomi_comuni_restano_persone():
+    """«Baker» e «McDonald» sono eponimi («cisti di Baker», «criteri di McDonald») ma anche cognomi inglesi comuni:
+    accanto a un nome sono persone e si sostituiscono; dopo la loro malattia restano. (Lo stesso cognome come persona e
+    come eponimo nello stesso testo dà un segnaposto: è la rete di sicurezza, non si prova qui.)"""
+    s = _s()
+    t = ("Patient Joy Baker and Dr Ellen McDonald.\n"
+         "Ecografia: cisti di Baker. Criteri di McDonald soddisfatti. Classe Child-Pugh B.\n")
+    out = _giro(s, t)
+    riga1, riga2 = out.split("\n")[:2]
+    for x in ("Baker", "McDonald"):
+        assert x not in riga1, x
+    for x in ("cisti di Baker", "Criteri di McDonald", "Child-Pugh"):
+        assert x in riga2, x

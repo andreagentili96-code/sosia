@@ -42,6 +42,8 @@ All notable changes to this project are documented here. Format based on
   («102/2019», «FPR 157/19») could come back as a placeholder when the same number had been replaced elsewhere.
 - «Bonifico a Riva Vincenzo Maria» in a ledger was read as a street («Riva …») followed by first names, so the
   person came back as a placeholder; «Corso Vittorio Emanuele» is still a street.
+- «BON. DA LUCIA BARBIERI», «BONIFICO DA MARIO ROSSI»: «DA» + first name was read as one surname («Da Lucia») and the
+  payer was left in clear.
 - In printed ledgers and schedules, an OCR-damaged VAT number without label («4720l986O32») is replaced; a cell
   holding only a document number («288/P», «2019-FE-037114») and an OCR-damaged invoice number («Fattura n.
   6I6/2022») stay identical instead of being changed or turned into placeholders.

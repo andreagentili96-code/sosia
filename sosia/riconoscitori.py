@@ -297,6 +297,36 @@ _RE_CAUSALE_PRIMA = re.compile(r"(?i)(?<![\w])(?:favore|bonifico|bonif\.|bon\.|s
                                r"accredito|addebito|rimborso|pagamento|versamento|incasso|giroconto)[ \t]+$")
 
 
+class _DopoPreposizione:
+    """La parte di un match dopo la preposizione: si comporta come il match per start(), end() e group(0)."""
+    __slots__ = ("_a", "_b", "_w")
+
+    def __init__(self, a: int, b: int, w: str):
+        self._a, self._b, self._w = a, b, w
+
+    def start(self, *_):
+        return self._a
+
+    def end(self, *_):
+        return self._b
+
+    def group(self, *_):
+        return self._w
+
+
+def _dopo_causale(m):
+    """«BON. DA LUCIA BARBIERI», «BONIFICO A FAVORE DI MARIO ROSSI»: dopo la causale «DA»/«DI» è la preposizione
+    davanti al nome di battesimo, non l'inizio di un cognome («Da Lucia»)."""
+    w = m.group(0)
+    sp = w.find(" ")
+    if sp < 0 or w[:sp].upper() not in ("DA", "DI", "DE", "DAL") or norm(w[sp + 1:].strip()) not in NOMI:
+        return m
+    if not _RE_CAUSALE_PRIMA.search(m.string, max(0, m.start() - 20), m.start()):
+        return m
+    r = w[sp:].lstrip(" \t")
+    return _DopoPreposizione(m.end() - len(r), m.end(), r)
+
+
 # causale in maiuscolo subito prima del nome («VS DISPOSIZIONE DI BONIFICO A: VALLE GELSOMINA»): lì anche un nome fuori
 # dall'elenco curato è una persona, non una parola di un titolo
 _RE_CAUSALE_ANTE = re.compile(r"(?:BONIFICO|FAVORE|ORDINANTE|BENEFICIARIO|DISPOSIZIONE)(?![\w])[^\n]{0,30}$")
@@ -391,7 +421,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
                    for p in parole):
             aggiungi(parole, "etichetta", 0.9)
     # Dizionario: un nome di battesimo vicino a una parola maiuscola.
-    for m in PAROLA_NOME.finditer(testo):
+    for m in map(_dopo_causale, PAROLA_NOME.finditer(testo)):
         w = m.group(0)
         n = norm(w)
         if n not in NOMI or " " in w:

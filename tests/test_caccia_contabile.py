@@ -308,3 +308,10 @@ def test_riva_dopo_bonifico_anche_in_minuscolo_e_corso_resta_una_via():
     assert "Vincenzo" not in f and "21.419,59" in f
     assert not [d for d in s.pseudonimizza("Bonifico a Riva Vincenzo Maria\n").dettagli if d[0] == "INDIRIZZO"]
     assert [d for d in s.pseudonimizza("Abita in CORSO VITTORIO EMANUELE, a Napoli.\n").dettagli if d[0] == "INDIRIZZO"]
+
+
+def test_bonifico_da_nome_e_cognome_in_maiuscolo():
+    s = sessione()
+    f = giro(s, "14.02.23   14.02.23         4.074,66                BON. DA LUCIA BARBIERI PER FATTURA N. 1581\n"
+                "15.02.23   15.02.23         1.200,00                BONIFICO DA MARIO ROSSI\n")
+    assert "BARBIERI" not in f and "ROSSI" not in f and "4.074,66" in f

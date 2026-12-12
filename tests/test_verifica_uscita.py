@@ -210,3 +210,18 @@ def test_numeri_degli_atti_restano_fermi_accanto_a_un_indirizzo():
     e = s.pseudonimizza(testo, usa_ner=False)
     for n in ("812/2023", "45/2020", "3150/2021"):
         assert n in e.testo
+
+
+def test_date_e_pezzi_di_numeri_non_sono_fughe():
+    """Il controllo sui testi già finti non conta come fughe le date («02/03/2021» ha le cifre di un telefono della
+    mappa) né le 11 cifre di una partita IVA che stanno dentro un numero più lungo («123.123456789031»). Una partita
+    IVA vera rimasta, anche a gruppi o dopo un importo, si conta ancora."""
+    s = Sessione(Configurazione(seme=1, date="nascita"))
+    s.pseudonimizza("Tel. 02 0320 21 - P.IVA 12345678903, chiamare.", usa_ner=False)
+    for testo in ("Udienza del 02/03/2021, rinvio.", "Data\t2021-03-02 00:00:00\tok",
+                  "Importo\t123.123456789031\tok", "Importo 9912345678903 totale"):
+        r = s.verifica_uscita(testo)
+        assert all(d["vero_rimasto"] == 0 for d in r.values()), (testo, r)
+    for testo in ("P.IVA 12345678903", "Importo 123.45 12345678903", "P.IVA 123 456 789 03.", "tel. 02 0320 21"):
+        r = s.verifica_uscita(testo)
+        assert sum(d["vero_rimasto"] for d in r.values()) >= 1, (testo, r)

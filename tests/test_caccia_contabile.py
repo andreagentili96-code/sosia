@@ -346,3 +346,11 @@ def test_codice_banca_con_lo_zero_al_posto_della_o():
     s = sessione()
     f = giro(s, "ESTREMI DEL VERSAMENTO  data 02 12 2019  c0dice banca/p0ste/agenzia 06322 CAB/sportello 90376\n")
     assert "06322" not in f and "90376" not in f
+
+
+def test_la_sigla_cf_dopo_il_nome_non_entra_nel_nome():
+    s = sessione()
+    f = giro(s, "2021-09-15 00:00:00\t2021-09-16 00:00:00\t\t3938.34\t"
+                "RIMBORSO FINANZIAMENTO SOCIO FERRARA ANTONIETTA CF FRRNNT45C65G834J\t13006.19\n")
+    assert "ANTONIETTA" not in f and " CF " in f and "3938.34" in f
+    assert "cf" not in s.unita

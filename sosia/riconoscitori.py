@@ -73,7 +73,11 @@ RE_FORMA_DOPO = re.compile(r"(?:[ \t]{1,2}(?:[" + dati.LETTERE_MAIUSCOLE + r"][\
                            r"[ \t]{0,2}(?<![A-Za-z0-9])(?i:" + dati.FORME_SOCIETARIE + r")(?![\w])")  # non «RSS GNR…» in colonna
 RE_TITOLO = re.compile(r"(?<![\w.])" + dati.TITOLI + r"\s+")  # «explanation. The»: «on.» non è un titolo
 RE_INDIZIO = re.compile(r"(?<![\w])" + dati.INDIZI_PERSONA + r"[\s:,]+(?:" + dati.TITOLI + r"\s+)?", re.I)
-RE_ETICHETTA = re.compile(r"(?:^|(?<=\n)|(?<=\|)|(?<=\t)|(?<=  ))[ \t]*" + dati.ETICHETTE_PERSONA + r"[ \t]*[:\t][ \t]*", re.I | re.M)
+# (?<![ \t]{3}): dentro una lunga fila di spazi o di TAB (righe di foglio con migliaia di celle vuote, PDF impaginati)
+# ogni posizione era un inizio possibile che rileggeva tutta la fila: tempi quadratici (10.000 TAB, 24 secondi). Le
+# stesse etichette si trovano partendo dall'inizio della fila.
+RE_ETICHETTA = re.compile(r"(?:^|(?<=\n)|(?<=\|)|(?<=\t)|(?<=  ))(?<![ \t][ \t][ \t])[ \t]*" + dati.ETICHETTE_PERSONA
+                          + r"[ \t]*[:\t][ \t]*", re.I | re.M)
 
 
 # campi dei modelli fiscali senza i due punti: «cognome, denominazione o ragione sociale PISAPIA   nome FEDERICA»,
@@ -151,6 +155,11 @@ def _non_nome(parola: str) -> bool:
 # che non sono mai nomi, questi sono invece anche cognomi diffusi («il sig. Paolo Sabato»).
 _MAI_COGNOMI_DOPO_NOME = {"via", "viale", "piazza", "piazzale", "corso", "largo", "vicolo", "strada", "localita", "frazione"}
 _COGNOMI_NON_NOMI = {"sabato", "natale", "pasqua"}
+# Mesi e parole degli atti che sono anche cognomi diffusi: accanto a un nome di battesimo (dopo un titolo, scritti tutti
+# in maiuscolo o prima di «nato/a») sono il cognome («dott. APRILE Diego», «Dott.ssa FIORELLA MARZO», «per Maggio
+# Vanessa, nata a…», «il sig. GIUDICE MATTIA»). Da soli restano parole: «3 maggio 2019», «il Giudice», «l'avvocato».
+_COGNOMI_DI_PAROLA = {"aprile", "maggio", "marzo", "settembre", "giudice", "avvocato"}
+RE_NATO_DOPO = re.compile(r",?[ \t]+nat[oa][ \t]")
 
 
 def _cognome_parola(w: str, nome: str, titolo: bool) -> bool:
@@ -160,6 +169,8 @@ def _cognome_parola(w: str, nome: str, titolo: bool) -> bool:
     n, nn = norm(w), norm(nome)
     if nn not in NOMI_BASE or nn in dati.NOMI_PAROLA or not w[:1].isupper() or (w.isupper() and not nome.isupper()):
         return False
+    if n in _COGNOMI_DI_PAROLA:
+        return True
     # un luogo che è anche un cognome diffuso dell'elenco curato («Mario Ferrara», «Anna Messina») chiude la persona
     if (n in _GIU.PAROLE_FUNZIONE or n in _GIU.ABBREVIAZIONI or n in _MAI_COGNOMI_DOPO_NOME
             or (n in dati.LUOGHI_IT and n not in COGNOMI_BASE) or (n in COMUNI and n not in COGNOMI) or n in dati.LESSICO_NON_NOMI or n in _DE.COMMON_WORDS):
@@ -199,6 +210,76 @@ def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = Tru
     return parole
 
 
+def _persone_del_cf(testo: str) -> list:
+    """«SCARPA\tSabato\t1939-09-23\tSCRSBT39P23H703X»: sulla riga di un codice fiscale, le parole maiuscole che danno
+    proprio le sue tre lettere del cognome o del nome sono il cognome e il nome (anche se sono parole: «Scarpa», «Rosa»,
+    «Sabato»). Due parole su due, accanto l'una all'altra: una sola coincidenza può essere un caso."""
+    out = []
+    if not re.search(r"[A-Za-z]{6}\d\d", testo):
+        return out
+    for m in RE_CF.finditer(testo):
+        cf = m.group(0).upper()
+        a = testo.rfind("\n", 0, m.start()) + 1
+        b = testo.find("\n", m.end())
+        b = len(testo) if b < 0 else b
+        if b - a > 400:
+            a, b = max(a, m.start() - 200), min(b, m.end() + 200)
+        parole = [(x.start() + a, x.end() + a, x.group(0)) for x in re.finditer(rf"[{_UP}][\w'’]*(?:[ ][{_UP}][\w'’]+)?", testo[a:b])
+                  if not any(c.isdigit() for c in x.group(0)) and not (x.start() + a >= m.start() and x.end() + a <= m.end())]
+        # anche le parole da sole: «Federica Corti (C.F. CRTFRC…)» è cognome e nome, non un nome di due parole
+        parole += [(p[0] + k, p[0] + k + len(w), w) for p in parole if " " in p[2]
+                   for k, w in ((0, p[2].split(" ")[0]), (p[2].index(" ") + 1, p[2].split(" ")[1]))]
+        cog = [p for p in parole if len(re.sub(r"\W", "", p[2])) >= 2 and V.codice_cognome(p[2]) == cf[:3]]
+        nom = [p for p in parole if len(re.sub(r"\W", "", p[2])) >= 2 and V.codice_nome(p[2]) == cf[3:6]]
+        # «ANTONIETTA CF FRRNNT…»: se la prima parola da sola dà già le lettere, la seconda («CF») non è un pezzo del nome
+        cog = [p for p in cog if not (" " in p[2] and V.codice_cognome(p[2].split(" ")[0]) == cf[:3])]
+        nom = [p for p in nom if not (" " in p[2] and V.codice_nome(p[2].split(" ")[0]) == cf[3:6])]
+        for c in cog:
+            for n in nom:
+                if not (c[1] <= n[0] or n[1] <= c[0]) or abs(c[0] - n[0]) > 60 or re.search(r"[^\s,;]", testo[min(c[1], n[1]):max(c[0], n[0])].replace("\t", "")):
+                    continue  # vicini: separati solo da spazi, TAB o una virgola
+                giorno = cf[9:11].translate(str.maketrans("LMNPQRSTUV", "0123456789"))
+                genere = ("F" if int(giorno) > 40 else "M") if giorno.isdigit() else None
+                for p, ruolo in ((c, "cognome"), (n, "nome")):
+                    out.append(PersonaCandidata(p[0], p[1], [p], genere, 0.95, "cf", [(ruolo, p[0], p[1], None)]))
+    return out
+
+
+_GIORNI_NOMI = {"sabato", "domenica"}
+RE_PRIMA_DI_NATO = re.compile(rf"(?<![\w'’])(?P<p>[{_UP}][{_LO}'’]+(?:[ \t][{_UP}][{_LO}'’]+){{1,2}}),?[ \t]+nat[oa][ \t]+(?:a|il|in)(?![\w])")
+
+
+def _con_giorno_nome(testo: str, parole: list) -> list:
+    """«Inf. Domenica Esposito», «Sabato Righetti, nato il…», «PUDDU DOMENICA»: Sabato e Domenica sono anche nomi di
+    battesimo. Con la maiuscola, sulla stessa riga e attaccati a una persona ne fanno parte; dopo la persona, non se li
+    segue una parola minuscola («Rossi Domenica mattina»)."""
+    a, b = parole[0][0], parole[-1][1]
+    caso = parole[0][2].isupper()
+    m = re.search(r"(?<![\w'’])([^\W\d_]+)[ \t]$", testo[max(0, a - 16):a])
+    n = norm(m.group(1)) if m else ""
+    # anche un nome di battesimo degli elenchi larghi davanti a un cognome noto, dopo un punto («Inf. Cinzia Esposito»)
+    nome = (len(parole) == 1 and n in NOMI and norm(parole[0][2]) in COGNOMI_BASE and not _non_nome(n)
+            and n not in _PAROLE_COMUNI and n not in _DE.COMMON_WORDS and n not in dati.LESSICO_NON_NOMI)
+    if m and (n in _GIORNI_NOMI or nome) and m.group(1)[:1].isupper() and (m.group(1).isupper() == caso or not caso):
+        i = a - 1 - len(m.group(1))
+        parole = [(i, i + len(m.group(1)), m.group(1))] + parole
+    m = re.match(r"[ \t]([^\W\d_]+)(?![\w'’])(?![ \t]+[a-zà-ù])", testo[b:b + 14])
+    if (m and norm(m.group(1)) in _GIORNI_NOMI and m.group(1)[:1].isupper()
+            and (m.group(1).isupper() == parole[-1][2].isupper() or parole[-1][2].isupper())):  # anche «RINALDI Domenica»
+        parole = parole + [(b + 1, b + 1 + len(m.group(1)), m.group(1))]
+        b = parole[-1][1]
+        m = re.match(r"[ \t]([^\W\d_]+)(?![\w'’])", testo[b:b + 24])  # «FORMISANO DOMENICA FILOMENA»: il secondo nome
+        if m and norm(m.group(1)) in NOMI and not _non_nome(m.group(1)) and m.group(1).isupper() == parole[-1][2].isupper():
+            parole = parole + [(b + 1, b + 1 + len(m.group(1)), m.group(1))]
+    # «Rizzo\tDonato Enzo\t…»: il secondo nome di battesimo in fondo alla cella o alla riga fa parte della persona
+    b = parole[-1][1]
+    m = re.match(r" ([^\W\d_]+)(?=[\t\n,;]|$)", testo[b:b + 30])
+    if (m and norm(parole[-1][2]) in NOMI_BASE and norm(m.group(1)) in NOMI_BASE and norm(m.group(1)) not in dati.NOMI_PAROLA
+            and not _non_nome(m.group(1)) and m.group(1)[:1].isupper() and m.group(1).isupper() == parole[-1][2].isupper()):
+        parole = parole + [(b + 1, b + 1 + len(m.group(1)), m.group(1))]
+    return parole
+
+
 def _inizio_frase(testo: str, i: int) -> bool:
     prima = testo[max(0, i - 4):i]
     return i == 0 or bool(re.search(r"(?:[.!?:;\n\"«(]\s*|^\s*)$", prima)) or prima.endswith("\n")
@@ -207,6 +288,15 @@ def _inizio_frase(testo: str, i: int) -> bool:
 def _precedente(testo: str, i: int) -> str:
     m = re.search(r"([\w'’.]+)\s+$", testo[max(0, i - 20):i])
     return norm(m.group(1)) if m else ""
+
+
+def _titolo_e_iniziale(testo: str, i: int) -> bool:
+    """«Prof.ssa S. Sanna», «dott. S. Russo»: prima del nome c'è un'iniziale «S.» preceduta da un titolo, non «San»."""
+    m = re.search(r"(?<![\w.])[Ss]\.[ \t]*$", testo[max(0, i - 6):i])
+    if not m:
+        return False
+    a = max(0, i - 6) + m.start()
+    return bool(RE_TITOLO.search(testo[max(0, a - 14):a]))
 
 
 def _dopo_struttura(testo: str, i: int) -> bool:
@@ -364,6 +454,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
     def aggiungi(parole, fonte, conf, genere=None):
         if not parole:
             return
+        parole = _con_giorno_nome(testo, parole)
         if len(parole) >= 2 and fonte in ("dizionario", "cognome+nome") and norm(" ".join(p[2] for p in parole)) in dati.LUOGHI_IT:
             return  # «San Giovanni», «Santa Croce»: un luogo, non una persona
         pm_ = re.search(r"([\w'’]+)[ \t]+$", testo[max(0, parole[0][0] - 25):parole[0][0]])
@@ -372,7 +463,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         # Scarta persone celebri (vie, scuole, ospedali) se l'indizio è debole.
         if any(norm(p[2]) in dati.CELEBRI for p in parole) and _precedente(testo, parole[0][0]) in _LUOGHI_INTITOLATI:
             return
-        if _precedente(testo, parole[0][0]) in _PREPOSIZIONI_SANTI:
+        if _precedente(testo, parole[0][0]) in _PREPOSIZIONI_SANTI and not _titolo_e_iniziale(testo, parole[0][0]):
             return
         if fonte != "titolo" and _dopo_struttura(testo, parole[0][0]):
             return
@@ -384,7 +475,13 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
     for m in RE_TITOLO.finditer(testo):
         t = m.group(0).strip().lower()
         g = "F" if any(t.startswith(x) for x in dati.TITOLI_FEMMINILI) else None
-        aggiungi(leggi_parole(testo, m.end(), titolo=True), "titolo", 0.95, g)
+        parole = leggi_parole(testo, m.end(), titolo=True)
+        d = None if parole else re.match(r"[ \t]*([{0}][{1}]+|[{0}]+)[ \t]+(?=[{0}])".format(_UP, _LO), testo[m.end():m.end() + 40])
+        if d and norm(d.group(1)) in _GIORNI_NOMI:  # «Dott. Sabato Lanzetta»: dopo un titolo il giorno è il nome
+            seguito = leggi_parole(testo, m.end() + d.end(), titolo=True)
+            if seguito:
+                parole = [(m.end() + d.start(1), m.end() + d.end(1), d.group(1))] + seguito
+        aggiungi(parole, "titolo", 0.95, g)
     for m in RE_STUDIO.finditer(testo):  # «Studio Legale Amato», «Studio legale Rossi & Bianchi»: i cognomi dei professionisti
         pos = m.end()
         for _ in range(4):
@@ -421,6 +518,9 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             c = PAROLA_NOME.match(testo, m.end())
             if c and norm(c.group(0)) in COGNOMI and re.match(r"[ \t]*(?:\n|$)", testo[c.end():]):
                 parole = [(c.start(), c.end(), c.group(0))]
+        g = PAROLA_NOME.match(testo, m.end())
+        if not parole and g and norm(g.group(0)) in _GIORNI_NOMI and re.search(r"(?i)nome|nominativo|paziente", m.group(0)):
+            parole = [(g.start(), g.end(), g.group(0))]  # «NOME\tDOMENICA»: qui è il nome di battesimo
         if parole and not all(norm(p[2]) in dati.LESSICO_NON_NOMI for p in parole):
             aggiungi(parole, "etichetta", 0.9)
     for m in RE_CELLA_MAIUSCOLA.finditer(testo):  # «BRUNO NUNZIA», «APICELLA GIANPAOLO ANGELO»: la cella di un elenco
@@ -446,6 +546,11 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         if n not in NOMI or " " in w:
             continue
         dopo = leggi_parole(testo, m.end() + 1, massimo=2, dopo_nome=True, nome_prima=w) if testo[m.end():m.end() + 1] == " " else []
+        if testo[m.end():m.end() + 1] == "\n" and n in NOMI_BASE and n not in dati.NOMI_PAROLA:
+            # l'OCR va a capo fra nome e cognome («sig. Edoardo↵Pellegrini»): vale se a capo c'è un cognome dell'elenco
+            sotto = leggi_parole(testo, m.end() + 1, massimo=1, dopo_nome=True, nome_prima=w)
+            if sotto and norm(sotto[0][2]) in COGNOMI_BASE and norm(sotto[0][2]) not in NOMI and sotto[0][2].isupper() == w.isupper():
+                dopo = sotto
         if w.isupper() and n not in NOMI_BASE and _riga_maiuscola(testo, m.start()) and not (
                 dopo and re.match(r"(?:DE|DI|DEL|DELLA|DA|DAL|LA|LO|LI)[ \t]", dopo[0][2])) and not _RE_CAUSALE_ANTE.search(
                     testo, max(0, m.start() - 45), m.start()):
@@ -461,6 +566,15 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
                 # «BONIFICO A FAVORE DI BARBIERI ANNA»: «DI» è la preposizione, il cognome è «BARBIERI» (prima «DI
                 # BARBIERI» era un'altra persona, con un altro cognome finto)
                 prima = (prima[0] + par.end(), prima[1], prima[2][par.end():])
+        elif pm and norm(pm.group(1)) in _COGNOMI_DI_PAROLA and n in NOMI_BASE and n not in dati.NOMI_PAROLA:
+            a = m.start() - len(pm.group(0))
+            if not re.search(r"\d[ \t]*$", testo[max(0, a - 4):a]) and (
+                    (pm.group(1).isupper() and w.isupper()) or RE_TITOLO.search(testo[max(0, a - 14):a])
+                    or RE_NATO_DOPO.match(testo, m.end())):
+                prima = (a, m.start() - 1, pm.group(1))  # «dott. APRILE Diego», «per Maggio Vanessa, nata a…»
+        if (dopo and " " in dopo[0][2] and w.isupper() and norm(dopo[0][2].split()[-1]) in dati.NON_NOMI
+                and norm(dopo[0][2]) not in COGNOMI and norm(dopo[0][2].split()[-1]) not in COGNOMI):
+            continue  # «VERB ALE DI UDIENZA» (l'OCR spezza «VERBALE»): particella e parola comune, non un cognome
         if (prima and dopo and w.isupper() and prima[2].isupper() and norm(re.split(r"[ '’]", prima[2])[-1]) in COGNOMI
                 and norm(dopo[0][2]) not in COGNOMI and norm(dopo[0][2]) not in NOMI):
             aggiungi([prima, (m.start(), m.end(), w)], "dizionario", 0.85)  # «ROSSI MARIO VS DISP.»: il cognome è davanti
@@ -468,7 +582,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
               and dopo[0][2].isupper() and norm(dopo[0][2]) in NOMI
               and _RE_CAUSALE_ANTE.search(testo, max(0, prima[0] - 45), prima[0])):
             aggiungi([prima, (m.start(), m.end(), w), dopo[0]], "dizionario", 0.85)  # «A FAVORE DI TORTORA GELSOMINA PATRIZIA»
-        elif dopo and norm(dopo[0][2]) not in NOMI and norm(dopo[0][2]) not in dati.NON_NOMI:
+        elif dopo and norm(dopo[0][2]) not in NOMI and (norm(dopo[0][2]) not in dati.NON_NOMI or norm(dopo[0][2]) in _COGNOMI_DI_PAROLA):
             aggiungi([(m.start(), m.end(), w)] + dopo[:1 if norm(dopo[0][2]) in NOMI else 2][:2], "dizionario", 0.85)
         elif dopo and norm(dopo[0][2]) in NOMI and len(dopo) > 1:
             aggiungi([(m.start(), m.end(), w)] + dopo, "dizionario", 0.85)  # «Maria Grazia Esposito»
@@ -477,7 +591,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
               and (norm(dopo[0][2]) not in NOMI_BASE or norm(dopo[0][2]) in dati.COGNOMI_PAROLA)
               and dopo[0][2].isupper() == w.isupper()):
             aggiungi([(m.start(), m.end(), w), dopo[0]], "dizionario", 0.85)  # «Ilaria Esposito», «Pierpaolo Romano»
-        elif prima and (w.isupper() or prima[2].isupper() or norm(prima[2]) in COGNOMI or (
+        elif prima and (w.isupper() or prima[2].isupper() or norm(prima[2]) in COGNOMI or norm(prima[2]) in _COGNOMI_DI_PAROLA or (
                 n in NOMI_BASE and n not in dati.NOMI_PAROLA and (not dopo or _secondo_nome(dopo))
                 and _cognome_sconosciuto(prima[2], minuscole))):
             # «ROSSI MARIO», «Rossi Mario», «Bracalenti Giuseppe», «Memoli Simona Assunta» (con il secondo nome)
@@ -573,13 +687,16 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         ultimo = c.split()[-1]
         # «Rimborso a G. Cammarano», «Bonifico a S. D'Angelo»: dopo la causale di un movimento è chi riceve o paga
         causale = _RE_CAUSALE_ANTE_I.search(testo, max(0, m.start() - 45), m.start())
-        if _precedente(testo, m.start()) in _PREPOSIZIONI_SANTI:
-            continue
-        if m.group("i").strip().upper() in ("S.", "SS.") and not (
+        titolo = RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()])  # «Prof.ssa S. Sanna» è una persona
+        if _precedente(testo, m.start()) in _PREPOSIZIONI_SANTI and not titolo:
+            continue  # «S. Giorgio», «SS. Annunziata»
+        if m.group("i").strip().upper() in ("S.", "SS.") and not titolo and not (
                 causale and (norm(c) not in NOMI or re.match(r"D['’]", c)) and " " not in c  # «S. D'Angelo», non «S. Antonio»
                 and norm(c) not in dati.LUOGHI_IT):
             continue
-        conosciuto = norm(c) in COGNOMI or norm(ultimo) in COGNOMI or norm(ultimo) in NOMI
+        conosciuto = norm(c) in COGNOMI or norm(ultimo) in COGNOMI or norm(ultimo) in NOMI or (
+            norm(ultimo) in _COGNOMI_DI_PAROLA and ultimo[:1].isupper()  # «Geom. P. Maggio», «dott. N. Marzo»
+            and RE_TITOLO.search(testo[max(0, m.start() - 12):m.start() + 1]) is not None)
         if not conosciuto and (_non_nome(ultimo) or norm(ultimo) in _DE.COMMON_WORDS):
             continue
         if (not conosciuto and not RE_TITOLO.search(testo[max(0, m.start() - 12):m.start() + 1])
@@ -601,6 +718,17 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             continue  # «Coverage A.», «Exhibit B.»: in inglese «Parola X.» non indica una persona
         out.append(PersonaCandidata(m.start("c"), m.end("c"), [(m.start("c"), m.end("c"), c)], None, 0.8, "iniziale",
                                     [("cognome", m.start("c"), m.end("c"), None)]))
+    out += _persone_del_cf(testo)
+    # «che Sabato Colombo, nato a Apiro»: le parole maiuscole subito prima di «, nato a/il» sono la persona, anche se
+    # sono parole o nomi celebri (non i luoghi e le parole che non sono mai nomi: «Napoli, nata il» non è nessuno)
+    for m in RE_PRIMA_DI_NATO.finditer(testo):
+        parole = [(x.start(), x.end(), x.group(0)) for x in re.finditer(r"\S+", m.group("p"))]
+        parole = [(a + m.start("p"), b + m.start("p"), w) for a, b, w in parole]
+        while parole and _non_nome(parole[0][2]) and norm(parole[0][2]) not in _GIORNI_NOMI and norm(parole[0][2]) not in NOMI:
+            parole.pop(0)
+        if (parole and all(norm(w) in NOMI or norm(w) in COGNOMI or norm(w) in _GIORNI_NOMI for _, _, w in parole)
+                and not any(norm(w) in dati.LUOGHI_IT and norm(w) not in COGNOMI for _, _, w in parole)):
+            aggiungi(parole, "nato", 0.9)
     if modalita == "fuga":
         # Ogni sequenza maiuscola a metà frase che non è una parola nota è trattata come nome proprio.
         for m in _pezzi_fuga(testo):
@@ -623,7 +751,23 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             if _denominazione(testo, m.end()) and not RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()]):
                 continue  # «Villa dei Fiori», «Poggio delle Rose»: una struttura
             aggiungi([(m.start(), m.end(), w)], "fuga", 0.5)
-    return out
+    # «Montefalcone di Val Fortore», «CAPRIATI A VOLTURNO»: le parole che con quelle vicine formano il nome di un comune
+    # non sono una persona (ma solo per le regole deboli: dopo un titolo o un'etichetta la persona resta)
+    return [c for c in out if c.fonte not in ("dizionario", "fuga") or not _dentro_comune(testo, c.inizio, c.fine)]
+
+
+def _dentro_comune(testo: str, a: int, b: int) -> bool:
+    x = max(0, a - 40)
+    parole = [(m.start() + x, m.end() + x, m.group(0)) for m in re.finditer(r"[\w'’]+", testo[x:b + 30])]
+    dentro = [k for k, p in enumerate(parole) if a <= p[0] and p[1] <= b]
+    if not dentro:
+        return False
+    i0, j0 = dentro[0], dentro[-1]
+    for i in range(max(0, i0 - 3), i0 + 1):
+        for j in range(j0, min(len(parole), j0 + 3)):
+            if (i < i0 or j > j0) and parole[i][2][:1].isupper() and _comune_intero(" ".join(p[2] for p in parole[i:j + 1])):
+                return True
+    return False
 
 
 RE_NOME_SOPRANNOME_COGNOME = re.compile(
@@ -633,7 +777,7 @@ RE_NOME_SOPRANNOME_COGNOME = re.compile(
 RE_COPPIA_NOMI = re.compile(rf"(?<![\w])(?P<a>[{_UP}][{_LO}-]+)[ \t]+(?:and|e|&)[ \t]+(?P<b>[{_UP}][{_LO}-]+)[ \t]+"
                             rf"(?P<c>(?:Mc|Mac|O['’]|D['’])?[{_UP}][{_LO}'’]+(?:-[{_UP}][{_LO}'’]+)?)(?![\w])")
 RE_INIZIALI_COGNOME = re.compile(rf"(?<![\w.])(?P<i>(?:[A-Z]\.[ \t]?){{1,3}})(?P<c>(?:(?:Lo|La|Li|De|Di|Del|Della|Dalla|Van|Mc)[ \t])?"
-                                 rf"(?:Mc|Mac|O['’]|D['’])?[{_UP}][{_LO}'’]{{2,}}(?:-[{_UP}][{_LO}'’]+)?)(?![\w]|\.\w)")
+                                 rf"(?:Mc|Mac|O['’]|D['’]|Dell['’]|Dall['’])?[{_UP}][{_LO}'’]{{2,}}(?:-[{_UP}][{_LO}'’]+)?)(?![\w'’]|\.\w)")
 RE_COGNOME_INIZIALE = re.compile(rf"(?<![\w.'’])(?P<c>(?:(?:Lo|La|Li|De|Di|Del|Della|Dalla|LO|LA|LI|DE|DI|DEL|DELLA)[ \t])?"
                                  rf"(?:[{_UP}][{_LO}'’]{{2,}}|[{_UP}]{{3,}}))[ \t](?P<i>[A-Z]\.)(?![\w.])(?![ \t]?[A-Z]\.)")
 RE_CUE_MINUSCOLO = re.compile(r"(?i:\b(?:ciao|grazie|ehi|hey|hi|hello|thanks|thx|cheers|dai|saluta(?:mi)?|auguri|bravo|brava|"
@@ -736,14 +880,24 @@ def ruoli(parole: list, genere: str | None = None) -> list[tuple]:
 
 
 # ------------------------------------------------------------------ schemi
-RE_EMAIL = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+'-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}(?![\w-])")
+# (?<![…%']): dopo un apostrofo o un «%» la parte prima della chiocciola sarebbe cominciata prima (sono fra i suoi
+# caratteri); senza, in una lunga fila di «l'l'l'…» ogni apostrofo era un inizio che rileggeva tutta la fila
+RE_EMAIL = re.compile(r"(?<![\w.+%'-])[A-Za-z0-9._%+'-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}(?![\w-])")
 # Indirizzi rovinati dalla scansione o dall'a capo: spazi attorno alla chiocciola o al punto del dominio, «(at)», una
 # virgola al posto del punto, la parte prima della chiocciola spezzata da «-» e a capo.
 _LOCALE = r"[A-Za-z0-9._%+'-]+"
 RE_EMAIL_ROTTA = re.compile(
-    r"(?<![\w.+-])" + _LOCALE + r"(?:-\n" + _LOCALE + r"|,(?=[A-Za-z])" + _LOCALE + r")*"
+    r"(?<![\w.+%'-])" + _LOCALE + r"(?:-\n" + _LOCALE + r"|,(?=[A-Za-z])" + _LOCALE + r")*"
     r"(?:[ \t]*\n?[ \t]*@[ \t]*\n?[ \t]*|[ \t]?[(\[][ \t]?at[ \t]?[)\]][ \t]?)"
     r"(?:[A-Za-z0-9-]+(?:\.|[ \t]\.[ \t]?|\.[ \t](?=(?:it|com|org|net|eu|gov|edu|info|legal|pro)(?![\w.-]))))+[A-Za-z]{2,24}(?![\w-])")
+# uno spazio o un a capo della scansione dentro il dominio («@esempio-p osta.it»): vale solo se finisce con un dominio
+# di primo livello noto, e allora l'indirizzo intero resta vero senza questo
+RE_EMAIL_DOMINIO_SPEZZATO = re.compile(
+    r"(?<![\w.+%'-])" + _LOCALE + r"@(?:[A-Za-z0-9-]+\.)*[A-Za-z0-9-]+[ \t]?\n?[ \t]?(?<=[^@][ \t\n])[A-Za-z0-9-]+"
+    r"(?:\.[A-Za-z0-9-]+)*\.(?:it|lt|com|org|net|eu|gov|edu|info|legal|pro)(?![\w-])")  # «lt»: «it» letto male
+# il pezzo «nome.cognome » subito prima di un indirizzo spezzato dalla scansione (non «www.sito.it info@…»)
+RE_PEZZO_LOCALE = re.compile(r"(?<![\w.@/:-])[A-Za-z0-9]+(?:[._][A-Za-z0-9]+)+(?<!\.it)(?<!\.com)(?<!\.org)(?<!\.net)"
+                             r"(?<!\.eu)(?<!\.gov)(?<!\.info)(?:[ \t]|\r?\n)$")
 RE_URL = re.compile(r"\bhttps?://[^\s<>\"')\]]+", re.I)
 RE_IBAN = re.compile(r"(?<![A-Z0-9])[A-Z]{2}[ ]?\d{2}(?:[ \-]?[A-Z0-9]){11,32}")
 RE_IBAN_MINUSCOLO = re.compile(r"(?<![A-Za-z0-9])[a-z]{2}[ ]?\d{2}(?:[ \-]?[a-z0-9]){11,32}")
@@ -793,8 +947,13 @@ RE_PIVA_CTX = re.compile(r"(?:p\.?\s?i\.?v\.?a\.?|partita\s+i\.?v\.?a\.?|c\.?f\.
 RE_CARTA = re.compile(r"(?<![\d\w])[3-6]\d{3}(?:[ \-_]?\d){9,15}(?!\d)")
 RE_TEL_INT = re.compile(r"(?<![\w+])(?:\+|00)\s?39[\s.\-/]?\(?(?:3\d{2}|0\d{1,3})\)?(?:[\s.\-/]?\d){5,8}(?!\d)")
 RE_TEL_NAZ = re.compile(r"(?<![\w+/.,\-])(?<!\d[ ])(?:3[1-9]\d|0\d{1,3})(?:[ \t]?/[ \t]?|[\s.\-/])?\d(?:[\s.\-/]?\d){5,7}(?!\d|[.,\-]\d|[ ]\d{3,})")
+# una cella intera di un CSV con la virgola («Camilla,Olivieri,361 9960308,76165.29»): RE_TEL_NAZ non parte dopo una
+# virgola e non finisce prima di «,7» (sarebbero decimali); qui la virgola segue una cella che non è un numero
+RE_TEL_CELLA_CSV = re.compile(r"(?:(?<=^)|(?<=,))[ \t]*\"?(?P<v>(?:\+39[ .]?)?(?:3[1-9]\d|0\d{1,3})"
+                              r"[ .\-/]?\d(?:[ .\-]?\d){5,7})[ \t]*(?=\"?,|\"?[ \t]*\r?$)", re.M)
 RE_TEL_VERDE = re.compile(r"(?<![\w+/.,\-])(?:800|803|199|840|848|892|895|899)(?:[ .]?|[ \t]?/[ \t]?)\d{3}[ .]?\d{3,4}(?![\d])")
-RE_TEL_CTX = re.compile(r"(?:tel(?:efono)?|cell(?:ulare)?|fax|mob(?:ile)?|whatsapp|recapito)\.?\s*(?:n\.?|:)?\s*(?P<v>\+?\d(?:[ .\-/]?\d){5,15})(?![\d])", re.I)
+RE_TEL_CTX = re.compile(r"(?:tel(?:efono)?|cell(?:ulare)?|fax|mob(?:ile)?|whatsapp|recapito)\.?\s*(?:n\.?|:)?\s*(?P<v>\+?\d(?:[ .\-/]?(?-i:[\dOIl])){5,15})(?![\w])", re.I)
+# dopo «tel.» anche le cifre lette male dall'OCR («366 6I23413», «0894l13229»): O, I e l al posto di 0 e 1
 RE_IP = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]|\.\d)")
 _LT = "A-HJ-NPR-TV-Z"
 RE_TARGA = re.compile(rf"(?<![A-Z0-9])[{_LT}]{{2}}\s?\d{{3}}\s?[{_LT}]{{2}}(?![A-Z0-9])")
@@ -823,16 +982,19 @@ RE_CATASTO = re.compile(
 RE_CATASTO_VICINO = re.compile(r"(?i)\b(?:foglio|fg\.|particell|mappal|subaltern|catast)")
 RE_CATASTO_ALTRI = re.compile(r"[ \t]*(?:,|\be\b|-)[ \t]*(?P<v>\d{1,5})(?![\w/])")
 RE_CIVICO = re.compile(r"(?P<sep>,?\s*(?:n\.\s?|n°\s?|nr\.?\s?|civ\.?\s?)?)(?P<civ>\d{1,4}(?!\d)(?:\s?/\s?[A-Za-z0-9]{1,3}|[A-Za-z](?![A-Za-z]))?)")
-RE_CAP_CITTA = re.compile(rf"(?<![\w\-/])(?P<cap>\d{{5}})[ \t]*[-–]?[ \t]*(?P<citta>[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|di|del|sul|sull['’]|in|de['’]|de)){{0,3}})(?:[ \t]*\((?P<prov>[A-Z]{{2}})\))?")
-_LUOGO = (rf"[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|di|del|della|dei|delle|d['’]\w+|in|sul|sull['’]\w+|al|alla|de['’]|de|"
+RE_CAP_CITTA = re.compile(rf"(?<![\w\-/])(?P<cap>\d{{5}})[ \t]*[-–]?[ \t]*(?P<citta>[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|(?:dell|all|l|d)['’][{_UP}][\w]*|di|del|sul|sull['’]|in|de['’]|de)){{0,3}})(?:[ \t]*\((?P<prov>[A-Z]{{2}})\))?")
+_LUOGO = (rf"[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|(?:dell|all|l)['’][{_UP}]\w*|di|del|della|dei|delle|la|LA|d['’]\w+|in|sul|sull['’]\w+|al|alla|de['’]|de|"
           rf"sopra|sotto|IN|DI|DEL|DELLA|SUL|AL)){{0,4}}")
-_PARTICELLE_LUOGO = {"di", "del", "della", "dei", "delle", "in", "sul", "al", "alla", "de", "sopra", "sotto"}
-RE_CITTA_CTX = re.compile(rf"(?<![\w])(?i:nat[oa]\s+a|nat[oa]\s+il\s+[\w./ ]{{4,22}}?\s+a|residente\s+(?:a|in)|domiciliat[oa]\s+(?:a|in)|"
+_LUOGO_CORTO = _LUOGO.replace(r"[\w'’]+", r"[\w'’]{1,60}", 1)  # per le ricerche su tutto il testo (vedi RE_CITTA_SIGLA)
+_PARTICELLE_LUOGO = {"di", "del", "della", "dei", "delle", "la", "in", "sul", "al", "alla", "de", "sopra", "sotto"}
+RE_CITTA_CTX = re.compile(rf"(?<![\w])(?i:nat[oa]\s+a|nat[oa]/[ao]\s+a[ \t]*:|nat[oa]\s+il\s+[\w./\- ]{{4,22}}?\s+(?:a|in)|res(?:idente|\.)\s+(?:a|in)|domiciliat[oa]\s+(?:a|in)|"
                           rf"con\s+sede\s+(?:legale\s+)?(?:a|in)|sit[oa]\s+in|abitante\s+a|vive\s+a|trasferit[oa]\s+a|comune\s+di|"
                           rf"frazione|fraz\.|localit[aà]['’]?|loc\.|quartiere|rione|borgata)\s+(?P<citta>{_LUOGO})(?:[ \t]*\((?P<prov>[A-Z]{{2}})\))?")
 # «Termoidraulica Russo & C. S.n.c.», «Esposito e Figli S.n.c.»: «&» ed «e» uniscono i nomi dei soci (prima il nome
 # era solo «C.» e il cognome del socio restava vero)
-RE_AZIENDA = re.compile(rf"(?P<nome>(?:[{_UP}][\w&'’.-]*[ \t]+(?:(?:&|e)[ \t]+)?){{1,4}}?)(?P<forma>{dati.FORME_SOCIETARIE})(?![\w])")
+# (la forma può stare a capo, come la spezza l'OCR: «Officine Meccaniche Sarnesi↵S.p.A.»)
+RE_AZIENDA = re.compile(rf"(?P<nome>(?:[{_UP}][\w&'’.-]*[ \t]+(?:(?:&|e)[ \t]+)?){{0,3}}?[{_UP}][\w&'’.-]*)(?:[ \t]+|[ \t]*\n[ \t]*)"
+                        rf"(?P<forma>{dati.FORME_SOCIETARIE})(?![\w])")
 # Coordinate bancarie scritte a parte (atti notarili, mastrini): «ABI 05428 CAB 76170», «c/c n. 1000/00012345»
 RE_ABI_CAB = re.compile(r"(?<![\w])(?:(?i:cod(?:ice)?\.?[ \t]*)?(?i:abi|cab)(?i:/sp[o0]rtello)?|A\.B\.I\.|C\.A\.B\.|"
                         r"(?i:c[o0]dice[ \t]+banca(?:/p[o0]ste(?:/agenzia)?)?))[ \t]*(?:n\.|:)?[ \t]*(?P<v>\d{5})(?!\d)")
@@ -840,10 +1002,12 @@ RE_CONTO_CTX = re.compile(r"(?<![\w])(?:(?i:c/c|c\.c\.|conto[ \t]+corrente|conto
                           r"[ \t]*(?:(?i:n\.|n°|nr\.?|num\.|numero)[ \t]*)?:?[ \t]*(?P<v>\d[\d/.\-]*\d)(?![\w/\-]|[.,]\d)")
 RE_CAP_ETICHETTA = re.compile(r"(?i:\bc\.?a\.?p\.?)\s*(?:[:.]|(?i:è|e'))?\s*(?P<v>\d{5})(?!\d)")
 RE_CARTA_MASCHERATA = re.compile(r"(?<![\d*])\d{4}[ -]?[\d*]{4}[ -]?[\d*]{4}[ -]?[\d*]{3,4}(?![\d*])")
-RE_CITTA_SIGLA = re.compile(rf"(?P<citta>[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|de['’](?=[ \t]))){{0,3}})[ \t]*\((?P<prov>[A-Z]{{2}})\)")
+# {1,60}: in una parola lunghissima senza spazi (un blocco base64 di un allegato, un JSON compresso) ogni maiuscola era
+# un inizio che rileggeva tutto il resto della parola: tempi quadratici. Nessun nome di luogo è così lungo.
+RE_CITTA_SIGLA = re.compile(rf"(?P<citta>[{_UP}][\w'’]{{1,60}}(?:[ \t](?:[{_UP}][\w'’]+|de['’](?=[ \t]))){{0,3}})[ \t]*\((?P<prov>[A-Z]{{2}})\)")
 RE_CITTA_DATA = re.compile(rf"^[ \t]*(?P<citta>[{_UP}][\w'’]+(?:[ \t][{_UP}][\w'’]+){{0,2}}),[ \t]*(?:l[ìi][ \t]+)?(?:\d{{1,2}}[ \t]+[a-z]+[ \t]+\d{{4}}|\d{{1,2}}[/.]\d{{1,2}}[/.]\d{{2,4}})", re.M)
-RE_CITTA_ETICHETTA = re.compile(rf"(?i:luogo\s+di\s+nascita|comune\s+di\s+(?:nascita|residenza)|citt[aà]\s+di\s+(?:nascita|residenza)|residenza|domicilio|citt[aà]|comune|localit[aà]|sede|residente|ubicazione(?:\s+del\s+rischio)?)[ \t]*:[ \t]*(?P<citta>{_LUOGO})")
-RE_CITTA_PRIMA_VIA = re.compile(rf"(?P<citta>{_LUOGO})[ \t]*,[ \t]*(?=(?i:via|viale|piazza|piazzale|corso|largo|vicolo|strada|localit[aà]|loc\.|frazione|fraz\.|quartiere)\b)")
+RE_CITTA_ETICHETTA = re.compile(rf"(?i:luogo\s+di\s+nascita|comune\s+di\s+(?:nascita|residenza)|citt[aà]\s+di\s+(?:nascita|residenza)|residenza|domicilio|citt[aà]|comune|localit[aà]|sede|residente|ubicazione(?:\s+del\s+rischio)?)[ \t]*:(?:[ \t]*|[ \t]*\n[ \t]*)(?P<citta>{_LUOGO})")  # anche a capo
+RE_CITTA_PRIMA_VIA = re.compile(rf"(?P<citta>{_LUOGO_CORTO})[ \t]*,[ \t]*(?=(?i:via|viale|piazza|piazzale|corso|largo|vicolo|strada|localit[aà]|loc\.|frazione|fraz\.|quartiere)\b)")
 
 
 # Uffici giudiziari ed enti pubblici: il nome dell'ufficio non è un dato personale e resta com'è; la città dopo il
@@ -862,7 +1026,10 @@ _SEQ_UFFICIO = rf"[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|(?i:di|del|della|d
 RE_UFFICIO = re.compile(rf"(?<![\w.])(?P<uff>(?i:{_UFFICI}))(?![\w])"
                         rf"(?P<mezzo>[ \t]+(?i:presso[ \t]+il[ \t]+tribunale[ \t]+)?(?:(?i:di|d[l1]|del|della|per[ \t]+il|per[ \t]+la|per[ \t]+l['’])[ \t]*|[-–][ \t]*)?)"
                         rf"(?P<luogo>{_SEQ_UFFICIO})")
-RE_SEDE_UFFICIO = re.compile(rf"(?P<mezzo>[ \t]*(?:[-–,][ \t]*)?(?i:(?:sez(?:ione|\.)[ \t]+(?:staccata[ \t]+)?|sede[ \t]+)(?:di[ \t]+)?)?)(?P<luogo>{_SEQ_UFFICIO})")
+# (la sezione può andare a capo, come la spezza l'OCR: «TAR Campania, sezione↵staccata di Salerno»)
+_SPAZIO_O_A_CAPO = r"(?:[ \t]+|[ \t]*\n[ \t]*)"
+RE_SEDE_UFFICIO = re.compile(rf"(?P<mezzo>[ \t]*(?:[-–,][ \t]*)?(?i:(?:sez(?:ione|\.){_SPAZIO_O_A_CAPO}(?:staccata{_SPAZIO_O_A_CAPO})?"
+                             rf"|sede[ \t]+)(?:di{_SPAZIO_O_A_CAPO})?)?)(?P<luogo>{_SEQ_UFFICIO})")
 
 
 def _luogo_ufficio(seq: str, sicuro: bool) -> str:
@@ -943,12 +1110,25 @@ _ENTI = (_UFFICI + r"|tribunale[ \t]+(?:di[ \t]+)?sorveglianza|"
          r"agenzia[ \t]+delle[ \t]+entrate(?:[ \t]*[-–][ \t]*riscossione)?|ordine[ \t]+(?:degli|dei)[ \t]+[a-zà-ù]+(?:[ \t]+[a-zà-ù]+){0,4}?|"
          r"ispettorato(?:[ \t]+(?:territoriale|provinciale|regionale))?[ \t]+del[ \t]+lavoro|ufficio[ \t]+territoriale[ \t]+del[ \t]+governo|"
          r"avvocatura[ \t]+(?:distrettuale[ \t]+)?dello[ \t]+stato|corte[ \t]+dei[ \t]+conti(?:[ \t]*[-–,]?[ \t]*sezione[ \t]+(?:giurisdizionale|regionale)[ \t]+(?:di[ \t]+controllo[ \t]+)?per[ \t]+la)?|"
-         r"tribunale[ \t]+amministrativo[ \t]+regionale(?:[ \t]+(?:per[ \t]+la|del|della))?|tar")
+         r"tribunale[ \t]+amministrativo[ \t]+regionale(?:[ \t]+(?:per[ \t]+la|del|della))?|tar|"
+         # uffici dei registri e degli archivi citati negli atti notarili, nelle visure e nelle relazioni di c.t.u.
+         r"conservatoria(?:[ \t]+dei[ \t]+registri[ \t]+immobiliari)?|ufficio[ \t]+provinciale(?:[ \t]+del[ \t]+territorio)?|"
+         r"distretto[ \t]+notarile|consiglio[ \t]+notarile|archivio[ \t]+notarile(?:[ \t]+distrettuale)?|"
+         r"registro[ \t]+delle[ \t]+imprese|ufficio[ \t]+del[ \t]+registro")
 # dopo il nome: «di», «sede di», «- Direzione Provinciale di», «presso il Tribunale di», un trattino
 _MEZZO_ENTE = (rf"[ \t]*(?:[-–,][ \t]*)?(?:(?i:(?:direzione|ufficio|sede|sezione|sez\.)(?:[ \t]+(?:provinciale|regionale|territoriale|"
                rf"distaccata|staccata|locale))?)[ \t]+(?:{_DI_OCR}[ \t]+)?|(?i:presso[ \t]+(?:il|la)[ \t]+[a-zà-ù' ]{{3,40}}?[ \t]+di)[ \t]+|"
                rf"(?i:per[ \t]+(?:il|la|l['’])|di|d[1l]|del|della|dell['’]|dei)[ \t]*)?")
-RE_ENTE = re.compile(rf"(?<![\w.])(?P<ente>(?i:{_ENTI}))(?![\w])(?P<mezzo>{_MEZZO_ENTE})(?P<luogo>{_SEQ_UFFICIO})?")
+
+
+def _a_capo_ocr(schema: str) -> str:
+    """Lo stesso schema, con un solo a capo ammesso dove c'è uno spazio: l'OCR va a capo a metà del nome dell'ente
+    («l'ASL↵Salerno», «la Corte↵d'Appello di Salerno», «il Giudice di Pace di↵Salerno»). Una riga vuota no."""
+    return (schema.replace("[ \\t]+", "(?:[ \\t]+(?:\\n[ \\t]*)?|\\n[ \\t]*)").replace("[ \\t]*", "[ \\t]*(?:\\n[ \\t]*)?")
+            .replace("[a-zà-ù' ]", "[a-zà-ù' \\n]"))
+
+
+RE_ENTE = re.compile(rf"(?<![\w.])(?P<ente>(?i:{_a_capo_ocr(_ENTI)}))(?![\w])(?P<mezzo>{_a_capo_ocr(_MEZZO_ENTE)})(?P<luogo>{_SEQ_UFFICIO})?")
 # «ASL SA/1», «ASL NA 2 Nord», «ASL Napoli 1 Centro», «ASL Salerno (SA)»: codice, numero e zona dopo il luogo
 RE_CODA_ENTE = re.compile(r"(?:[ \t]*/?[ \t]?\d{1,2}(?![\d/]))?(?:[ \t]+(?i:centro|nord|sud|est|ovest|nord[ \t-]+(?:est|ovest)|sud[ \t-]+(?:est|ovest)))?"
                           r"(?:[ \t]*\([A-Z]{2}\))?")
@@ -1019,7 +1199,7 @@ _NUM_ATTO = (rf"(?=[0-9OIl]*\d){_CIFRA_OCR}{{1,7}}(?:[ \t]?/[ \t]?(?=[0-9OIl]*\d
 _ETICHETTA_ATTO = (r"(?:sentenz[ae]|sent\.|ordinanz[ae]|ord\.|decret[oi](?:[ \t]+(?:ingiuntiv[oi]|dirigenzial[ei]|commissarial[ei]|"
                    r"presidenzial[ei]|del[ \t]+commissario[ \t]+ad[ \t]+acta|regional[ei]|sindacal[ei]))?|d\.[ \t]?i\.|decr\.|"
                    r"provvediment[oi]|r\.[ \t]?g\.(?:[ \t]?n\.[ \t]?r\.|[ \t]?l\.|[ \t]?a\.[ \t]?c\.|[ \t]?e\.)?|n\.[ \t]?r\.[ \t]?g\.|"
-                   r"rgnr|rgl|rge|rgac|r\.?g\.?[ \t]+gip|ruolo(?:[ \t]+generale)?|cron\.|cronologico|rep\.|repertorio|racc\.|raccolta|"
+                   r"rgnr|rgl|rge|rgac|r\.?g\.?[ \t]+gip|rg(?=[ \t]*(?:n\.|n°|nr\.?)?[ \t]*\d)|ruolo(?:[ \t]+generale)?|cron\.|cronologico|rep\.|repertorio|racc\.|raccolta|"
                    r"prot\.|protocollo|delibera(?:zion[ei])?|delib\.|d\.[ \t]?g\.[ \t]?r\.(?:[ \t]?c\.)?|dgrc?|d\.[ \t]?c\.[ \t]?a\.|dca|"
                    r"determin[ae](?:[ \t]+dirigenziale)?|determinazion[ei](?:[ \t]+dirigenzial[ei])?|d\.[ \t]?d\.|"
                    r"causa(?:[ \t]+civile)?|procedimento|ricorso|reg\.[ \t]?(?:ric|prov|sent)\.|iscritt[ao][ \t]+al)")
@@ -1027,9 +1207,15 @@ RE_NUMERO_ATTO = re.compile(
     rf"(?i:(?<![\w])(?:{_ETICHETTA_ATTO}))(?P<mezzo>(?:[ \t]+(?:[A-Za-zà-ù.'’]+[ \t]+){{1,6}}?(?i:n\.|n°|nr\.?|num\.?|numero)|"
     rf"[ \t]*(?i:n\.|n°|nr\.?|num\.?|numero)?)[ \t]*[:.]?[ \t]*)(?P<n>{_NUM_ATTO})")
 # «n. 26972 del 2008» poco dopo «Cass.», «Sez. Un.», «Tribunale», «sentenza»: il numero di un atto
-RE_N_DOPO_ATTO = re.compile(rf"(?i:(?<![\w])(?:n\.|n°|nr\.))[ \t]*(?P<n>{_NUM_ATTO})")
+# (un solo a capo dell'OCR in mezzo non conta: «Cass. Sez. Un., 11 novembre↵2008, n. 26972», «SS.UU. n.↵26972/2008»)
+RE_N_DOPO_ATTO = re.compile(rf"(?i:(?<![\w])(?:n\.|n°|nr\.))[ \t]*(?:\n[ \t]*)?(?P<n>{_NUM_ATTO})")
 RE_ATTO_VICINO = re.compile(r"(?i)(?:cass|sez|s\.\s?u|ss\.\s?uu|corte|tribunale|trib|sentenz|ordinanz|decret|delibera|"
-                            r"dgrc?|d\.\s?g\.\s?r|ruolo|r\.\s?g|rgnr|cron|rep|giunta|consiglio|t\.?a\.?r|cons\.)[^\n]{0,60}$")
+                            r"dgrc?|d\.\s?g\.\s?r|ruolo|r\.\s?g|rgnr|cron|rep|giunta|consiglio|t\.?a\.?r|cons\.|"
+                            r"conservatoria|trascri)(?:[^\n]|\n(?![ \t]*\n)){0,60}$")
+# «n. 474/2025 R.G.»: il numero di ruolo prima della sigla; «al n. 69368 di registro particolare»: una formalità
+RE_N_PRIMA_RUOLO = re.compile(rf"(?<![\w/])(?P<n>{_NUM_ATTO})[ \t]+(?:R\.[ \t]?G\.|N\.[ \t]?R\.[ \t]?G\.|RG(?![\w]))")
+RE_N_REGISTRO = re.compile(rf"(?i:(?<![\w])(?:n\.|n°|nr\.))[ \t]*(?P<n>{_NUM_ATTO})[ \t]+(?i:di[ \t]+)?(?i:registro|reg\.)[ \t]+"
+                           r"(?i:particolare|generale|part\.|gen\.)")
 
 
 # «Viale della Repubblica, n. 7/B», «Via del Tribunale n. 7», «Piazza della Sentenza, n. 3»: il numero civico di un
@@ -1038,7 +1224,97 @@ RE_ATTO_VICINO = re.compile(r"(?i)(?:cass|sez|s\.\s?u|ss\.\s?uu|corte|tribunale|
 RE_CIVICO_DOPO_VIA = re.compile(
     r"(?<![\w.])(?i:via|viale|v\.le|piazza|p\.zza|p\.za|piazzale|piazzetta|corso|c\.so|largo|vicolo|vico|contrada|"
     r"c\.da|localit[aà]|loc\.|traversa|salita|lungomare|strada)[ \t]+(?:[a-zà-ù'’.]{1,6}[ \t]+){0,2}"  # «della», «S.»
-    rf"[{_UP}0-9][\w'’.]*(?:[ \t]+[\w'’.]+){{0,4}}[ \t]*,?[ \t]*(?:(?i:n\.|n°|nr\.?|civ\.?)[ \t]*)?$")  # non «in via definitiva»
+    rf"[{_UP}0-9][\w'’.]*(?:[ \t]+[\w'’.]+){{0,4}}[ \t]*(?:,[ \t]*)?(?:(?i:n\.|n°|nr\.?|civ\.?)[ \t]*)?$")  # non «in via definitiva»
+
+
+# Strutture sanitarie con il loro nome («AORN Antonio Cardarelli», «P.O. Martiri di Villa Malta», «Ospedale del Mare»,
+# «Fondazione G. Pascale», «Azienda Ospedaliera "Sant'Anna e San Sebastiano"», «Policlinico di Bari»): con
+# atti_pubblici restano vere e intere come gli altri enti. Il nome è una serie di parole maiuscole, particelle, numeri
+# romani e iniziali, fino a un segno di punteggiatura, a un titolo o a una parola minuscola; tra virgolette, tutto.
+_SP_STRUTTURA = r"(?:[ \t]+|[ \t]*\n[ \t]*)"  # uno spazio o un solo a capo («Azienda\nOspedaliera»)
+_PREFISSO_STRUTTURA = (
+    r"(?:(?i:ospedal[ei](?:[ \t]+(?:civile|generale|regionale|provinciale|evangelico|militare|pediatrico|maggiore|"
+    r"san(?:to|ta)?))?|presidi[oa][ \t]+ospedalier[oa]|stabilimento[ \t]+ospedaliero|nosocomio|policlinico"
+    r"(?:[ \t]+universitario)?|casa[ \t]+di[ \t]+cura|clinica|hospice|azienda[ \t]+ospedaliera(?:[ \t]+universitaria)?|"
+    r"azienda[ \t]+ospedaliero[ \t-]+universitaria|istituto(?:[ \t]+(?:nazionale|clinico|ortopedico|neurologico|"
+    r"dermopatico|ospedaliero)(?:[ \t]+tumori)?)?|fondazione)|(?-i:P\.[ \t]?O\.|A\.[ \t]?O\.(?:[ \t]?U\.|[ \t]?R\.[ \t]?N\.)?|"
+    r"AOU|AORN|AOR|AO|IRCCS|I\.R\.C\.C\.S\.|ASST|RSA|ULSS|AUSL))").replace(r"[ \t]+", _SP_STRUTTURA)
+_PARTICELLE_STRUTTURA = r"(?:di|del|della|dello|dei|degli|delle|e|d['’]|dell['’]|DI|DEL|DELLA|DEI|DEGLI|DELLE|E|DELL['’])"
+_FINE_PAROLA_STRUTTURA = rf"(?![\w]|\.[ \t]?[{_UP}]\.|\.[a-z])"  # non «P» di «P.O.», non «S» di «S.r.l.»
+_PAROLA_STRUTTURA = (rf"(?:[{_UP}]\.(?=[ \t]?[{_UP}][\w'’]{{2}})|SS\.|[IVX]{{1,5}}{_FINE_PAROLA_STRUTTURA}|\d{{1,2}}(?![\w/.,])|"
+                     rf"(?!{_PREFISSO_STRUTTURA}(?![\w]))[{_UP}][\w'’]*(?:-[{_UP}][\w'’]*)?{_FINE_PAROLA_STRUTTURA})")
+RE_STRUTTURA = re.compile(
+    rf"(?<![\w.])(?P<pref>{_PREFISSO_STRUTTURA})(?![\w])(?P<nome>(?:{_SP_STRUTTURA})?[\"“«][^\"”»\n]{{2,80}}[\"”»]|"
+    rf"(?:{_SP_STRUTTURA}(?:{_PARTICELLE_STRUTTURA}{_SP_STRUTTURA})?{_PAROLA_STRUTTURA}(?:[ \t]*{_PARTICELLE_STRUTTURA}(?=[ \t]*[{_UP}]))?){{1,6}})")
+
+
+def strutture_sanitarie(testo: str) -> list[tuple[int, int]]:
+    """Intervalli «struttura + nome» da lasciare veri (atti_pubblici). Senza virgolette il nome si ferma prima di un
+    titolo e prima di un nome di battesimo seguito da un cognome che non apre il nome («Ospedale del Mare Esposito
+    Mario»: dopo «Mare» comincia una persona)."""
+    out = []
+    for m in RE_STRUTTURA.finditer(testo):
+        nome = m.group("nome")
+        if not nome.strip():
+            continue
+        if re.match(r"\s*[\"“«]", nome):
+            out.append((m.start(), m.end()))
+            continue
+        parole = [p for p in re.finditer(rf"{_PAROLA_STRUTTURA}|{_PARTICELLE_STRUTTURA}", nome)]
+        fine, j, ultime = None, 0, []
+        for i, p in enumerate(parole):
+            w = p.group(0)
+            prima = parole[i - 1] if i else None
+            if ("\n" in nome[prima.end() if prima else 0:p.start()] and not re.fullmatch(_PARTICELLE_STRUTTURA, w)
+                    and not (prima and re.fullmatch(_PARTICELLE_STRUTTURA, prima.group(0)))):
+                break  # un a capo tra due parole piene: la riga dopo è un'altra cosa («...Grazie\nPaziente: ...»)
+            if re.fullmatch(_PARTICELLE_STRUTTURA, w):
+                continue
+            if _TITOLO_DOPO.fullmatch(w):
+                break  # «Ospedale del Mare Dott. Rossi»
+            dopo = parole[i + 1].group(0) if i + 1 < len(parole) else ""
+            if dopo and nome[p.end():parole[i + 1].start()].strip(" \t"):
+                dopo = ""  # la parola dopo sta sulla riga seguente
+            if (j > 0 and dopo[:1].isupper() and not re.fullmatch(_PARTICELLE_STRUTTURA, dopo)
+                    and nome[p.end():parole[i + 1].start()].strip() == "" and _coppia_persona(w, dopo)):
+                break  # «Ospedale del Mare Esposito Mario»: dopo il nome della struttura comincia una persona
+            if j > 0 and not _parola_nota(w) and dopo[:1].isupper() and not re.fullmatch(_PARTICELLE_STRUTTURA, dopo):
+                break  # «Ospedale del Mare Brafumardu Gennarino»: una parola che nessun elenco conosce e un'altra dopo
+            fine = m.start("nome") + p.end()
+            j += 1
+            ultime.append((m.start("nome") + p.start(), fine, w))
+        if fine and RE_DOPO_STRUTTURA_PERSONA.match(testo, fine):
+            # «Ospedale del Mare Esposito, nato il…»: le ultime parole sono la persona, non la struttura
+            while len(ultime) > 1 and (norm(ultime[-1][2]) in NOMI or norm(ultime[-1][2]) in COGNOMI
+                                       or not _parola_nota(ultime[-1][2])):
+                ultime.pop()
+            fine = ultime[-1][1] if ultime else fine
+        if fine:
+            out.append((m.start(), fine))
+    return out
+
+
+RE_DOPO_STRUTTURA_PERSONA = re.compile(r"[ \t]*(?:,[ \t]*)?\(?[ \t]*(?i:nat[oa][ \t]|n\.[ \t]*a[ \t]|c\.[ \t]?f\.|cod(?:ice|\.)"
+                                       r"[ \t]*fisc|residente|di[ \t]+anni|anni[ \t]+\d|classe[ \t]+\d)")
+
+
+def _parola_nota(w: str) -> bool:
+    """Una parola di un nome di struttura: iniziale, numero, parola della lingua, luogo, nome o cognome degli elenchi."""
+    n = norm(w)
+    return (len(n.rstrip(".")) <= 2 or n.isdigit() or bool(re.fullmatch(r"[ivx]+", n)) or n in NOMI or n in COGNOMI
+            or n in COMUNI or n in dati.LUOGHI_IT or n in dati.CELEBRI or n in _PAROLE_COMUNI or n in _LESSICO_PRE or n in dati.NON_NOMI
+            or n in dati.LESSICO_NON_NOMI or n in _DE.COMMON_WORDS)
+
+
+def _coppia_persona(a: str, b: str) -> bool:
+    """«Esposito Mario», «Mario Esposito»: un nome di battesimo e un cognome (o due nomi) degli elenchi curati che non
+    sono anche parole («Villa», «Santa»)."""
+    def nome(w):
+        n = norm(w)
+        return n in NOMI_BASE and n not in dati.NOMI_PAROLA
+    def cognome(w):
+        return norm(w) in COGNOMI_BASE  # anche «Rossi», che è pure una parola: accanto a «Mario» è una persona
+    return (nome(a) and (cognome(b) or nome(b))) or (cognome(a) and nome(b))
 
 
 def numeri_atti(testo: str) -> list[tuple[int, int]]:
@@ -1054,11 +1330,41 @@ def numeri_atti(testo: str) -> list[tuple[int, int]]:
     for m in RE_N_DOPO_ATTO.finditer(testo):
         if RE_ATTO_VICINO.search(testo[max(0, m.start() - 80):m.start()]) and not civico(m):
             out.append((m.start("n"), m.end("n")))
+    for rx in (RE_N_PRIMA_RUOLO, RE_N_REGISTRO):
+        for m in rx.finditer(testo):
+            if not civico(m):
+                out.append((m.start("n"), m.end("n")))
     return out
+
+
+_SEGUITO_COMUNE = re.compile(rf"(?:[ \t]+|[ \t]*\n[ \t]*)((?i:a|di|de['’]|del|in|sul|al|e)[ \t]+)?([{_UP}][\w'’]+)")
+
+
+def _comune_intero(nome: str) -> bool:
+    """«San Cipriano Picentino», «San Pietro al Tanagro»: il nome intero è un comune o un luogo degli elenchi."""
+    n = norm(re.sub(r"\s+", " ", nome))
+    return n in COMUNI or n in dati.LUOGHI_IT or n in dati.COMUNI_UFF
+
+
+def _allunga_comune(testo: str, a: int, fine: int) -> int:
+    """«nato a San Giorgio| a Cremano», «residente a Fiorano|\\nCanavese»: il nome del comune continua con «a», «de'»
+    o dopo un a capo, purché il nome intero sia un comune o un luogo degli elenchi."""
+    for _ in range(3):
+        m = _SEGUITO_COMUNE.match(testo, fine)
+        if not m:
+            break
+        nome = re.sub(r"\s+", " ", testo[a:m.end()])
+        if norm(nome) not in dati.COMUNI_UFF and norm(nome) not in dati.LUOGHI_IT and norm(nome) not in COMUNI:
+            break
+        fine = m.end()
+    return fine
 
 
 def taglia_luogo(s: str) -> str:
     parole = s.split()
+    if (len(parole) > 1 and re.fullmatch(r"(?:dell|all|l|d|sull)['’]\w+", parole[-1])
+            and not _comune_intero(" ".join(parole))):
+        parole.pop()  # «nato a Roma all'alba»: l'elisione minuscola in fondo non è del nome
     while parole and (parole[-1].lower() in _PARTICELLE_LUOGO or re.fullmatch(r"(?i)d['’]|sull['’]", parole[-1])
                       or (len(parole) > 1 and norm(parole[-1]) in dati.NON_NOMI)):
         parole.pop()
@@ -1085,11 +1391,23 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
     if not solo_ritorno:
         for m in RE_URL.finditer(testo):
             add(Span(m.start(), m.end(), "URL", m.group(0)))
+        def email(m, rotta):
+            # «abdel.capass o35@esempio.it»: la scansione ha messo uno spazio nella parte prima della chiocciola; il
+            # pezzo prima (nome.cognome, senza dominio) è dell'indirizzo
+            a, w = m.start(), m.group(0)
+            if "@" in w and w.index("@") <= 16 and "." not in w.split("@")[0]:
+                p = RE_PEZZO_LOCALE.search(testo, max(0, a - 64), a)
+                if p:
+                    a, rotta = p.start(), True
+            add(Span(a, m.end(), "EMAIL", testo[a:m.end()], 0.9 if rotta else 1.0, {"rotta": True} if rotta else {}))
         for m in RE_EMAIL.finditer(testo):
-            add(Span(m.start(), m.end(), "EMAIL", m.group(0)))
+            email(m, False)
+        if "@" in testo:
+            for m in RE_EMAIL_DOMINIO_SPEZZATO.finditer(testo):  # «nome@esempio-p osta.it», «nome@esempi↵o-posta.it»
+                email(m, True)
         for m in RE_EMAIL_ROTTA.finditer(testo):  # «nome.cognome @pec.it», «nome.cognome@\npec.it»: nel dubbio si sostituisce
             if not RE_EMAIL.fullmatch(m.group(0)):
-                add(Span(m.start(), m.end(), "EMAIL", m.group(0), 0.9, {"rotta": True}))
+                email(m, True)
         spans.extend(uffici(testo))
     for m in list(RE_IBAN.finditer(testo)) + list(RE_IBAN_MINUSCOLO.finditer(testo)):
         grezzo = m.group(0)
@@ -1162,6 +1480,13 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             c = _cifre(m.group(0))
             if 8 <= len(c) <= 13:
                 add(Span(m.start(), m.end(), "TELEFONO", m.group(0), 0.9))
+    if "," in testo:
+        for m in RE_TEL_CELLA_CSV.finditer(testo):
+            c = _cifre(m.group("v"))
+            prima = testo[testo.rfind("\n", 0, m.start()) + 1:m.start()].rsplit(",", 2)
+            # la cella prima non è un numero puro: «1234,333 1234567» sarebbe un importo con i decimali
+            if 9 <= len(c) <= 12 and not (len(prima) > 1 and re.fullmatch(r"[ \t\"]*[\d .]*\d[ \t\"]*", prima[-2])):
+                add(Span(m.start("v"), m.end("v"), "TELEFONO", m.group("v"), 0.9))
     for m in RE_TEL_VERDE.finditer(testo):
         add(Span(m.start(), m.end(), "TELEFONO", m.group(0), 0.85))
     for m in RE_TEL_CTX.finditer(testo):
@@ -1224,16 +1549,27 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             if m.group("prov") and m.end("citta") == m.start("citta") + len(m.group("citta")):
                 if len(citta) == len(m.group("citta")):
                     fine = m.end()
+            elif not m.group("prov"):  # «81975 CAPRIATI A VOLTURNO»
+                lungo = _allunga_comune(testo, m.start("citta"), fine)
+                if "\n" not in testo[fine:lungo]:  # il nome deve stare tutto nel testo così com'è
+                    fine = lungo
+                    citta = testo[m.start("citta"):fine]
             add(Span(m.start(), fine, "CAP_CITTA", testo[m.start():fine], 0.95, {"citta": citta}))
         for m in RE_CITTA_CTX.finditer(testo):
             c = taglia_luogo(m.group("citta"))
-            if not c or (norm(c.split()[0]) in dati.NON_NOMI and norm(c) not in COMUNI):
+            if not c:
                 continue
             fine = m.end() if m.group("prov") and c == m.group("citta") else m.start("citta") + len(c)
+            fine = _allunga_comune(testo, m.start("citta"), fine)
+            # il nome senza la sigla della provincia: «San Mango sul Calore (AV)»
+            intero = norm(re.sub(r"\s+", " ", testo[m.start("citta"):max(fine, m.start("citta") + len(c))]
+                                 if fine != m.end() or not m.group("prov") else c))
+            if norm(c.split()[0]) in dati.NON_NOMI and not _comune_intero(intero):
+                continue
             add(Span(m.start("citta"), fine, "CITTA", testo[m.start("citta"):fine], 0.9))
         for m in RE_CITTA_PRIMA_VIA.finditer(testo):  # «Sede: Piacenza, via Emilia 97»
             parole = m.group("citta").split()
-            while parole and _non_nome(parole[0]) and norm(" ".join(parole)) not in COMUNI:
+            while parole and _non_nome(parole[0]) and not _comune_intero(" ".join(parole)):
                 parole.pop(0)
             c = taglia_luogo(" ".join(parole))
             if c:
@@ -1247,15 +1583,15 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             add(Span(m.start("v"), m.end("v"), "CAP", m.group("v"), 0.95))
         for m in RE_CITTA_SIGLA.finditer(testo):
             parole = m.group("citta").split()
-            while parole and _non_nome(parole[0]) and norm(parole[0]) not in COMUNI:
-                parole.pop(0)
+            while parole and _non_nome(parole[0]) and norm(parole[0]) not in COMUNI and not _comune_intero(" ".join(parole)):
+                parole.pop(0)  # «SAN PIETRO AL TANAGRO (SA)»: «SAN» resta col nome del comune
             if parole and m.group("prov") in dati.SIGLE_PROVINCE:
                 c = " ".join(parole)
                 a = m.end("citta") - len(c)
                 add(Span(a, m.end(), "CITTA", testo[a:m.end()], 0.85))
         for m in RE_CITTA_ETICHETTA.finditer(testo):
             c = taglia_luogo(m.group("citta"))
-            if c and not (norm(c.split()[0]) in dati.NON_NOMI and norm(c) not in COMUNI):
+            if c and not (norm(c.split()[0]) in dati.NON_NOMI and not _comune_intero(c)):
                 add(Span(m.start("citta"), m.start("citta") + len(c), "CITTA", c, 0.85))
         for m in RE_CITTA_DATA.finditer(testo):
             if not _non_nome(m.group("citta").split()[0]) or norm(m.group("citta")) in COMUNI:
@@ -1283,7 +1619,7 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
 RE_TOKEN_CODICE = re.compile(r"(?<![\w.,/\-])(?=[A-Za-z0-9\-/]*\d)[A-Za-z0-9]+(?:[\-/][A-Za-z0-9]+){0,6}(?![\w/\-]|[.,]\d)")
 RE_GRUPPI_4 = re.compile(r"(?<![\w])\d{4}(?:[ ]\d{4}){2,5}(?![\w])")
 RE_NUMERO_DOPO_ETICHETTA = re.compile(r"(?i:(?<![\w])(?:n\.|n°|nr\.|no\.|num\.|#|rep\.|racc\.|cron\.|mat\.?|pos\.)|\bnumber\b|\bnumero\b|\bmatricola(?:\s+[a-zà-ù]+)?|\buser\s+id|\bid)"
-                                      r"[ \t]*:?[ \t]*(?P<v>(?:[A-Z]{1,4}[ ](?=\d{4}/\d))?(?:\d{1,3}(?:\.\d{3})+|\d{2,8}(?:[ ]\d{2,8}){1,4}|\d{3,12}(?:/\d{2,4})?))(?![\w]|[.,]\d)")
+                                      r"[ \t]*(?::[ \t]*)?(?P<v>(?:[A-Z]{1,4}[ ](?=\d{4}/\d))?(?:\d{1,3}(?:\.\d{3})+|\d{2,8}(?:[ ]\d{2,8}){1,4}|\d{3,12}(?:/\d{2,4})?))(?![\w]|[.,]\d)")
 RE_NORMATIVA_EN = re.compile(r"(?i)(?:section|sec\.|§|u\.?s\.?c\.?|c\.?f\.?r\.?|act|chapter|rule|title|artt?\.|articol[oi]|comma|c\.c\.|c\.p\.c?\.|"
                              r"delibera(?:zione)?|determina|direttiva)\s*(?:n\.?\s*|no\.?\s*)?$")
 RE_ANNI = re.compile(r"(?:19|20)\d\d[\-/](?:(?:19|20)?\d\d)")
@@ -1320,7 +1656,7 @@ def _codice_plausibile(v: str) -> bool:
 RE_NORMATIVA_CON_DATA = re.compile(
     r"(?i)(?<![\w])(?:legge|l\.|d\.?\s?lgs|decreto[\s-]+legislativo|decreto[\s-]+legge|d\.?\s?l\.|d\.?\s?p\.?\s?r|"
     r"d\.?\s?p\.?\s?c\.?\s?m|d\.?\s?m\.|r\.?\s?d\.|regolamento(?:\s+\(?ue\)?)?|direttiva(?:\s+\(?ue\)?)?|circolare)\.?\s+"
-    r"(?:del\s+)?(?:\d{1,2}°?\s+[a-zà-ù]+\.?\s+\d{4}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*,?\s*(?:n\.|n°|nr\.?|numero)?\s*$")
+    r"(?:del\s+)?(?:\d{1,2}°?\s+[a-zà-ù]+\.?\s+\d{4}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*(?:,\s*)?(?:n\.|n°|nr\.?|numero)?\s*$")
 
 
 def _dopo_normativa(testo: str, inizio: int) -> bool:
@@ -1418,7 +1754,7 @@ def luoghi_it(testo: str) -> list[Span]:
                         continue  # «DEBITI DEI SOCI», «13.02.002 Soci c/versamenti»: una parola comune è una località
                         # solo con una preposizione davanti, «nato a», «frazione», il CAP…
                 out.append(Span(a, a + len(cand), "CITTA", cand, 0.75))
-                cap = re.match(r"[ \t]*,?[ \t]*\(?(\d{5})(?![\d/.,]\d|\d)", testo[a + len(cand):])  # «Treviso 31100», «Carpi (41012)»
+                cap = re.match(r"[ \t]*(?:,[ \t]*)?\(?(\d{5})(?![\d/.,]\d|\d)", testo[a + len(cand):])  # «Treviso 31100», «Carpi (41012)»
                 if cap:
                     x = a + len(cand) + cap.start(1)
                     out.append(Span(x, x + 5, "CAP", cap.group(1), 0.85))
@@ -1454,6 +1790,12 @@ RE_VIA_DOPO_INDIZIO = re.compile(r"(?i:residen\w*|domicilio(?:[ \t]+fiscale)?|in
 
 RE_CORTE_UFFICIO = re.compile(r"(?i)(?:suprema[ \t]+)?(?:(?:di|d['’])[ \t]*(?:cassazione|appello|app\.|assise|giustizia|conti)|dei[ \t]+conti|"
                               r"costituzionale|europea|territoriale|suprema|penale|civile|internazionale)(?![\w])")
+
+
+# Prefissi di via che sono anche cognomi diffusi: senza civico, dopo un titolo o una particella del cognome o prima di un
+# nome di battesimo sono il cognome di una persona («l'Avv. Casale Mattia», «Avv. Della Corte Ugo», «Riva Paolo»).
+_PREFISSI_COGNOME = {"casale", "corte", "riva", "campo", "borgo", "vico", "scali", "calata", "galleria", "rampa"}
+RE_PARTICELLA_PRIMA = re.compile(r"(?<![\w])(?i:della|dalla|del|dal|de|di|da|la|lo|li)[ \t]+$")
 
 
 def trova_indirizzi(testo: str) -> list[Span]:
@@ -1520,6 +1862,14 @@ def trova_indirizzi(testo: str) -> list[Span]:
         par = re.search(r"(?<![\w])(?:[Dd](?:ella|alla|el|al|e|i|a)|D(?:ELLA|ALLA|EL|AL|E|I|A))[ \t]+$", testo[max(0, m.start() - 8):m.start()])
         if par and norm(par.group(0).strip() + " " + pref) in COGNOMI:
             continue  # «Della Corte Giuseppe»: un cognome, non la corte «Giuseppe»
+        if (norm(pref) in _PREFISSI_COGNOME and not (civico_dopo and civico_dopo.group("civ"))
+                and (norm(parole[0][2]) in NOMI or RE_PARTICELLA_PRIMA.search(testo[max(0, m.start() - 8):m.start()])
+                     or RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()]))):
+            continue  # «l'Avv. Casale Mattia», «Casale Ester», «Avv. Della Corte Ugo»: un cognome, non una via senza civico
+        if (not (civico_dopo and civico_dopo.group("civ")) and norm(pref) in COGNOMI and len(parole) <= 3
+                and norm(pref) not in _ODONIMI_COMUNI  # «CORSO VITTORIO EMANUELE» resta una via
+                and all(norm(p[2]) in NOMI for p in parole)):
+            continue  # «CASALE ROSARIA ha depositato», «Riva Marco»: cognome e nome, non un casale o una riva
         nome_ini, nome_fine = parole[0][0], parole[-1][1]
         fine = nome_fine
         civ = RE_CIVICO.match(testo, nome_fine)

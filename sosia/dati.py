@@ -253,8 +253,8 @@ Valmora Trasporti|Zefiro Meccanica""".replace("\n", "").split("|")
 
 FORME_SOCIETARIE = r"S\.?\s?r\.?\s?l\.?(?:\s?s\.?)?|S\.?\s?p\.?\s?A\.?|S\.?\s?n\.?\s?c\.?|S\.?\s?a\.?\s?s\.?|S\.?\s?s\.?|Soc\.\s?Coop\.?|Società Cooperativa|Società Semplice|Onlus|S\.?\s?c\.?\s?a\.?\s?r\.?\s?l\.?"
 
-TITOLI = r"(?:[Ss]ig(?:\.ra|\.na|nora|nore|nor|\.)|SIG(?:\.RA|\.)|[Dd]ott(?:\.ssa|oressa|ore|or|\.)|DOTT\.(?:SSA)?|[Dd]r\.|[Aa]vv(?:\.to|\.)|AVV\.|[Pp]rof(?:\.ssa|essoressa|essore|\.)|[Ii]ng\.|[Gg]eom\.|[Rr]ag\.|[Aa]rch\.|[Oo]n\.|[Nn]otaio|[Mm]aestro|[Mm]aestra|[Ss]ignorina|[Dd]on|[Ss]uor|[Cc]av\.|[Cc]omm\.|[Mm]ons\.|[Pp]\.\s?[Ii]\.|[Pp]er\.\s?[Ii]nd\.|[Mm]ister|[Mm]r\.|[Mm]rs\.|[Mm]s\.)"
-TITOLI_FEMMINILI = ("sig.ra", "sig.na", "signora", "signorina", "dott.ssa", "dottoressa", "prof.ssa",
+TITOLI = r"(?:[Ss]ig(?:\.ra|\.na|nora|nore|nor|\.)|SIG(?:\.RA|\.)|[Dd]ott(?:\.ssa|oressa|ore|or|\.)|DOTT\.(?:SSA)?|[Dd]r\.(?:ssa|sa)?|DR\.(?:SSA)?|[Aa]vv(?:\.to|\.)|AVV\.|[Pp]rof(?:\.ssa|essoressa|essore|\.)|[Ii]ng\.|[Gg]eom\.|[Rr]ag\.|[Aa]rch\.|[Oo]n\.|[Nn]otaio|[Mm]aestro|[Mm]aestra|[Ss]ignorina|[Dd]on|[Ss]uor|[Cc]av\.|[Cc]omm\.|[Mm]ons\.|[Pp]\.\s?[Ii]\.|[Pp]er\.\s?[Ii]nd\.|[Mm]ister|[Mm]r\.|[Mm]rs\.|[Mm]s\.|Inf\.|INF\.|[Ii]nfermier[ae])"
+TITOLI_FEMMINILI = ("sig.ra", "sig.na", "signora", "signorina", "dott.ssa", "dr.ssa", "dr.sa", "dottoressa", "prof.ssa",
                     "professoressa", "maestra", "suor", "mrs.", "ms.", "avv.ta", "la sottoscritta", "nata")
 
 # Parole che, prima di un nome, lo rendono quasi certamente una persona.
@@ -381,6 +381,18 @@ LESSICO_NON_NOMI = LESSICO_NON_NOMI | (frozenset(norm(x) for x in LESSICO_CONTAB
 # persona di tre parole, «ERARIO C/IVA» non è il sig. Erario
 NON_NOMI |= {norm(x) for x in LESSICO_CONTABILE} - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F} - COGNOMI_EXTRA - \
     COGNOMI_UFF - NOMI_EXTRA_M - NOMI_EXTRA_F - NOMI_UFF
+# Lessico clinico (specialità, esami, farmaci, eponimi: vedi lessico_medico.py e medicina.py): in un referto letto «a
+# prova di fuga» «U.O.C. Reumatologia», «Sertralina», «affetto da Parkinson» non sono cognomi. Stesse regole del
+# lessico contabile: chi sta in un elenco di nomi o cognomi resta una persona possibile con un titolo o un nome.
+from .lessico_medico import LESSICO_MEDICO  # noqa: E402
+from . import dati_en as _DE_MED  # noqa: E402
+_COGNOMI_EN_MED = {norm(x) for x in _DE_MED.SURNAMES}  # «Joy Baker», «Dr Ellen McDonald»: cognomi, anche se eponimi
+
+# i nomi di battesimo degli elenchi larghi restano nomi («Achille Donati», «Omero», «Paul»)
+LESSICO_NON_NOMI = LESSICO_NON_NOMI | (frozenset(norm(x) for x in LESSICO_MEDICO) - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F}
+                                       - NOMI_EXTRA_M - NOMI_EXTRA_F - NOMI_UFF - _COGNOMI_EN_MED)
+NON_NOMI |={norm(x) for x in LESSICO_MEDICO} - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F} - COGNOMI_EXTRA - \
+    COGNOMI_UFF - NOMI_EXTRA_M - NOMI_EXTRA_F - NOMI_UFF - LUOGHI_IT - COMUNI_UFF - _COGNOMI_EN_MED  # «nato a Colonna» resta un luogo
 # Le regioni non sono dati personali: dopo «T.A.R.» o «Regione» restano come sono.
 REGIONI = {norm(x) for x in """Abruzzo|Basilicata|Calabria|Campania|Emilia-Romagna|Emilia Romagna|Friuli-Venezia Giulia|
 Friuli Venezia Giulia|Lazio|Liguria|Lombardia|Marche|Molise|Piemonte|Puglia|Sardegna|Sicilia|Toscana|Trentino-Alto Adige|

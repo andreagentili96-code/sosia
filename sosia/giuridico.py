@@ -83,7 +83,7 @@ _NUM_LEGGE = r"\d{1,5}(?:\s?/\s?\d{2,4})?(?:[\s-]?(?:bis|ter|quater))?(?![ \t]?\
 _CODA_LEGGE = rf"(?:,?\s+del(?:l['’]anno)?\s+(?:{_DATA}|\d{{4}}))"
 RE_LEGGE = re.compile(
     rf"(?i)(?<![\w]){_ATTO}\s*(?:"
-    rf"(?:del\s+)?{_DATA}(?:\s*,?\s*(?:{_N}\s*)?{_NUM_LEGGE})?"
+    rf"(?:del\s+)?{_DATA}(?:\s*(?:,\s*)?(?:{_N}\s*)?{_NUM_LEGGE})?"
     rf"|{_N}\s*{_NUM_LEGGE}{_CODA_LEGGE}?"
     rf"|{_NUM_LEGGE}{_CODA_LEGGE}?)(?![\w])")
 _LATINO = r"(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|decies|undecies|duodecies|terdecies)"
@@ -92,9 +92,9 @@ _CODICI = (r"(?:c\.\s?c\.|c\.\s?p\.\s?c\.|c\.\s?p\.\s?p\.|c\.\s?p\.|cod\.\s?(?:p
 _ART_NUM = rf"\d{{1,4}}(?:[\s-]?{_LATINO})?"
 RE_ARTICOLO = re.compile(
     rf"(?i)(?<![\w])(?:artt?\.|articol[oi])\s*{_ART_NUM}(?:\s*(?:,|e|ed|-)\s*{_ART_NUM})*"
-    rf"(?:\s*,?\s*(?:comma|co\.|commi)\s*\d{{1,3}}(?:[\s-]?{_LATINO})?(?:\s*(?:,|e)\s*\d{{1,3}})*)?"
-    rf"(?:\s*,?\s*lett(?:era|\.)\s*[a-z]{{1,3}}\)?)?"
-    rf"(?:\s*,?\s*(?:(?:del|della|dello)\s+)?{_CODICI})?(?![\w])")
+    rf"(?:\s*(?:,\s*)?(?:comma|co\.|commi)\s*\d{{1,3}}(?:[\s-]?{_LATINO})?(?:\s*(?:,|e)\s*\d{{1,3}})*)?"
+    rf"(?:\s*(?:,\s*)?lett(?:era|\.)\s*[a-z]{{1,3}}\)?)?"
+    rf"(?:\s*(?:,\s*)?(?:(?:del|della|dello)\s+)?{_CODICI})?(?![\w])")
 
 # Citazioni di giurisprudenza. Organi che non hanno una città (le loro citazioni sono sempre precedenti) e organi con
 # la città (un precedente solo se c'è una data o un numero: «Tribunale di Napoli» da solo è il nostro ufficio).
@@ -123,7 +123,7 @@ RE_ORGANO = re.compile(r"(?<![\w])" + _ORGANO + r"(?![\w])")
 # «la sentenza n. 2870/2013 della Cassazione», «ordinanza n. 4355 del 2013 delle Sezioni Unite»: l'organo dopo il numero
 RE_PROVVEDIMENTO_DI_ORGANO = re.compile(
     rf"(?i:sentenza|ordinanza|sent\.|ord\.|decisione|pronuncia)\s+(?:{_N}\s*)?\d{{1,6}}(?:\s?/\s?\d{{2,4}})?"
-    rf"(?:\s+del(?:l['’]anno)?\s+(?:{_DATA}|\d{{4}}))?\s*,?\s*(?:(?i:emessa|pronunciata|resa|depositata)\s+)?"
+    rf"(?:\s+del(?:l['’]anno)?\s+(?:{_DATA}|\d{{4}}))?\s*(?:,\s*)?(?:(?i:emessa|pronunciata|resa|depositata)\s+)?"
     rf"(?i:della|dalla|delle|dalle)\s+(?:(?i:suprema)\s+)?(?:{_ORGANO})")
 RE_ORGANO_CITTA = re.compile(r"(?<![\w])" + _ORGANO_CITTA + r"(?![\w])")
 _RE_NUMERO_IN_CITAZIONE = re.compile(rf"{_N}\s*(\d{{1,6}})(?:\s?/\s?(\d{{2,4}})|\s+del\s+(?:{_DATA}|(\d{{4}})))?|"
@@ -286,7 +286,7 @@ RE_REPERTORIO = re.compile(r"(?i)(?<![\w])(?:rep\.|repertorio|racc\.|raccolta)[ 
 def impronta(pezzo: str) -> str:
     """Impronta di una citazione o di una legge (spazi e maiuscole non contano): si salva questa, non il testo."""
     import hashlib
-    return hashlib.sha256(" ".join(pezzo.lower().split()).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(" ".join(pezzo.lower().split()).encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 ABBREVIAZIONI_LUOGO = frozenset("fraz loc int pal sc fg mapp sub part foglio c.da".split())

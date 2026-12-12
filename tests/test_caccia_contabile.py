@@ -315,3 +315,11 @@ def test_bonifico_da_nome_e_cognome_in_maiuscolo():
     f = giro(s, "14.02.23   14.02.23         4.074,66                BON. DA LUCIA BARBIERI PER FATTURA N. 1581\n"
                 "15.02.23   15.02.23         1.200,00                BONIFICO DA MARIO ROSSI\n")
     assert "BARBIERI" not in f and "ROSSI" not in f and "4.074,66" in f
+
+
+def test_iniziale_e_cognome_dopo_rimborso_nel_mastrino():
+    s = sessione()
+    f = giro(s, "07/04/2022     5232  Rimborso a G. Cammarano                 66.20.003 Sopravvenienze passive        4.231,68\n"
+                "22/11/2019     7397  Rimborso a S. D'Angelo                  64.10.007 Cancelleria e stampati      25.861,63\n")
+    assert "Cammarano" not in f and "D'Angelo" not in f and "4.231,68" in f and "66.20.003" in f
+    assert s.pseudonimizza("Bonifico a S. Giovanni Rotondo\n").testo == "Bonifico a S. Giovanni Rotondo\n"

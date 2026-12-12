@@ -550,12 +550,20 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
     for m in RE_INIZIALI_COGNOME.finditer(testo):
         c = m.group("c")
         ultimo = c.split()[-1]
-        if _precedente(testo, m.start()) in _PREPOSIZIONI_SANTI or m.group("i").strip().upper() in ("S.", "SS."):
+        # «Rimborso a G. Cammarano», «Bonifico a S. D'Angelo»: dopo la causale di un movimento è chi riceve o paga
+        causale = _RE_CAUSALE_ANTE_I.search(testo, max(0, m.start() - 45), m.start())
+        if _precedente(testo, m.start()) in _PREPOSIZIONI_SANTI:
+            continue
+        if m.group("i").strip().upper() in ("S.", "SS.") and not (
+                causale and (norm(c) not in NOMI or re.match(r"D['’]", c)) and " " not in c  # «S. D'Angelo», non «S. Antonio»
+                and norm(c) not in dati.LUOGHI_IT):
             continue
         conosciuto = norm(c) in COGNOMI or norm(ultimo) in COGNOMI or norm(ultimo) in NOMI
         if not conosciuto and (_non_nome(ultimo) or norm(ultimo) in _DE.COMMON_WORDS):
             continue
-        if not conosciuto and not RE_TITOLO.search(testo[max(0, m.start() - 12):m.start() + 1]) and not re.match(r"[ \t]*[,;)\n]", testo[m.end():]):
+        if (not conosciuto and not RE_TITOLO.search(testo[max(0, m.start() - 12):m.start() + 1])
+                and not re.match(r"[ \t]*[,;)\n]", testo[m.end():])
+                and not (causale and re.match(r"(?:\t|[ ]{3,}|[ \t]*$)", testo[m.end():]))):
             continue
         out.append(PersonaCandidata(m.start("c"), m.end("c"), [(m.start("c"), m.end("c"), c)], None, 0.85, "iniziale",
                                     [("cognome", m.start("c"), m.end("c"), None)]))

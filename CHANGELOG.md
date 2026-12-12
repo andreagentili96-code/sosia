@@ -44,6 +44,8 @@ All notable changes to this project are documented here. Format based on
   person came back as a placeholder; «Corso Vittorio Emanuele» is still a street.
 - «BON. DA LUCIA BARBIERI», «BONIFICO DA MARIO ROSSI»: «DA» + first name was read as one surname («Da Lucia») and the
   payer was left in clear.
+- «Rimborso a G. Cammarano», «Rimborso a S. D'Angelo» in a ledger column: an initial and an unlisted surname after a
+  payment description were left in clear («S.» was always read as «San»).
 - In printed ledgers and schedules, an OCR-damaged VAT number without label («4720l986O32») is replaced; a cell
   holding only a document number («288/P», «2019-FE-037114») and an OCR-damaged invoice number («Fattura n.
   6I6/2022») stay identical instead of being changed or turned into placeholders.

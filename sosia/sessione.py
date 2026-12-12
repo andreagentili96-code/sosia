@@ -24,6 +24,7 @@ from . import dati, generatori as G, validatori as V
 from . import dati_en as DE
 from . import giuridico as GIU
 from . import inglese as EN
+from . import medicina as MED
 from . import prefiltro as PF
 from . import riconoscitori as R
 from . import tabelle as TAB
@@ -438,6 +439,9 @@ def classe_caso(s: str) -> str:
     return "title"
 
 
+_CIFRE_OCR = str.maketrans("OIl", "011")
+
+
 def canon(tipo: str, s: str) -> str:
     if tipo in ("CF", "IBAN", "TARGA", "DOCUMENTO", "CODICE", "NINO", "PASSAPORTO", "PATENTE", "VIN", "CATASTO", "CONTO"):
         return re.sub(r"[\s\-./]", "", s).upper()
@@ -446,7 +450,9 @@ def canon(tipo: str, s: str) -> str:
     if tipo in _CIFRE:
         return re.sub(r"\D", "", re.sub(r"^IT", "", s.strip(), flags=re.I))
     if tipo == "TELEFONO":
-        d = re.sub(r"\D", "", s)
+        # «366 6I23413»: le cifre lette male dall'OCR contano, e restano diverse da quelle giuste (lo stesso numero
+        # scritto pulito altrove ha un suo finto: ciascuno torna com'era)
+        d = re.sub(r"[^\dOIl]", "", s)
         if d.startswith("0039") and len(d) > 11:
             d = d[4:]
         elif d.startswith("39") and len(d) > 10 and s.strip().startswith(("+", "39")):
@@ -2013,6 +2019,8 @@ class Sessione:
             fermi = [(a, b) for a, b in fermi if not (zc.contiene(a, b) and any(
                 x <= a and b <= y and b - a < y - x for x, y in codici))]
         atti = self._zone_atti(testo)  # enti e numeri degli atti (atti_pubblici): anche brevi («ASL SA/1», «812/2023»)
+        # eponimi e farmaci lasciati veri («frattura di Galeazzi»): al ritorno restano anche se sono l'alias di qualcuno
+        atti = atti + [(a, b) for a, b in self._zone_mediche(testo) if re.search(r"[^\W\d_]{3}", testo[a:b])]
         brevi = set(atti)
         for a, b in self._zone_giu[1] + atti:  # citazioni e leggi lasciate vere: al ritorno restano come sono
             if b - a > 12 or (a, b) in brevi:
@@ -2581,8 +2589,8 @@ class Sessione:
             return G.stampo(v, self._valore("TELEFONO", v, lambda: c[:3] + G.cifre_casuali(rng, len(c) - 3))["f"])
         if t == "TELEFONO":
             naz = canon("TELEFONO", v)
-            f = self._valore("TELEFONO", v, lambda: G.finto_telefono(rng, naz))["f"]
-            cifre = re.sub(r"\D", "", v)
+            f = self._valore("TELEFONO", v, lambda: G.finto_telefono(rng, naz.translate(_CIFRE_OCR)))["f"]
+            cifre = re.sub(r"\D", "", v.translate(_CIFRE_OCR))  # «366 6I23413»: la «I» è una cifra, nel finto torna cifra
             return G.stampo(v, cifre[: len(cifre) - len(naz)] + f)
         if t == "EMAIL" and s.meta.get("rotta"):  # «nome.cognome @pec.it»: si ricompone; il ritorno esatto lo dà un segnaposto
             v = re.sub(r"[ \t]?[(\[][ \t]?at[ \t]?[)\]][ \t]?", "@", re.sub(r"-\n", "", v))
@@ -2862,7 +2870,30 @@ class Sessione:
         if self._zone_giu[0] != testo:
             self._zone_giu = (testo, GIU.zone(testo, self.cause_nostre))
         ferme, date = self._celle_di(testo)
-        return out + self._zone_giu[1] + ferme + date + self._zone_atti(testo)
+        return out + self._zone_giu[1] + ferme + date + self._zone_atti(testo) + self._zone_mediche(testo)
+
+    def _zone_mediche(self, testo: str) -> list:
+        """Eponimi, farmaci con la dose, valori e codici clinici (medicina.py), da lasciare veri; non con
+        sanitari="sostituisci". Una zona con dentro una persona già nota alla sessione (un cognome che non è un eponimo né
+        una parola clinica) non vale: nel dubbio la persona. L'ultimo testo resta in memoria."""
+        if self.config.sanitari == "sostituisci":
+            return []
+        t, valore = getattr(self, "_ultime_zone_mediche", (None, []))
+        if t != testo:
+            valore = []
+            for a, b in MED.zone(testo, R.NOMI, R.COGNOMI):
+                persona = False
+                for w in re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)?", testo[a:b]):
+                    k = norm(w)
+                    u = self.unita.get(k)
+                    if (u and u.get("ruolo") and k not in MED.EPONIMI_TUTTI and not MED.parola_medica(w)
+                            and not self._debole(k)):
+                        persona = True
+                        break
+                if not persona:
+                    valore.append((a, b))
+            self._ultime_zone_mediche = (testo, valore)
+        return valore
 
     def _celle_di(self, testo: str) -> tuple[list, list]:
         """Celle numeriche, riferimenti di cella e numeri di documento (da non toccare) e celle di sola data di un testo
@@ -2877,7 +2908,7 @@ class Sessione:
             return []
         t, valore = getattr(self, "_ultime_zone_atti", (None, []))
         if t != testo:
-            valore = R.enti_pubblici(testo) + R.numeri_atti(testo)
+            valore = R.enti_pubblici(testo) + R.numeri_atti(testo) + R.strutture_sanitarie(testo)
             self._ultime_zone_atti = (testo, valore)
         return valore
 
@@ -2903,11 +2934,16 @@ class Sessione:
         if R.RE_TITOLO.search(testo[max(0, a - 14):a]) or R.RE_STUDIO_PRIMA.search(testo[max(0, a - 80):a]):
             return True  # anche «Studio Associato Verdi»
         vicine =[re.match(r"[ \t]([^\W\d_]+)", testo[b:b + 40]), re.search(r"([^\W\d_]+)[ \t]$", testo[max(0, a - 40):a])]
+        giorno = norm(testo[a:b]) in R._GIORNI_NOMI  # «Domenica Esposito», «Sabato Righetti»: basta il cognome accanto
+        if giorno and re.search(r"(?i)(?:nome|nominativo|paziente)[ \t]*[:\t][ \t]*$", testo[max(0, a - 20):a]):
+            return True  # «NOME\tDOMENICA»
         for m in vicine:
             if m and m.group(1)[:1].isupper():
                 n = norm(m.group(1))
                 u = self.unita.get(n)
                 if (n in R.NOMI and not R.parola_debole(n)) or (u and u["ruolo"] == "nome" and not self._debole(n)):
+                    return True
+                if giorno and ((n in R.COGNOMI and not R.parola_debole(n)) or (u and u["ruolo"] == "cognome" and not self._debole(n))):
                     return True
         return False
 
@@ -3233,7 +3269,7 @@ class Sessione:
                 if s.tipo == "TELEFONO":
                     naz_r = canon("TELEFONO", reale)
                     cifre = re.sub(r"\D", "", s.testo)
-                    nuovo = G.stampo(s.testo, cifre[: len(cifre) - len(naz_r)] + naz_r)
+                    nuovo = G.stampo(s.testo, cifre[: len(cifre) - len(naz_r)] + naz_r)  # anche con la «I» dell'OCR
                 elif s.tipo == "PIVA":
                     p = re.match(r"IT\s?", s.testo, re.I).group(0) if s.testo.upper().startswith("IT") else ""
                     nuovo = p + G.stampo(s.testo[len(p):], canon("PIVA", reale))
@@ -3359,7 +3395,8 @@ class Sessione:
             zt, zi, zf = _normalizza(testo) if _STRANI.search(testo) else (testo, None, None)
             ferme = [(a, b) for a, b in GIU.zone(zt, self.cause_nostre)
                      if b - a > 12 and GIU.impronta(zt[a:b]) in self.zone_viste]
-            ferme += [(a, b) for a, b in self._zone_atti(zt) if GIU.impronta(zt[a:b]) in self.zone_viste]
+            ferme += [(a, b) for a, b in self._zone_atti(zt) + self._zone_mediche(zt)
+                      if GIU.impronta(zt[a:b]) in self.zone_viste]
             if zi is not None:
                 ferme = [(zi[a], zf[b - 1]) for a, b in ferme if b > a]
             if ferme:

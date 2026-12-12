@@ -31,7 +31,10 @@ All notable changes to this project are documented here. Format based on
   «res. a», «nata il 3-4-1950 in …», «Nato/a a: …», «81975 CAPRIATI A VOLTURNO») were replaced in pieces or left
   partly real; «Montefalcone di Val Fortore» became «Montefalcone di» plus a fake person; «San Mango sul Calore
   (AV)», «Comune di nascita: SANTA CROCE DEL SANNIO» and «Santa Maria la Carità» stayed real in whole or in part.
-- A second first name at the end of a sheet cell («Rizzo⇥Donato Enzo⇥…») stayed real.
+- A second first name at the end of a sheet cell («Rizzo⇥Donato Enzo⇥…») stayed real; «Federica Corti (C.F.
+  CRTFRC…)» was not matched with its tax code because «Federica Corti» was read as one first name.
+- Town names with an elided article («Valle dell’Angelo», «82532 Fragneto l'Abate (BN)», «Sant'Angelo d'Alife») were
+  replaced only in part.
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

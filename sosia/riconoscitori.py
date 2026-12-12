@@ -185,11 +185,14 @@ def _persone_del_cf(testo: str) -> list:
             a, b = max(a, m.start() - 200), min(b, m.end() + 200)
         parole = [(x.start() + a, x.end() + a, x.group(0)) for x in re.finditer(rf"[{_UP}][\w'’]*(?:[ ][{_UP}][\w'’]+)?", testo[a:b])
                   if not any(c.isdigit() for c in x.group(0)) and not (x.start() + a >= m.start() and x.end() + a <= m.end())]
+        # anche le parole da sole: «Federica Corti (C.F. CRTFRC…)» è cognome e nome, non un nome di due parole
+        parole += [(p[0] + k, p[0] + k + len(w), w) for p in parole if " " in p[2]
+                   for k, w in ((0, p[2].split(" ")[0]), (p[2].index(" ") + 1, p[2].split(" ")[1]))]
         cog = [p for p in parole if len(re.sub(r"\W", "", p[2])) >= 2 and V.codice_cognome(p[2]) == cf[:3]]
         nom = [p for p in parole if len(re.sub(r"\W", "", p[2])) >= 2 and V.codice_nome(p[2]) == cf[3:6]]
         for c in cog:
             for n in nom:
-                if c is n or abs(c[0] - n[0]) > 60 or re.search(r"[^\s,;]", testo[min(c[1], n[1]):max(c[0], n[0])].replace("\t", "")):
+                if not (c[1] <= n[0] or n[1] <= c[0]) or abs(c[0] - n[0]) > 60 or re.search(r"[^\s,;]", testo[min(c[1], n[1]):max(c[0], n[0])].replace("\t", "")):
                     continue  # vicini: separati solo da spazi, TAB o una virgola
                 giorno = cf[9:11].translate(str.maketrans("LMNPQRSTUV", "0123456789"))
                 genere = ("F" if int(giorno) > 40 else "M") if giorno.isdigit() else None
@@ -805,8 +808,8 @@ RE_CATASTO = re.compile(
 RE_CATASTO_VICINO = re.compile(r"(?i)\b(?:foglio|fg\.|particell|mappal|subaltern|catast)")
 RE_CATASTO_ALTRI = re.compile(r"[ \t]*(?:,|\be\b|-)[ \t]*(?P<v>\d{1,5})(?![\w/])")
 RE_CIVICO = re.compile(r"(?P<sep>,?\s*(?:n\.\s?|n°\s?|nr\.?\s?|civ\.?\s?)?)(?P<civ>\d{1,4}(?!\d)(?:\s?/\s?[A-Za-z0-9]{1,3}|[A-Za-z](?![A-Za-z]))?)")
-RE_CAP_CITTA = re.compile(rf"(?<![\w\-/])(?P<cap>\d{{5}})[ \t]*[-–]?[ \t]*(?P<citta>[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|di|del|sul|sull['’]|in|de['’]|de)){{0,3}})(?:[ \t]*\((?P<prov>[A-Z]{{2}})\))?")
-_LUOGO = (rf"[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|di|del|della|dei|delle|la|LA|d['’]\w+|in|sul|sull['’]\w+|al|alla|de['’]|de|"
+RE_CAP_CITTA = re.compile(rf"(?<![\w\-/])(?P<cap>\d{{5}})[ \t]*[-–]?[ \t]*(?P<citta>[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|(?:dell|all|l|d)['’][{_UP}][\w]*|di|del|sul|sull['’]|in|de['’]|de)){{0,3}})(?:[ \t]*\((?P<prov>[A-Z]{{2}})\))?")
+_LUOGO = (rf"[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|(?:dell|all|l)['’][{_UP}]\w*|di|del|della|dei|delle|la|LA|d['’]\w+|in|sul|sull['’]\w+|al|alla|de['’]|de|"
           rf"sopra|sotto|IN|DI|DEL|DELLA|SUL|AL)){{0,4}}")
 _PARTICELLE_LUOGO = {"di", "del", "della", "dei", "delle", "la", "in", "sul", "al", "alla", "de", "sopra", "sotto"}
 RE_CITTA_CTX = re.compile(rf"(?<![\w])(?i:nat[oa]\s+a|nat[oa]/[ao]\s+a[ \t]*:|nat[oa]\s+il\s+[\w./\- ]{{4,22}}?\s+(?:a|in)|res(?:idente|\.)\s+(?:a|in)|domiciliat[oa]\s+(?:a|in)|"
@@ -1153,6 +1156,9 @@ def _allunga_comune(testo: str, a: int, fine: int) -> int:
 
 def taglia_luogo(s: str) -> str:
     parole = s.split()
+    if (len(parole) > 1 and re.fullmatch(r"(?:dell|all|l|d|sull)['’]\w+", parole[-1])
+            and not _comune_intero(" ".join(parole))):
+        parole.pop()  # «nato a Roma all'alba»: l'elisione minuscola in fondo non è del nome
     while parole and (parole[-1].lower() in _PARTICELLE_LUOGO or re.fullmatch(r"(?i)d['’]|sull['’]", parole[-1])
                       or (len(parole) > 1 and norm(parole[-1]) in dati.NON_NOMI)):
         parole.pop()

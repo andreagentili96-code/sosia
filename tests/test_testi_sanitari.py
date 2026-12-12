@@ -143,10 +143,12 @@ def test_nome_dopo_il_titolo_date_e_comuni_a_capo():
          "Nato/a a: San Mango sul Calore (AV) il 12/10/1949. Comune di nascita: SANTA CROCE DEL SANNIO\n"
          "nata a Santa Maria la Carità (NA) il 3/3/1950, residente a Santa Maria la Fossa in Via Garibaldi 9.\n"
          "Bruni\tCarlo Enzo\t1993-08-21 00:00:00\tBRNCLN93M21F839X\tAlbumina\t4.1\n"
+         "nella causa promossa da\nFederica Corti (C.F. CRTFRC95M68F232I), contro ASL. Il sig. Corti migliora.\n"
+         "res. a Valle dell’Angelo alla Località Croce. 82532 Fragneto l'Abate (BN), nato a Pisa all'alba.\n"
          "Mario Rossi nato a Roma\nricoverato il 12/03/2020\n")
     out = _giro(s, t)
     for x in ("Sabato", "Lanzetta", "29-03-1994", "Pietrelcina", "13/09/1988", "Montefalcone", "Fortore", "CAPRIATI",
               "VOLTURNO", "Leone", "18 dicembre 1982", "16.01.1995", "Mango", "Calore", "SANNIO", "Carità", "Fossa",
-              "Bruni", "Carlo", "Enzo"):
+              "Bruni", "Carlo", "Enzo", "Federica", "Corti", "Valle", "Angelo", "Fragneto", "Abate"):
         assert x not in out, (x, out)
-    assert "ricoverato il 12/03/2020" in out, out
+    assert "ricoverato il 12/03/2020" in out and "all'alba" in out, out

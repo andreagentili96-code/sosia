@@ -17,7 +17,7 @@ All notable changes to this project are documented here. Format based on
 - People and birth dates in tables and JSON passed as text (Markdown, CSV with «;», «,» or TAB, spreadsheet text,
   `"nome": "…", "cognome": "…"`) stayed real without prose context; rows with a name and a surname (or a name and
   another personal field) are now registered like spreadsheet columns, and dates under a birth-date header or key
-  are birth dates. Phone numbers in comma-separated cells are recognized.
+  are birth dates; Markdown rows wrapped by OCR are joined. Phone numbers in comma-separated cells are recognized.
 - Large sessions: a known street named like a city, word or famous person («via Roma», «Piazza Dante») replaced that
   word in every later document («Roma, 12 marzo» → «degli Abeti, 12 marzo»); now only next to the street type or a
   house number.

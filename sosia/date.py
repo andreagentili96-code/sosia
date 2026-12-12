@@ -229,7 +229,35 @@ def _seconda_data(testo: str, pos: int):
 # Data di nascita: la parola chiave vale per la prima data che la segue, senza altre date né fine di frase in mezzo.
 RE_CHIAVE_NASCITA = re.compile(r"(?i)(?<![\w.])(?:nat[oa]|nascita|classe|born|birth|dob|d\.o\.b\.?|birthday|birthdate|"
                                r"d\.\s?n\.|n\.(?=[ \t]+(?:il|a|in)\b))(?![\w])")
-RE_STACCO_NASCITA = re.compile(r"\d|[;!?\n]|[^\W\d_]{3}\.\s")
+# Un solo a capo non stacca: l'OCR va a capo a metà frase («nata a Eboli (SA) il↵24.07.1976»); una riga vuota sì.
+RE_STACCO_NASCITA = re.compile(r"\d|[;!?]|\n[ \t]*\n|[^\W\d_]{3}\.\s")
+
+
+_C_OCR = "[0-9OolI]"
+RE_DATA_OCR = re.compile(
+    rf"(?<![\w.])(?:{_C_OCR}{{1,2}}[./\-]{_C_OCR}{{1,2}}[./\-]{_C_OCR}{{4}}"
+    rf"|{_C_OCR}{{1,2}}[ \t]+(?i:{'|'.join(MESI)})[ \t]+{_C_OCR}{{4}})(?![\w])")
+_OCR_IN_CIFRE = str.maketrans("OolI", "0011")
+
+
+def date_ocr(testo: str, anno_rif: int | None = None) -> list[DataTrovata]:
+    """Date con lettere al posto delle cifre, come le legge l'OCR («11 gennaio I943», «2l.02.1965», «17.lO.1997»).
+    La data è quella delle cifre corrette; il testo resta quello scritto (torna identico al ripristino)."""
+    out = []
+    for m in RE_DATA_OCR.finditer(testo):
+        t = m.group(0)
+        cifre = re.sub(r"[^\W\d_]+", lambda x: x.group(0) if len(x.group(0)) > 2 else x.group(0).translate(_OCR_IN_CIFRE), t)
+        if cifre == t or not re.fullmatch(r"[\d\W]*(?:[^\W\d_]{3,}[\d\W]*)?", cifre):
+            continue  # nessuna lettera al posto di una cifra, o lettere che non lo sono
+        trovate = [d for d in trova_date(cifre, anno_rif, False) if d.inizio == 0 and d.fine == len(cifre) and d.granularita == "giorno"]
+        if not trovate:
+            continue
+        d = trovate[0]
+        d.inizio, d.fine, d.testo = m.start(), m.end(), t
+        d.speciale = {**d.speciale, "cifre_ocr": cifre}  # per lo spostamento: le cifre corrette, stessa lunghezza
+        d.componenti = {k: (a + m.start(), b + m.start()) for k, (a, b) in d.componenti.items()}
+        out.append(d)
+    return out
 
 
 def nascita_prima(testo: str, inizio: int) -> bool:
@@ -959,6 +987,8 @@ def _rimonta(d: DataTrovata, testo: str, pezzi: list) -> str:
 
 def sposta(d: DataTrovata, testo: str, delta: int, inglese: bool = False, zeri_come_originale: bool = False) -> str:
     """Restituisce il testo della data spostata di delta giorni, nello stesso formato."""
+    if d.speciale.get("cifre_ocr"):  # «2l.02.1965»: si sposta la data con le cifre corrette
+        testo = testo[:d.inizio] + d.speciale["cifre_ocr"] + testo[d.fine:]
     if d.speciale.get("tipo") and d.speciale.get("tipo") != "anno_da_intervallo":
         r = _sposta_speciale(d, testo, delta, inglese)
         if r is not None:

@@ -30,7 +30,7 @@ from . import tabelle as TAB
 from .dati import norm
 from .intervalli import Intervalli
 from .termini import calcola as calcola_termine
-from .date import DataTrovata, convenzione_date, formato_lungo, nascita_prima, scegli_delta, sposta, trova_date, RE_SENTENZA
+from .date import DataTrovata, convenzione_date, date_ocr, formato_lungo, nascita_prima, scegli_delta, sposta, trova_date, RE_SENTENZA
 
 log = logging.getLogger("sosia")
 
@@ -42,6 +42,10 @@ _TIPI_RITORNO = ("CF", "IBAN", "PIVA", "CARTA", "TELEFONO", "TARGA", "DOCUMENTO"
 _CIFRE = {"PIVA", "CARTA", "NUMERO", "SSN", "ITIN", "NHS", "ROUTING", "SORTCODE"}
 _FONTI_EN = {"title", "cue", "label", "last-first", "dictionary", "first-name", "surname"}
 _SANTI = {"san", "santa", "santo", "sant'", "s.", "ss.", "beata", "beato", "madonna"}
+# Parole di funzione che sono anche nomi di battesimo: con la maiuscola e accanto a un cognome sono il nome («Nello»)
+_NOMI_FUNZIONE = {"nello"}
+# una O, l o I accanto a una cifra o a un separatore: forse una data letta male dall'OCR («I943», «2l.02», «17.lO.1997»)
+_RE_LETTERA_IN_CIFRE = re.compile(r"[\d./-][OolI]|[OolI][\d./-]")
 # «In Fede», «Buon Natale», «Buona Pasqua»: formule in cui un nome che è anche una parola è la parola
 _FORMULE_NOME_PAROLA = {"in", "buon", "buona", "buone", "buoni"}
 
@@ -1226,13 +1230,26 @@ class Sessione:
         if cls not in sup:
             sup[cls] = reale
             self._toccata()
+        ap = "’" if "’" in reale else "'" if "'" in reale else ""
+        if ap and ap not in voce.get("apostrofi", ""):  # «L'Aquila» e «L’Aquila», «D'Amico» e «D’Amico» in documenti diversi
+            voce["apostrofi"] = voce.get("apostrofi", "") + ap
+            self._toccata()
         return out
 
     def _forma_vera(self, voce: dict, finto_visto: str, per_parola: bool = True) -> str:
         sup = voce.get("superfici", {}).get(classe_caso(finto_visto))
         if sup is not None and (classe_caso(finto_visto) != "title" or finto_visto[:1].isupper()):
-            return sup
-        return applica_caso(finto_visto, voce["r"], per_parola)
+            return self._apostrofo_del_testo(voce, sup)
+        return self._apostrofo_del_testo(voce, applica_caso(finto_visto, voce["r"], per_parola))
+
+    def _apostrofo_del_testo(self, voce: dict, vero: str) -> str:
+        """Lo stesso valore visto con l'apostrofo dritto e con quello curvo: torna con l'apostrofo che usa il testo
+        che si ripristina, se ne usa uno solo. Prima tornava sempre il primo visto: ritorno diverso, e nei documenti
+        con l'altro apostrofo la città o il cognome uscivano come segnaposto ⟦S…⟧."""
+        stile = getattr(self, "_apostrofo_ritorno", None)
+        if stile and len(voce.get("apostrofi", "")) > 1:
+            return vero.replace("'" if stile == "’" else "’", stile)
+        return vero
 
     # ------------------------------------------------------------------ valori
     def _valore(self, tipo: str, reale: str, crea, elenco: str | None = None) -> dict:
@@ -1881,12 +1898,28 @@ class Sessione:
                     persone.append(R.PersonaCandidata(a, b, [(a, b, testo[a:b])], None, 0.5, "attesa-modello"))
         # anche con date=False le date si cercano: restano vere ma proteggono dai falsi «telefoni» e codici
         date = trova_date(testo, self.oggi_reale.year, cfg.anni_contesto, conv, oggi=self.oggi_reale)
+        # «dott. APRILE Diego», «per Maggio Vanessa, nata a…»: il mese accanto al nome di battesimo è il cognome
+        mesi_cognome = [(p.inizio, p.fine) for p in persone if any(norm(w[2]) in R._COGNOMI_DI_PAROLA for w in p.parole)
+                        and (p.fonte == "iniziale" or len(p.parole) >= 2 and any(norm(w[2]) in R.NOMI for w in p.parole))]
+        if mesi_cognome:
+            date = [d for d in date if not (d.speciale.get("tipo") == "mese_solo"
+                                            and any(a <= d.inizio and d.fine <= b for a, b in mesi_cognome))]
         if not cfg.date:
             for d in date:
                 d.ferma = True
         elif self._solo_nascita:  # solo le date di nascita si spostano
+            in_colonna = TAB.celle_nascita(testo)  # le celle della colonna «Data di nascita» di una tabella
             for d in date:
-                d.ferma = not (d.granularita == "giorno" and nascita_prima(testo, d.inizio))
+                d.ferma = not (d.granularita == "giorno" and (d.inizio in in_colonna or nascita_prima(testo, d.inizio)))
+            # date di nascita lette male dall'OCR («nato il 2l.02.1965»): prima restavano vere
+            ocr = [d for d in date_ocr(testo, self.oggi_reale.year) if nascita_prima(testo, d.inizio)
+                   and not any(x.inizio < d.fine and d.inizio < x.fine and not (d.inizio <= x.inizio and x.fine <= d.fine)
+                               for x in date)] if _RE_LETTERA_IN_CIFRE.search(testo) else []
+            for d in ocr:
+                d.ferma = False
+            if ocr:  # «11 gennaio I943»: la data intera prende il posto di «11 gennaio»
+                date = sorted([x for x in date if not any(d.inizio <= x.inizio and x.fine <= d.fine for d in ocr)] + ocr,
+                              key=lambda d: d.inizio)
         else:  # la data della nostra sentenza dentro una citazione («n. 1234/2026 del Tribunale di Roma del 14 marzo 2026»)
             schemi = self._libera_date_nostre(testo, date, schemi)
         span_date = [R.Span(d.inizio, d.fine, "DATA", d.testo, 1.0, {"data": d}) for d in date]
@@ -1938,7 +1971,8 @@ class Sessione:
                     else:
                         cognome = testo[a:b]
                 # «Di», «DEL», «Dl» da soli non sono mai un nome né un cognome
-                nomi = [x for x in nomi if norm(x) not in GIU.PAROLE_FUNZIONE]
+                nomi = [x for x in nomi if norm(x) not in GIU.PAROLE_FUNZIONE
+                        or (norm(x) in _NOMI_FUNZIONE and x[:1].isupper() and cognome)]  # «Nello Tripodi», «MELIS NELLO»
                 if cognome and re.sub(r"\s+", " ", norm(cognome)) in GIU.PAROLE_FUNZIONE:
                     cognome = None
                 if not nomi and not cognome:
@@ -2274,7 +2308,15 @@ class Sessione:
                 return None
             delta = self._delta_nascita(d.data) if self._solo_nascita else self.delta
             nuovo = sposta(d, testo, delta, self._lingua != "it")
-            if self.date_sup.get(nuovo, d.testo) != d.testo:  # «2/10/2025» e «02/10/2025» non devono dare la stessa forma finta
+            if d.speciale.get("cifre_ocr"):
+                # «I2/O3/I961» e «12/03/1961» sono due testi: la forma finta dell'OCR non deve essere quella della data
+                # pulita (spostata di `delta`), se no al ritorno una delle due non torna com'era
+                for extra in range(1, 40):
+                    nuovo = sposta(d, testo, delta + extra, self._lingua != "it")
+                    if self.date_sup.get(nuovo, d.testo) == d.testo:
+                        break
+                delta += extra
+            elif self.date_sup.get(nuovo, d.testo) != d.testo:  # «2/10/2025» e «02/10/2025» non devono dare la stessa forma finta
                 nuovo = sposta(d, testo, delta, self._lingua != "it", zeri_come_originale=True)
             if nuovo not in self.date_sup:
                 self.date_sup[nuovo] = d.testo
@@ -2666,6 +2708,17 @@ class Sessione:
                 and R._precedente(testo, a) in _FORMULE_NOME_PAROLA
                 and not self._contesto_di_persona(testo, a, b) and not self._cognome_accanto(testo, b))
 
+    def _cognome_vicino(self, testo: str, a: int, b: int) -> bool:
+        """Subito prima o subito dopo c'è un cognome noto alla sessione o degli elenchi curati («MELIS NELLO»)."""
+        if self._cognome_accanto(testo, b):
+            return True
+        x = re.search(r"([^\W\d_][\w'’]*)[ \t]+$", testo[max(0, a - 40):a])
+        if not x or not x.group(1)[:1].isupper():
+            return False
+        n = norm(x.group(1))
+        u = self.unita.get(n)
+        return n in R.COGNOMI_BASE or bool(u and u.get("ruolo") == "cognome")
+
     def _cognome_accanto(self, testo: str, b: int) -> bool:
         """Dopo il nome viene un cognome noto alla sessione o degli elenchi curati («Fede Gallo»)."""
         x = re.match(r"[ \t]+([^\W\d_]+)", testo[b:b + 40])
@@ -2707,7 +2760,9 @@ class Sessione:
                          or re.match(r"[/\-.]\w", testo[m.end():m.end() + 2]))):
                 continue  # «07/2025» (pratica) dentro la data «01/07/2025»
             if tipo in ("NOME", "COGNOME"):
-                if k in GIU.PAROLE_FUNZIONE or GIU.abbreviazione_col_punto(testo, m.end(), w):
+                if (k in GIU.PAROLE_FUNZIONE and not (k in _NOMI_FUNZIONE and w[:1].isupper()
+                                                       and self._cognome_vicino(testo, m.start(), m.end()))
+                        or GIU.abbreviazione_col_punto(testo, m.end(), w)):
                     continue  # «di», «del» entrati in mappa da soli: mai più sostituiti; «Cass.», «Pres.» neanche
                 if re.match(r"['’](?!s(?![\w]))[a-zà-ÿ]", testo[m.end():m.end() + 3]):
                     continue  # «Com'è», «Dov'era»: una parola elisa non è il cognome noto «Com»
@@ -2937,6 +2992,8 @@ class Sessione:
         self._controlla_scadenza()
         spans: list[R.Span] = []
         incerti: list[dict] = []
+        dritti, curvi = "'" in testo, "’" in testo
+        self._apostrofo_ritorno = "’" if curvi and not dritti else "'" if dritti and not curvi else None
         for m in RE_SEGNAPOSTO.finditer(testo):
             if m.group(0) in self.segnaposti:
                 spans.append(R.Span(m.start(), m.end(), "CALCOLO", m.group(0), 1.0, {"nuovo": self.segnaposti[m.group(0)]}))

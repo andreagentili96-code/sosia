@@ -6,6 +6,28 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Court and legal deeds (OCR-scanned): a birth date after a line break («nata a Eboli (SA) il↵24.07.1976») is moved
+  like the others; public offices split by a line break («Agenzia delle↵Entrate», «Tribunale di↵Salerno») and land
+  registry and notary offices («Conservatoria dei Registri Immobiliari», «Ufficio Provinciale del Territorio»,
+  «Consiglio Notarile», «Registro delle Imprese») stay real, as does a detached section split by a line break («TAR
+  Campania, sezione↵staccata di Salerno»).
+- Surnames that are months or common words («Maggio Vanessa», «APRILE Diego», «Dott.ssa FIORELLA MARZO»,
+  «GIUDICE MATTIA», «Geom. P. Maggio») are replaced when next to a first name, a title or «nato a»; the months and
+  words elsewhere are untouched. «Casale», «Corte» and the like next to a first name or a title are a surname, not a
+  street prefix. «Nello» next to a surname is a first name. A first name and a surname split by a line break
+  («Sig. Edoardo↵Pellegrini») are replaced together.
+- Deed numbers written as «RG 7637/2017», «n. 536/2025 R.G.», «Cass.↵n. …» or «al n. 69368 di registro
+  particolare» stay real.
+- The same city or surname written with a straight apostrophe in one document and a curly one in another
+  («L'Aquila», «L’Aquila», «D’Ambrosio») no longer comes back as a placeholder ⟦S…⟧.
+- A company whose legal form is on the next line («Officine Meccaniche Sarnesi↵S.p.A.») is recognised, so its name
+  is not taken for a surname.
+- Birth dates misread by OCR («nato il 2l.02.1965», «11 gennaio I943») are moved like the others and come back
+  exactly as written; before, they stayed real.
+- «avv. J. Dell'Aquila»: the surname after an initial is read whole, so «Dell» no longer becomes a surname that
+  later changes «DELL'EREDITÀ». A heading split by OCR («VERB ALE DI UDIENZA») is not a name and a surname.
+- Spreadsheets as tabular text: with `date="nascita"`, the dates in a column headed «Data di nascita» («Nato il»,
+  «DOB»…) are moved as birth dates; other date columns stay as they are.
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

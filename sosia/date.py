@@ -237,10 +237,65 @@ def nascita_prima(testo: str, inizio: int) -> bool:
     ultima = None
     for m in RE_CHIAVE_NASCITA.finditer(testo, max(0, inizio - 80), inizio):
         ultima = m
-    if ultima is None or inizio - ultima.end() > 60:
+    if ultima is not None and inizio - ultima.end() <= 60:
+        stacco = testo[ultima.end():inizio]
+        if (stacco.count("\n") == 1 and re.search(r"(?<![\w])il\s*$", stacco)
+                and re.fullmatch(r"[ \t]*(?:\(?[A-Z]{2}\)?[ \t]+)?(?:il[ \t]*)?", stacco.split("\n")[1])):
+            stacco = stacco.replace("\n", " ")  # «nata a Villadose il↵29-03-1994», «Nato/a a: Pietrelcina↵(BN) il 13/09/1988»
+        if not RE_STACCO_NASCITA.search(stacco) and stacco.count(")") <= stacco.count("("):
+            return True
+    return _colonna_nascita(testo, inizio) or _cf_della_data(testo, inizio)
+
+
+_RE_CF_RIGA = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{6}([0-9LMNPQRSTUVlmnpqrstuv]{2})([ABCDEHLMPRSTabcdehlmprst])"
+                         r"([0-9LMNPQRSTUVlmnpqrstuv]{2})[A-Za-z][0-9LMNPQRSTUVlmnpqrstuv]{3}[A-Za-z](?![A-Za-z0-9])")
+_OMOCODIA = str.maketrans("LMNPQRSTUV", "0123456789")
+_MESI_CF = "ABCDEHLMPRST"
+_RE_DATA_CELLA = re.compile(r"(?:(?P<a>(?:19|20)\d\d)-(?P<m>\d\d)-(?P<g>\d\d)|(?P<g2>\d{1,2})[/.\-](?P<m2>\d{1,2})[/.\-](?P<a2>(?:19|20)\d\d))")
+
+
+def _cf_della_data(testo: str, inizio: int) -> bool:
+    """Sulla stessa riga c'è un codice fiscale che contiene proprio questa data: è la data di nascita («RINALDI\tAnna\t
+    1966-08-27 00:00:00\tRNLDNA66M67H210W», anche in un pezzo di foglio senza la riga delle intestazioni)."""
+    a = testo.rfind("\n", 0, inizio) + 1
+    b = testo.find("\n", inizio)
+    riga = testo[a:b if b >= 0 else len(testo)]
+    if len(riga) > 2000 or not re.search(r"[A-Za-z]{6}\d", riga):
         return False
-    stacco = testo[ultima.end():inizio]
-    return not RE_STACCO_NASCITA.search(stacco) and stacco.count(")") <= stacco.count("(")
+    d = _RE_DATA_CELLA.match(testo, inizio)
+    if not d:
+        return False
+    anno, mese, giorno = (int(d.group("a") or d.group("a2")), int(d.group("m") or d.group("m2")),
+                          int(d.group("g") or d.group("g2")))
+    for m in _RE_CF_RIGA.finditer(riga):
+        aa, mm, gg = m.group(1).upper().translate(_OMOCODIA), m.group(2).upper(), m.group(3).upper().translate(_OMOCODIA)
+        g = int(gg)
+        if int(aa) == anno % 100 and _MESI_CF.index(mm) + 1 == mese and (g == giorno or g - 40 == giorno):
+            return True
+    return False
+
+
+def _colonna_nascita(testo: str, inizio: int) -> bool:
+    """Una cella di tabella (celle unite da TAB, come un foglio Excel reso testo) nella colonna «Data nascita», «Nato
+    il», «DOB»: la prima cella di testo che si trova risalendo la colonna è l'intestazione."""
+    a = testo.rfind("\n", 0, inizio) + 1
+    if "\t" not in testo[a:inizio]:
+        return False
+    col = testo.count("\t", a, inizio)
+    for _ in range(500):  # al più 500 righe sopra
+        if a == 0:
+            return False
+        b = a - 1
+        a = testo.rfind("\n", 0, b) + 1
+        celle = testo[a:b].split("\t")
+        if len(celle) <= 1:
+            return False  # fine della tabella
+        if col >= len(celle):
+            continue
+        c = celle[col].strip()
+        if c and not any(ch.isdigit() for ch in c):
+            return bool(RE_CHIAVE_NASCITA.search(c))
+    return False
 
 
 # Forme tecniche: nomi di file e cartelle («atto_2025-03-10.docx», «20250310_atto»), calendari («DTSTART:20250310T0900»), codice

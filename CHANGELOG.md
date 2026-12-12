@@ -6,6 +6,27 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Medical documents (`sanitari="segnala"`, sensitive texts in «fuga» mode): eponyms after a disease, sign or test
+  («morbo di Parkinson», «malattia di Crohn», «sindrome di↵Wolff-Parkinson-White», «tuba di Eustachio»), drugs with
+  their dose («Sertralina 50 mg», «Sinemet 100/25 mg», «Tachipirina 1O00 mg»), specialties and lab tests
+  («Reumatologia», «Vitamina B12», «Sideremia (FE)», «Calcio (Ca)»), blood pressure, scores and clinical codes
+  («PA 130/80», «MMSE 18/30», «Glasgow Coma Scale 15/15», «Child-Pugh B», «38,7°C», «CA 19-9», «cod. 332.0») are no
+  longer taken for surnames, cities or case numbers. A patient's name next to them is still replaced («test di Mario
+  Rossi», «Sig.ra Anna Parkinson»). New module `medicina.py` and word list `lessico_medico.py`.
+- With `atti_pubblici=True`, hospitals and health authorities stay real and whole («A.O. dei Colli», «P.O. Martiri di
+  Villa Malta», «AORN Antonio Cardarelli», «Fondazione G. Pascale», «Azienda Ospedaliera "Sant'Anna e San
+  Sebastiano"», also across a line break); a patient written right after the name is still replaced.
+- Birth dates in spreadsheet rows: a date cell in a «Data nascita» column, or matching the tax code on the same row
+  (also in a piece of a long sheet without its header), is moved with `date="nascita"`; name and surname matching the
+  tax code on the same row are replaced even when they are common words («SCARPA Sabato»).
+- «Domenica» and «Sabato» used as first names next to a surname, after a title or a «Nome» label stayed real;
+  «Prof.ssa S. Sanna» was read as a saint's name and kept real; «Inf.» and «infermiere» are now titles; «che Sabato
+  Colombo, nato a …» is a person even when both words are common words; «Dott. Sabato Lanzetta» stayed real.
+- A birth date after a line break («nata a Villadose il↵29-03-1994», «Nato/a a: Pietrelcina↵(BN) il …») stayed real.
+- Phone numbers misread by OCR («Tel.: 366 6I23413», «0894l13229») became placeholders or were half replaced.
+- Multi-word towns («San Giorgio a Cremano», «Capriati a Volturno», «San Pietro al Tanagro», «Fiorano↵Canavese»,
+  «res. a», «nata il 3-4-1950 in …», «Nato/a a: …», «81975 CAPRIATI A VOLTURNO») were replaced in pieces or left
+  partly real; «Montefalcone di Val Fortore» became «Montefalcone di» plus a fake person.
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

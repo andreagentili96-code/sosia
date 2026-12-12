@@ -718,6 +718,11 @@ _CLASSI_VERIFICA = ("finto", "vero_rimasto", "sconosciuto")
 _TIPI_NUMERICI = ("TELEFONO", "PIVA", "CODICE", "NUMERO", "PRATICA", "DOCUMENTO", "CARTA", "IBAN", "CF")
 
 
+# date in cifre, per il controllo dei telefoni di verifica_uscita: «02/03/2021», «2.3.21», «2021-03-02 00:00:00»
+_RE_DATA_VERIFICA = re.compile(r"(?<!\d)(?:\d{1,2}[ \t]?[/.\-][ \t]?\d{1,2}[ \t]?[/.\-][ \t]?(?:\d{4}|\d{2})"
+                               r"|(?:19|20)\d\d-\d\d-\d\d(?:[ T]\d\d:\d\d(?::\d\d)?)?)(?!\d)")
+
+
 def _telefono_in(gruppo: str, c: str) -> bool:
     """Il numero `c` (cifre, senza prefisso internazionale) è un numero intero dentro `gruppo` (cifre con spazi, punti,
     barre, trattini): comincia all'inizio di un gruppo di cifre (o subito dopo +39/0039) e finisce alla fine di un
@@ -3182,12 +3187,19 @@ class Sessione:
                 if c not in cifre:
                     continue
                 if gruppi is None:  # numeri fatti di gruppi di cifre («081 / 123 45 67», «+39 333.123.4567»)
-                    gruppi = re.findall(r"\+?\d(?:[\d \t.\-/()]|\n(?=\d))*\d", testo)
+                    # le date non sono telefoni: «02/03/2021» ha le cifre di «02 0320 21», ma resta vera di proposito
+                    senza_date = _RE_DATA_VERIFICA.sub(lambda m: " " * len(m.group(0)), testo)
+                    gruppi = re.findall(r"\+?\d(?:[\d \t.\-/()]|\n(?=\d))*\d", senza_date)
                 trovati = [g for g in gruppi if _telefono_in(g, c)]
             else:
                 if piatto is None:
                     piatto = re.sub(r"[\s\-.]", "", testo).upper()
-                trovati = [c] * piatto.count(c)
+                if c not in piatto:
+                    continue
+                # spezzato da spazi, punti, trattini o a capo, ma non dentro un numero o un codice più lungo
+                # («123.123456789031» non contiene la partita IVA «12345678903»)
+                pat = r"[\s.\-]*".join(re.escape(x) for x in c)
+                trovati = [c] * len(re.findall(rf"(?<![0-9A-Za-z])(?<![0-9][.,]){pat}(?![0-9A-Za-z])", testo, re.I))
             extra = len(trovati) - veri_da_schemi.get(k, 0)
             if extra > 0:
                 uscita[tipo]["vero_rimasto"].extend(trovati[:extra])

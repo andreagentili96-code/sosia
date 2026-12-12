@@ -78,6 +78,13 @@ Gian Pier Piergiorgio Gianpiero Giampaolo Giammarco Pierfrancesco Tonino Totò T
 NOMI_F += """Fatima Aicha Khadija Amina Samira Leila Ioana Mihaela Andreea Irina Natalia Svetlana Oksana Tetiana
 Yuliya Iuliia Olena Halyna Katarzyna Agnieszka Malgorzata Ewa Ivana Jelena Ana Mei Xin Priya Pina Gina Titti
 Cettina Mimma Ninni Sere Vale Fra Giò Bea Ele Fede Ale Mari""".split()
+# Africa occidentale, Filippine, Cina, America latina: comunità numerose in Italia (prima «Kwame Mensah», «Abdoulaye
+# Diallo», «Rowena Santos» restavano veri accanto a un nome italiano sostituito)
+NOMI_M += """Moussa Mamadou Amadou Abdoulaye Ousmane Ibrahima Cheikh Modou Babacar Lamine Kwame Kofi Kwabena Emeka
+Chukwuemeka Chinedu Oluwaseun Olumide Tunde Babatunde Godwin Ebuka Rodel Arnel Reynaldo Rolando Jonel Xiaoming Jianguo
+Haoran Zhiwei Jianhua Weiming Alejandro Javier Jorge Wilmer Yonatan""".split()
+NOMI_F += """Fatou Aminata Mariama Aissatou Khady Adjoa Abena Akosua Ngozi Chiamaka Nneka Chioma Jocelyn Rowena Lorna
+Marites Maricel Rosalie Analyn Jennylyn Xiuying Meiling Xiaoyan Guadalupe Yesenia Lucía""".split()
 
 SIGLE_PROVINCE = set("""AG AL AN AO AP AQ AR AT AV BA BG BI BL BN BO BR BS BT BZ CA CB CE CH CL CN CO CR CS CT CZ EN FC FE
 FG FI FM FR GE GO GR IM IS KR LC LE LI LO LT LU MB MC ME MI MN MO MS MT NA NO NU OR PA PC PD PE PG PI PN PO PR PT
@@ -186,6 +193,9 @@ Architetto Perito Infermiere Infermiera Ragioniere Ragioniera Medico Chirurgo Fa
 Mamma Papà Papa Nonno Nonna Zio Zia Cugino Cugina Fratello Sorella Figlio Figlia Marito Moglie Suocera Suocero
 Amministrazione Condominio Condomino Condomini Scala Interno Assemblea Agenzia Immobiliare Ufficio Sezione Foro
 Operatore Operatrice Agente Utente Cliente Interlocutore Chiamante Cap Tel Fax Cell Sua Suo Suoi Sue Lei Loro Voi Vostro Vostra Ella Egli Esso Essa Ucraina Romania Polonia Marocco Albania Cina India Francia Germania Spagna Svizzera Europa Ue Inps Inail""".split()}
+# firme automatiche delle email («Sent from my Samsung Galaxy», «Inviato dal mio Huawei»): marche, non persone
+NON_NOMI |= {norm(x) for x in """Samsung Galaxy iPhone iPad Android Huawei Xiaomi Redmi Outlook Gmail WhatsApp Telegram
+BlackBerry Motorola Nokia OnePlus Thunderbird Tiscali Fastweb Legalmail""".split()}
 
 # Comuni: nome, sigla provincia, CAP principale, codice catastale (Belfiore).
 # Tabella ridotta ai capoluoghi più grandi: basta per inventare indirizzi e codici fiscali verosimili.
@@ -228,7 +238,9 @@ PREFISSI_STRADA = ["Via", "Viale", "V.le", "Piazza", "P.zza", "P.za", "Piazzale"
                    "Lungolago", "Lungofiume", "Piazzetta", "Corte", "Sentiero",
                    # 0.6.0: indirizzi di campagna
                    "Strada vicinale", "Strada comunale", "Strada provinciale", "Strada statale", "Strada poderale",
-                   "Strada interpoderale", "Cascina", "Podere", "Masseria", "Borgata", "Casale", "Baita", "Malga"]
+                   "Strada interpoderale", "Cascina", "Podere", "Masseria", "Borgata", "Casale", "Baita", "Malga",
+                   # indirizzi esteri dei clienti stranieri: «Rue Carnot 9», «ulica Floriańska 104», «Calea Victoriei 12»
+                   "Rue", "Ulica", "Calea", "Avenida", "Rua"]
 
 ALIAS_VIE = """dei Ciclamini|delle Gardenie|dei Gelsomini|delle Mimose|dei Tulipani|delle Ortensie|dei Glicini|dei Mughetti|
 delle Camelie|degli Oleandri|dei Castagni|dei Faggi|degli Ontani|dei Platani|delle Querce|dei Tigli|degli Abeti|

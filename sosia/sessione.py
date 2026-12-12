@@ -51,6 +51,16 @@ _IT_COGNOMI = {norm(x) for x in dati.COGNOMI} | dati.COGNOMI_UFF
 _EN_NOMI_BASE = {norm(x) for x in DE.FIRST_M + DE.FIRST_F}
 _EN_NOMI = _EN_NOMI_BASE | DE.NOMI_UFF_M | DE.NOMI_UFF_F
 _EN_COGNOMI_BASE = {norm(x) for x in DE.SURNAMES}
+_PAROLE_MINUSCOLE = None  # parole italiane e inglesi, anche quelle che sono nomi («rosa», «sara», «mark»): vedi _min_sicuro
+
+
+def _parole_minuscole() -> frozenset:
+    global _PAROLE_MINUSCOLE
+    if _PAROLE_MINUSCOLE is None:
+        righe = dati._righe_diz("parole_comuni_it.txt") + dati._righe_diz("parole_comuni_en.txt")
+        _PAROLE_MINUSCOLE = (frozenset(norm(r) for r in righe) | PF.LESSICO | PF.AMBIGUI | DE.COMMON_WORDS
+                             | dati.NON_NOMI | dati.LUOGHI_IT | GIU.PAROLE_FUNZIONE)
+    return _PAROLE_MINUSCOLE
 _EN_COGNOMI = _EN_COGNOMI_BASE | DE.COGNOMI_UFF
 
 
@@ -478,7 +488,8 @@ _PIEGA = _Piega()
 
 def _varianti() -> dict:
     out: dict = {}
-    for o in range(0xC0, 0x180):
+    # Latin-1, Latin Extended-A e B: anche la «ț» e la «ș» con la virgola sotto dei nomi rumeni («Ionuț», «Ștefan»)
+    for o in range(0xC0, 0x250):
         c = chr(o).lower()
         b = unicodedata.normalize("NFD", c)[0]
         if b != c and b.isascii() and b.isalpha():
@@ -1092,6 +1103,8 @@ class Sessione:
             if norm(alias) not in self.unita_finte and norm(alias.split()[-1]) not in basi:
                 break
         voce = {"ruolo": ruolo, "r": forma, "f": alias, "g": genere}
+        if self._min_sicuro(n, alias):
+            voce["min"] = True  # «gaetano ha detto…»: in chat e appunti il nome noto scritto in minuscolo esce finto
         self.unita[n] = voce
         basi.add(norm(alias.split()[-1]))
         self._basi = (self.unita, len(self.unita), basi)
@@ -1101,6 +1114,17 @@ class Sessione:
         self._registrazioni.append((self._versione + 1, forma.lower()))
         self._toccata()
         return voce
+
+    @staticmethod
+    def _min_sicuro(n: str, finto: str) -> bool:
+        """Un nome noto vale anche scritto tutto in minuscolo («gaetano», «iovine») se né lui né il suo alias sono
+        parole italiane o inglesi («rosa», «sara'», «mark», «gallo»), luoghi o parole brevi: in minuscolo esce finto e
+        il ripristino lo riconosce. Gli altri restano come prima (in minuscolo solo accanto all'altra metà nota)."""
+        if len(n) < 4 or " " in n or "'" in n or not n.isalpha():
+            return False
+        f = norm(finto)
+        parole = _parole_minuscole()
+        return n not in parole and f not in parole and " " not in f
 
     def _pulite_ocr(self, w: str) -> list:
         """Forme pulite possibili di una parola letta male («Espos1to» → «Esposito», «Esposlto»)."""
@@ -1338,6 +1362,11 @@ class Sessione:
                 f = crea()
                 return G.allunga(rng, f["f"] if isinstance(f, dict) else f, n)
             return pesca([], allungato)
+        if tipo == "TELEFONO" and elenco == "en":  # le serie riservate alla finzione (555-01xx, 07700 900xxx) hanno poche
+            # centinaia di numeri: finite quelle, un numero qualsiasi della stessa lunghezza (prima: «nessun valore finto libero»)
+            cifre = re.sub(r"\D", "", reale)
+            tieni = max(1, len(cifre) - 9)  # «+44 7…», «07…», «+1 6…»: prefisso e prima cifra restano
+            return pesca([], lambda n: cifre[:tieni] + G.cifre_casuali(rng, len(cifre) - tieni))
         # codici con cifra di controllo (CF, IBAN, partita IVA, carta…): le forme possibili sono miliardi, qui non si arriva
         raise RuntimeError(f"nessun valore finto libero per il tipo {tipo}")
 
@@ -1519,7 +1548,12 @@ class Sessione:
                     G.come_classi(self._rng, p).lower() if p and p.lower() in vecchi and len(p) >= 3
                     and (norm(p) in R.NOMI or norm(p) in R.COGNOMI) else p for p in pezzi)
             return f"{nuovo_locale}@{self._finto_dominio(dominio)}"
-        return self._valore("EMAIL", reale, crea)["f"]
+        f = self._valore("EMAIL", reale, crea)["f"]
+        # la stessa email in maiuscolo e in minuscolo ha una sola voce: il finto prende le maiuscole del testo (prima un
+        # «…@GMAIL.COM» visto per primo usciva così anche per «…@gmail.com», non tornava e diventava un segnaposto)
+        if reale == reale.lower():
+            return f.lower()
+        return f.upper() if reale == reale.upper() else f
 
     def _finto_dominio(self, dominio: str) -> str:
         d = dominio.lower()
@@ -2318,7 +2352,7 @@ class Sessione:
         if t == "TELEFONO" and self._lingua != "it":
             f_en = EN.finto_tel_en(rng, v)
             if f_en is not None:
-                f = self._valore("TELEFONO", v, lambda: EN.finto_tel_en(rng, v))["f"]
+                f = self._valore("TELEFONO", v, lambda: EN.finto_tel_en(rng, v), elenco="en")["f"]
                 return G.stampo(v, f)
         if t == "TELEFONO" and R.RE_TEL_VERDE.fullmatch(v):  # numero verde: il prefisso resta (800, 199…)
             c = re.sub(r"\D", "", v)
@@ -2329,8 +2363,7 @@ class Sessione:
             cifre = re.sub(r"\D", "", v)
             return G.stampo(v, cifre[: len(cifre) - len(naz)] + f)
         if t == "EMAIL" and s.meta.get("rotta"):  # «nome.cognome @pec.it»: si ricompone; il ritorno esatto lo dà un segnaposto
-            v = re.sub(r"[ \t]?[(\[][ \t]?at[ \t]?[)\]][ \t]?", "@", re.sub(r"-\n", "", v))
-            return self._finto_email(re.sub(r"\s+", "", v).replace(",", "."))
+            return self._finto_email(R.email_ricomposta(v))
         if t == "EMAIL":
             return self._finto_email(v)
         if t == "UFFICIO":  # il nome dell'ufficio resta; la città ha il finto che ha come città in ogni altra forma
@@ -2675,15 +2708,17 @@ class Sessione:
         u = self.unita.get(n)
         return n in R.COGNOMI_BASE or bool(u and u.get("ruolo") == "cognome")
 
-    def _coppia_minuscola(self, testo: str, a: int, b: int, k: str) -> bool:
+    def _coppia_minuscola(self, testo: str, a: int, b: int, k: str, finti: bool = False) -> bool:
         """«mario rossi»: in minuscolo vale solo accanto all'altra metà nota della persona (nome con cognome), scritta in
-        minuscolo o no («mario ROSSI», «Mario rossi»)."""
+        minuscolo o no («mario ROSSI», «Mario rossi»). Con `finti`, nel ripristino: accanto all'alias dell'altra metà
+        (prima «domenico iovine» usciva «saverio bonetti», non tornava e diventava un segnaposto)."""
         ruolo = self.unita[k].get("ruolo")
         dopo = re.match(r"[ \t]+([^\W\d_]+)", testo[b:b + 40])
         prima = re.search(r"([^\W\d_]+)[ \t]+$", testo[max(0, a - 40):a])
         for x in (dopo, prima):
             if x:
-                u2 = self.unita.get(norm(x.group(1)))
+                n2 = norm(x.group(1))
+                u2 = self.unita.get(self.unita_finte.get(n2, "")) if finti else self.unita.get(n2)
                 if u2 and u2.get("ruolo") and u2.get("ruolo") != ruolo:
                     return True
         return False
@@ -2699,6 +2734,9 @@ class Sessione:
                 continue
             if tipo in ("NOME", "COGNOME", "CITTA", "VIA", "AZIENDA") and w.islower():
                 nel_file = "_" in (testo[m.start() - 1:m.start()] + testo[m.end():m.end() + 1])  # «rossi_mario.pdf»
+                if tipo in ("NOME", "COGNOME") and not self.unita[k].get("min") and self._min_sicuro(k, self.unita[k]["f"]):
+                    self.unita[k]["min"] = True  # voce di una mappa salvata prima: vale come quelle nuove
+                    self._toccata()
                 if not (tipo in ("NOME", "COGNOME") and (self.unita[k].get("min") or nel_file
                                                          or self._coppia_minuscola(testo, m.start(), m.end(), k))):
                     continue
@@ -2713,6 +2751,9 @@ class Sessione:
                     continue  # «Com'è», «Dov'era»: una parola elisa non è il cognome noto «Com»
                 if self._occorrenza_parola(testo, m.start(), m.end(), k, w):
                     continue  # «La Cassazione rigetta», «in base alle COM», «In Fede»: la parola, non la persona
+                if R._GIORNO_MESE_BREVE.fullmatch(w) and (R._DATA_ACCANTO.match(testo, m.end())
+                                                         or re.search(r"(?<![\d.,/])\d{1,2}[ \t]$", testo[max(0, m.start() - 4):m.start()])):
+                    continue  # il sig. Huang Jun è noto, ma «On Tue, 17 Jun 2025» resta una data
             prec = R._precedente(testo, m.start()) if tipo in ("NOME", "COGNOME") else ""
             if prec in _SANTI and self.config.modalita != "fuga" and not (prec == "s." and tipo == "COGNOME"):  # «S. Rossi» è un'iniziale
                 continue
@@ -2893,9 +2934,7 @@ class Sessione:
         if s.tipo == "CAP_CITTA":
             return [f"CITTA|{canon('CITTA', s.meta['citta'])}"]
         if s.tipo == "EMAIL":  # «nome.cognome @pec.it», «nome.cognome@\npec.it», «nome(at)dominio.it»
-            v = re.sub(r"[ \t]?[(\[][ \t]?at[ \t]?[)\]][ \t]?", "@", re.sub(r"-\n", "", s.testo))
-            v = re.sub(r"\s+", "", v).replace(",", ".")
-            return [f"EMAIL|{canon('EMAIL', v)}"]
+            return [f"EMAIL|{canon('EMAIL', R.email_ricomposta(s.testo))}"]
         c = canon(s.tipo, s.testo)
         chiavi = [f"{s.tipo}|{c}"]
         if s.tipo == "CF":  # «BLLMRC7OA01H7O3I»: anche la lettura pulita
@@ -2982,9 +3021,14 @@ class Sessione:
             for m in (rx.finditer(testo) if rx is not None else ()):
                 tipo, k, i = indice[m.lastgroup]
                 w = m.group(0)
+                if tipo in ("PRATICA", "CODICE", "NUMERO", "DOCUMENTO") and (
+                        re.search(r"\d[/\-.]$", testo[max(0, m.start() - 2):m.start()])
+                        or re.match(r"[/\-.]\d", testo[m.end():m.end() + 2])):
+                    continue  # «03/11/2024»: il finto «11/2024» di una pratica non si ripristina dentro una data
                 if tipo == "UNITA":
-                    if w.islower() and not self.unita[k]["f"].islower() and not self.unita[k].get("min"):
-                        continue  # «sara'» (verbo) non è l'alias «Sara»
+                    if (w.islower() and not self.unita[k]["f"].islower() and not self.unita[k].get("min")
+                            and not self._coppia_minuscola(testo, m.start(), m.end(), k, finti=True)):
+                        continue  # «sara'» (verbo) non è l'alias «Sara»; «sara bonetti» (nome e cognome finti) sì
                     spans.append(R.Span(m.start(), m.end(), "NOME", w, 1.0, {"nuovo": self._forma_vera(self.unita[k], w, True)}))
                 elif tipo == "VIA":
                     v = self.valori[k]

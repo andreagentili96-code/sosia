@@ -1,0 +1,246 @@
+"""Comunicazioni passate da Sosia come fa un archivio di documenti (una sola sessione, solo le date di nascita
+spostate, enti e numeri degli atti veri): catene di email con risposte citate, firme, chat esportate, appunti scritti
+in fretta. Tutti i nomi, i numeri e gli indirizzi sono inventati.
+"""
+import re
+
+import pytest
+
+from sosia import Configurazione, Sessione
+
+LEGGE = (r"(?i)\b(?:d\.?\s?lgs\.?|d\.?\s?l\.?|d\.?\s?p\.?\s?r\.?|l\.|legge)\s*(?:n\.?\s*)?\d{1,4}\s*(?:/|\s+del\s+)\s*\d{2,4}\b")
+
+
+def _s(**kw):
+    cfg = dict(seme=5, date="nascita", fuga_sensibili=True, scadenza_ore=24 * 365, intoccabili=("Villa dei Fiori",),
+               atti_pubblici=True, schemi_intoccabili=(r"\[fonte:[^\]\n]*\]", r"\[\[pagina \d+\]\]", LEGGE))
+    cfg.update(kw)
+    return Sessione(Configurazione(**cfg))
+
+
+def _giro(s, testo):
+    e = s.pseudonimizza(testo, usa_ner=False)
+    assert s.ripristina(e.testo).testo == testo
+    return e.testo
+
+
+def _piatto(t):
+    return re.sub(r"[\s.\-/()>]", "", t)
+
+
+# ------------------------------------------------------------------ nomi rumeni con la virgola sotto (ș, ț)
+def test_nomi_rumeni_con_virgola_sotto():
+    s = _s()
+    testo = ("Il sig. Ionuț Popescu e la sig.ra Ștefania Țăranu sono arrivati.\n"
+             "Poi IONUȚ POPESCU ha firmato per Ștefania.")
+    finto = _giro(s, testo)
+    for w in ("Ionuț", "IONUȚ", "Ștefania", "Țăranu", "Popescu", "POPESCU"):
+        assert w not in finto, (w, finto)
+
+
+# ------------------------------------------------------------------ telefoni
+def test_telefono_con_prefisso_0039_ha_un_solo_finto():
+    s = _s()
+    finto = _giro(s, "chiamare Mario Rossi 0039 345-2122955 x documenti\nCell. 0039 347 1234567")
+    assert "2122955" not in _piatto(finto) and "1234567" not in _piatto(finto)
+    finto2 = _giro(s, "Il mio numero è 345 2122955, salvatelo.")
+    f1 = re.search(r"0039 (\d{3}-\d{7})", finto).group(1).replace("-", "")
+    f2 = re.search(r"è (\d{3} \d{7})", finto2).group(1).replace(" ", "")
+    assert f1 == f2  # lo stesso numero, con o senza 0039, ha lo stesso finto
+
+
+def test_telefono_con_prefisso_tra_parentesi():
+    s = _s()
+    finto = _giro(s, "Tel. (081) 7819402 - Fax 081.7819465\nil fisso resta (089) 3355564.\nTel. 081 7819402")
+    assert "7819402" not in finto and "3355564" not in finto
+    # lo stesso numero con il prefisso tra parentesi o no ha lo stesso finto, prefisso compreso (come «081 …»)
+    a = _piatto(re.search(r"Tel\. (\(\d+\) \d+)", finto).group(1))
+    b = _piatto(re.search(r"Tel\. (\d+ \d+)$", finto).group(1))
+    assert a == b and not a.startswith("081"), finto
+
+
+# ------------------------------------------------------------------ email
+def test_stessa_email_in_maiuscolo_e_minuscolo():
+    s = _s()
+    finto = _giro(s, "Da: Carmela Vastarella <CARMELA.VASTARELLA64@GMAIL.COM>\n\nmail: carmela.vastarella64@gmail.com\n")
+    assert "⟦S" not in finto and "vastarella" not in finto.lower()
+    alto = re.search(r"<([^>]+)>", finto).group(1)
+    basso = re.search(r"mail: (\S+)", finto).group(1)
+    assert alto == basso.upper() and basso == alto.lower()
+
+
+@pytest.mark.parametrize("scritta", [
+    "carmela punto vastarella chiocciola libero punto it",
+    "c.vastarella [at] libero [dot] it",
+    "c.vastarella(at)libero(dot)it",
+    "c.vastarella (at) libero (dot) it",
+    "vastarella underscore carmela chiocciola gmail punto com",
+    "CARMELA PUNTO VASTARELLA CHIOCCIOLA LIBERO PUNTO IT",
+])
+def test_email_scritte_a_parole_o_con_le_parentesi(scritta):
+    s = _s()
+    finto = _giro(s, f"Per i documenti scrivete a {scritta} entro venerdì.")
+    assert "vastarella" not in finto.lower(), finto
+    assert finto.startswith("Per i documenti scrivete a ") and finto.endswith(" entro venerdì.")
+
+
+def test_email_spezzata_nella_risposta_citata():
+    s = _s()
+    testo = ("> Da: Mark Anthony Villanueva <m.villanueva@\n> yahoo.it>\n> Inviato: venerdì 9 gennaio 2026 23:28\n"
+             "> > mail: m.villanueva@\n> > > yahoo.it\n")
+    finto = _giro(s, testo)
+    assert "villanueva" not in finto.lower(), finto
+
+
+# ------------------------------------------------------------------ numeri degli atti
+@pytest.mark.parametrize("numero", ["prot. n. 2018/197348", "protocollo n. 2021/0045678", "Prot. 2023/45597"])
+def test_protocollo_con_anno_davanti_resta_vero(numero):
+    s = _s()
+    finto = _giro(s, f"La nota della Regione Campania, {numero}, è arrivata ieri.")
+    assert numero in finto, finto
+
+
+def test_il_ripristino_non_tocca_le_date_che_contengono_un_numero_finto():
+    s = _s(atti_pubblici=False)
+    finti = []
+    for n in range(1, 31):
+        e = s.pseudonimizza(f"Vi mando la fattura n. {n}/2024 del sig. Mario Rossi.", usa_ner=False)
+        m = re.search(r"fattura n\. (\d{1,3}/2024)", e.testo)
+        if m and m.group(1) != f"{n}/2024":
+            finti.append(m.group(1))
+    simili = [f for f in finti if 1 <= int(f.split("/")[0]) <= 12]
+    assert simili, finti  # qualche numero finto ha la forma «mese/anno»
+    for f in simili:
+        data = f"il 03/{f} alle 10:15"
+        assert s.ripristina(data).testo == data
+        t = f"Messaggio del {data}."
+        assert "⟦S" not in _giro(s, t)
+
+
+# ------------------------------------------------------------------ parole delle email che non sono persone
+def test_parole_delle_email_citate_non_sono_cognomi():
+    s = _s()
+    casi = [
+        ("Sent from my Samsung Galaxy\nti confermo che il ricovero a Villa dei Fiori è previsto per il 27/10/2018.\n"
+         "As discussed with Moussa Traoré, on behalf of: the documents are ready, the hearing at the Tribunale di "
+         "Napoli Nord was postponed, ASAP.", ["Samsung Galaxy"]),
+        ("> On Wed, 20 Nov 2024 at 17:53, Ciro Napolitano wrote:\n> > Oggetto: Fw: bozza ricorso\n"
+         "> > Ricordati che l'udienza davanti al Tribunale di Napoli Nord (R.G. n. 8359/2017) è rinviata al 23/02/2019 "
+         "ore 09:37; poi senti AMMENDOLA FABRIZIO per la firma.", ["On Wed, 20 Nov 2024"]),
+        ("> ti confermo che the hearing at the Tribunale di Salerno was postponed, Best regards.\n> > Gentile sig. Omar,\n"
+         "> > ti confermo che l'udienza davanti al Corte d'Appello di Napoli (R.G. n. 8364/2018) è rinviata al "
+         "20/08/2024 ore 10:23.", ["> > Gentile sig. "]),
+    ]
+    for testo, restano in casi:
+        finto = _giro(s, testo)
+        for r in restano:
+            assert r in finto, (r, finto)
+
+
+@pytest.mark.parametrize("email", ["ilaria.vastarella12@ali ce.it", "zhouy@ho tm ail.it", "costas@tiscali.i t",
+                                   "f.munteanu@outlook.c om", "m.rossi@pec.li bero.it"])
+def test_email_con_il_dominio_spezzato_dall_ocr(email):
+    s = _s()
+    finto = _giro(s, f"Scrivimi a {email} entro domani.\n")
+    assert email.split("@")[0] not in finto, finto
+
+
+def test_email_normale_seguita_da_parole_resta_intera():
+    s = _s()
+    finto = _giro(s, "Scrivimi a m.rossi@gmail.com e poi chiama.\n")
+    assert "m.rossi" not in finto and finto.endswith(" e poi chiama.\n"), finto
+
+
+# ------------------------------------------------------------------ parole che non sono persone
+def test_gentile_seguito_dall_iniziale_e_un_saluto():
+    s = _s()
+    finto = _giro(s, "> Oggetto: Fw: bozza ricorso\n>\n> Gentile H. Müller,\n>\n> Ho parlato con il sig. Abbate\n")
+    assert "> Gentile " in finto and "Müller" not in finto, finto
+
+
+def test_regolamento_ue_con_lo_spazio_dell_ocr_resta_vero():
+    s = _s()
+    t = ("> Messaggio riservato ai sensi del Reg . UE 2016/679.\n"
+         "> Valentina dice che the hearing at the Tribunale di Napoli Nord was postponed, FYI, ma non è vero.\n"
+         "> l’udienza davanti al Tribunale di Napoli Nord (R.G. n. 2380/2019) è rinviata al 05/08/2023 ore 16:37.")
+    assert "Reg . UE 2016/679." in _giro(s, t)
+
+
+def test_intestazione_spezzata_dall_ocr_non_e_una_persona():
+    s = _s()
+    t = "[[pagina 1]]\nVERB ALE DI RIUNIONE DEL 14/02/2019\nLuogo: sede di Villa dei Fiori\n"
+    assert _giro(s, t) == t
+
+
+def test_nome_noto_che_e_anche_un_mese_inglese():
+    s = _s()
+    finto = _giro(s, "- chiamare Huang Jun 351 2635837 x documenti\n")
+    assert "Jun" not in finto, finto
+    t = "On Tue, 17 Jun 2025 at 05:15, Gennaro Serra wrote:\n> ok, ci vediamo il 3 Jun 2025\n"
+    finto = _giro(s, t)
+    assert "17 Jun 2025" in finto and "3 Jun 2025" in finto and "Serra" not in finto, finto
+
+
+# ------------------------------------------------------------------ telefoni nei testi inglesi
+def test_finiti_i_numeri_555_i_telefoni_inglesi_hanno_ancora_un_finto():
+    s = _s()
+    righe = [f"Please call Mr. Smith at (617) 2{i // 100:02d}-{i % 100:02d}{i % 7}{i % 3} about the meeting." for i in range(1400)]
+    testo = "\n".join(righe)
+    e = s.pseudonimizza(testo)
+    assert s.ripristina(e.testo).testo == testo
+    assert "(617) 200-0000" not in e.testo
+
+
+# ------------------------------------------------------------------ indirizzi negli appunti
+@pytest.mark.parametrize("via", ["via posillipo 124", "via santa lucia 98", "corso vittorio emanuele 155",
+                                 "piazza municipio 167", "via dei mille 82"])
+def test_indirizzo_scritto_tutto_in_minuscolo(via):
+    s = _s()
+    finto = _giro(s, f"- indirizzo del cliente: {via} nocera\n- chiamare domani")
+    civico = via.split()[-1]
+    assert via not in finto and f" {civico} " not in finto, finto
+
+
+@pytest.mark.parametrize("frase", ["va via 3 giorni per lavoro", "inviato via pec 2 volte", "ci vediamo in piazza alle 5",
+                                   "la merce passa via terra 12 ore", "spedito via mail 3 copie"])
+def test_via_che_non_e_un_indirizzo(frase):
+    s = _s()
+    assert _giro(s, f"- {frase}\n") == f"- {frase}\n"
+
+
+@pytest.mark.parametrize("via, nome", [("9 Rue Carnot, 10200 Dakar", "Carnot"),
+                                       ("ulica Floriańska 104, 31-019 Kraków", "Floriańska"),
+                                       ("Rue Mohammed V 17, 20250 Casablanca", "Mohammed")])
+def test_indirizzo_estero_di_un_cliente_straniero(via, nome):
+    s = _s()
+    finto = _giro(s, f"nata a Dakar il 26/08/1975, residente in {via}\n")
+    assert nome not in finto, finto
+
+
+# ------------------------------------------------------------------ nomi stranieri
+@pytest.mark.parametrize("nome", ["Kwame Mensah", "Abdoulaye Diallo", "Rowena Santos", "Xiaoming Chen", "Fatou Sow"])
+def test_nomi_stranieri_frequenti_in_italia(nome):
+    s = _s()
+    finto = _giro(s, f"Ho parlato con Ciro Esposito e con {nome} per la firma del contratto.")
+    assert nome.split()[0] not in finto, finto
+
+
+# ------------------------------------------------------------------ nomi scritti in minuscolo
+def test_persona_nota_scritta_in_minuscolo_esce_finta_e_torna():
+    s = _s()
+    _giro(s, "Interviene Domenico Iovine: la Regione Campania non ha ancora liquidato.")
+    finto = _giro(s, "- domenico iovine nn ha pagato!! € 393\n- chiamare domenico iovine x i soldi")
+    assert "⟦S" not in finto, finto
+    assert "domenico" not in finto and "iovine" not in finto
+    nome, cognome = s.unita["domenico"]["f"].lower(), s.unita["iovine"]["f"].lower()
+    assert f"{nome} {cognome}" in finto
+
+
+def test_nome_noto_da_solo_in_minuscolo_nella_chat():
+    s = _s()
+    testo = ("[11/01/24, 07:47] Gaetano De Santis: domani udienza\n"
+             "[11/01/24, 07:52] Pasquale Iovine: gaetano ha detto che viene alle 19:30\n"
+             "[11/01/24, 07:53] Gaetano De Santis: ok, avvisa pasquale\n")
+    finto = _giro(s, testo)
+    assert "gaetano" not in finto.lower() and "pasquale" not in finto.lower(), finto
+    assert "⟦S" not in finto

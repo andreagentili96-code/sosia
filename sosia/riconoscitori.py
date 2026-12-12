@@ -171,7 +171,17 @@ def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = Tru
 
 def _inizio_frase(testo: str, i: int) -> bool:
     prima = testo[max(0, i - 4):i]
-    return i == 0 or bool(re.search(r"(?:[.!?:;\n\"«(]\s*|^\s*)$", prima)) or prima.endswith("\n")
+    if i == 0 or re.search(r"(?:[.!?:;\n\"«(]\s*|^\s*)$", prima) or prima.endswith("\n"):
+        return True
+    # riga di una risposta citata: «> > Gentile sig. …» comincia la frase come «Gentile sig. …»
+    return prima.endswith(("> ", ">")) and bool(_RIGA_CITATA.search(testo, max(0, i - 40), i))
+
+
+_RIGA_CITATA = re.compile(r"(?:^|\n)[ \t]*(?:>[ \t]*)+$")
+# giorni e mesi abbreviati delle intestazioni delle email, seguiti da una cifra o da un altro pezzo della data
+_GIORNO_MESE_BREVE = re.compile(r"(?i)mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|"
+                                r"lun|mer|gio|ven|sab|dom|gen|mag|giu|lug|ago|set|ott|dic")
+_DATA_ACCANTO = re.compile(r"\.?,?[ \t]*(?:\d{1,2}(?!\d)(?![ \t]?\d)|\d{4}(?!\d)|[IlO]\d(?!\d)|(?i:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|gen|mag|giu|lug|ago|set|ott|dic)\b)")
 
 
 def _precedente(testo: str, i: int) -> str:
@@ -350,6 +360,9 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         if w.isupper() and n not in NOMI_BASE and _riga_maiuscola(testo, m.start()) and not (
                 dopo and re.match(r"(?:DE|DI|DEL|DELLA|DA|DAL|LA|LO|LI)[ \t]", dopo[0][2])):
             continue  # titoli in maiuscolo («DATI CATASTALI»): solo i nomi dell'elenco curato (o «GIACINTA DE ROSA»)
+        if (w.isupper() and dopo and " " in dopo[0][2] and _non_nome(dopo[0][2].split()[-1])
+                and _riga_maiuscola(testo, m.start())):
+            continue  # «VERB ALE DI RIUNIONE» (OCR): «Ale» seguito da «di» e da una parola comune è un titolo
         prima = None
         pm = re.search(rf"((?:(?:De['’]|DE['’]|De|Di|Del|Della|Lo|La|Li|Da|Dal|Dalla|DE|DI|DEL|DELLA|LO|LA|LI|DA)[ \t])?(?:D['’]|Dall['’]|Dell['’]|DALL['’]|DELL['’])?"
                        rf"(?:[{_UP}][{_LO}]+|[{_UP}]{{2,}})(?:['’][{_UP}][{_LO}]+)?)[ \t]$", testo[max(0, m.start() - 40):m.start()])
@@ -470,6 +483,8 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         n = norm(c.split()[-1])
         if _GIU.abbreviazione_col_punto(testo, m.end("c"), c) or n in _GIU.PAROLE_FUNZIONE or n in _GIU.ABBREVIAZIONI:
             continue
+        if n in _SALUTI and " " not in c:
+            continue  # «Gentile H. Müller,», «Caro M. Rossi»: il saluto, poi l'iniziale del nome del destinatario
         if n in dati.COGNOMI_PAROLA and re.search(rf"(?<![\w]){re.escape(n)}(?![\w])", testo):
             continue  # «Villa A.» quando il testo parla anche di una «villa»: nel dubbio la parola
         noto = n in COGNOMI and (n in dati.COGNOMI_PAROLA or not _non_nome(c.split()[-1]))
@@ -483,6 +498,8 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             w = m.group(0)
             if _inizio_frase(testo, m.start()) or _non_nome(w) or len(w) < 3:
                 continue
+            if _GIORNO_MESE_BREVE.fullmatch(w) and _DATA_ACCANTO.match(testo, m.end()):
+                continue  # «On Wed, 20 Nov 2024 at 17:53», «Il giorno ven 23 mag 2025»: la data di una risposta citata
             if _GIU.abbreviazione_col_punto(testo, m.end(), w) or (
                     norm(w) in _GIU.ABBREVIAZIONI and not RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()])):
                 continue  # «Cass. civ.», «Presidente Est.», «PRO SOLUTO»
@@ -616,10 +633,53 @@ RE_EMAIL = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+'-]+@(?:[A-Za-z0-9-]+\.)+[A-Za
 # Indirizzi rovinati dalla scansione o dall'a capo: spazi attorno alla chiocciola o al punto del dominio, «(at)», una
 # virgola al posto del punto, la parte prima della chiocciola spezzata da «-» e a capo.
 _LOCALE = r"[A-Za-z0-9._%+'-]+"
+# Anche «c.rossi [at] libero [dot] it», «c.rossi(at)libero(dot)it» e l'a capo di una risposta citata
+# («m.rossi@\n> yahoo.it»): prima restavano veri.
+_AT_PAR = r"[ \t]?[(\[{][ \t]?(?i:at|chiocciola)[ \t]?[)\]}][ \t]?"
+_DOT_PAR = r"[ \t]?[(\[{][ \t]?(?i:dot|punto)[ \t]?[)\]}][ \t]?"
+_A_CAPO = r"(?:\n(?:[ \t]*>)*)?"  # a capo, con i segni «>» della citazione all'inizio della riga dopo
 RE_EMAIL_ROTTA = re.compile(
     r"(?<![\w.+-])" + _LOCALE + r"(?:-\n" + _LOCALE + r"|,(?=[A-Za-z])" + _LOCALE + r")*"
-    r"(?:[ \t]*\n?[ \t]*@[ \t]*\n?[ \t]*|[ \t]?[(\[][ \t]?at[ \t]?[)\]][ \t]?)"
-    r"(?:[A-Za-z0-9-]+(?:\.|[ \t]\.[ \t]?|\.[ \t](?=(?:it|com|org|net|eu|gov|edu|info|legal|pro)(?![\w.-]))))+[A-Za-z]{2,24}(?![\w-])")
+    r"(?:[ \t]*" + _A_CAPO + r"[ \t]*@[ \t]*" + _A_CAPO + r"[ \t]*|" + _AT_PAR + r")"
+    r"(?:[A-Za-z0-9-]+(?:\.|[ \t]\.[ \t]?|" + _DOT_PAR + r"|\.[ \t](?=(?:it|com|org|net|eu|gov|edu|info|legal|pro)(?![\w.-]))))+"
+    r"[A-Za-z]{2,24}(?![\w-])")
+# Indirizzi scritti a parole: «mario punto rossi chiocciola gmail punto com», «rossi underscore mario at libero dot it»
+_SEP_PAROLA = r"[ \t]+(?i:punto|dot|underscore|trattino)[ \t]+"
+RE_EMAIL_PAROLE = re.compile(
+    r"(?<![\w.+@-])[A-Za-z0-9][A-Za-z0-9._-]*(?:" + _SEP_PAROLA + r"[A-Za-z0-9][A-Za-z0-9._-]*)*"
+    r"[ \t]+(?i:chiocciola|at)[ \t]+[A-Za-z0-9][A-Za-z0-9-]*(?:[ \t]+(?i:punto|dot)[ \t]+[A-Za-z0-9-]+)*"
+    r"[ \t]+(?i:punto|dot)[ \t]+(?i:it|com|org|net|eu|info|biz|gov|edu|legal|pro|ch|de|fr|es|uk|ro|ma|cn)(?![\w])")
+_INDIZIO_EMAIL_PAROLE = re.compile(r"(?i)[ \t](?:chiocciola|at)[ \t]+[a-z0-9-]+[ \t]+(?:punto|dot)[ \t]")
+
+
+_RE_EMAIL_DOM_SPEZZATO = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+(?:[ \t][A-Za-z0-9.-]+){1,3}")
+
+
+def email_dominio_spezzato(testo: str) -> list:
+    """OCR: il dominio spezzato da uno spazio («rossi@ali ce.it», «zhouy@ho tm ail.it», «m.rossi@tiscali.i t»).
+    Si accetta solo se, tolti gli spazi, il dominio è uno di quelli pubblici noti (o la loro PEC)."""
+    out = []
+    for m in _RE_EMAIL_DOM_SPEZZATO.finditer(testo):
+        pezzi = m.group(0).split("@", 1)[1].replace("\t", " ").split(" ")
+        for k in range(len(pezzi), 1, -1):  # dal più lungo: «ho tm ail.it» prima di «ho tm»
+            dom = "".join(pezzi[:k]).lower().rstrip(".")
+            if dom in dati.DOMINI_PUBBLICI or dom.startswith("pec.") and dom[4:] in dati.DOMINI_PUBBLICI:
+                fine = m.start() + len(m.group(0).split("@", 1)[0]) + 1 + len(" ".join(pezzi[:k]).rstrip("."))
+                out.append(Span(m.start(), fine, "EMAIL", testo[m.start():fine], 0.95, {"rotta": True}))
+                break
+    return out
+
+
+def email_ricomposta(v: str) -> str:
+    """L'indirizzo scritto in una forma rotta o a parole, rimesso in forma normale («nome.cognome@dominio.it»)."""
+    v = re.sub(r"\n(?:[ \t]*>)*", "\n", v)
+    v = re.sub(_AT_PAR, "@", re.sub(r"-\n", "", v))
+    v = re.sub(_DOT_PAR, ".", v)
+    v = re.sub(r"[ \t]+(?i:chiocciola|at)[ \t]+", "@", v)
+    v = re.sub(r"[ \t]+(?i:punto|dot)[ \t]+", ".", v)
+    v = re.sub(r"[ \t]+(?i:underscore)[ \t]+", "_", v)
+    v = re.sub(r"[ \t]+(?i:trattino)[ \t]+", "-", v)
+    return re.sub(r"\s+", "", v).replace(",", ".")
 RE_URL = re.compile(r"\bhttps?://[^\s<>\"')\]]+", re.I)
 RE_IBAN = re.compile(r"(?<![A-Z0-9])[A-Z]{2}[ ]?\d{2}(?:[ \-]?[A-Z0-9]){11,32}")
 RE_IBAN_MINUSCOLO = re.compile(r"(?<![A-Za-z0-9])[a-z]{2}[ ]?\d{2}(?:[ \-]?[a-z0-9]){11,32}")
@@ -663,7 +723,9 @@ RE_PIVA_CTX = re.compile(r"(?:p\.?\s?i\.?v\.?a\.?|partita\s+i\.?v\.?a\.?|c\.?f\.
                          r"(?P<v>(?:IT\s?)?\d(?:[ .]?\d){10})(?!\d)", re.I)
 RE_CARTA = re.compile(r"(?<![\d\w])[3-6]\d{3}(?:[ \-_]?\d){9,15}(?!\d)")
 RE_TEL_INT = re.compile(r"(?<![\w+])(?:\+|00)\s?39[\s.\-/]?\(?(?:3\d{2}|0\d{1,3})\)?(?:[\s.\-/]?\d){5,8}(?!\d)")
-RE_TEL_NAZ = re.compile(r"(?<![\w+/.,\-])(?<!\d[ ])(?:3[1-9]\d|0\d{1,3})(?:[ \t]?/[ \t]?|[\s.\-/])?\d(?:[\s.\-/]?\d){5,7}(?!\d|[.,\-]\d|[ ]\d{3,})")
+# «(081) 7819402»: anche il prefisso tra parentesi fa parte del numero (prima restava vero e il resto era un codice)
+RE_TEL_NAZ = re.compile(r"(?<![\w+/.,\-])(?<!\d[ ])(?:\(0\d{1,3}\)[ \t]?|(?:3[1-9]\d|0\d{1,3})(?:[ \t]?/[ \t]?|[\s.\-/])?)"
+                        r"\d(?:[\s.\-/]?\d){5,7}(?!\d|[.,\-]\d|[ ]\d{3,})")
 RE_TEL_VERDE = re.compile(r"(?<![\w+/.,\-])(?:800|803|199|840|848|892|895|899)(?:[ .]?|[ \t]?/[ \t]?)\d{3}[ .]?\d{3,4}(?![\d])")
 RE_TEL_CTX = re.compile(r"(?:tel(?:efono)?|cell(?:ulare)?|fax|mob(?:ile)?|whatsapp|recapito)\.?\s*(?:n\.?|:)?\s*(?P<v>\+?\d(?:[ .\-/]?\d){5,15})(?![\d])", re.I)
 RE_IP = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]|\.\d)")
@@ -883,8 +945,10 @@ def enti_pubblici(testo: str) -> list[tuple[int, int]]:
 # Numeri degli atti: sentenze, ordinanze, decreti, ruoli (R.G., N.R.G., RGNR), delibere (DGR, DGRC, D.C.A.),
 # deliberazioni, determine, repertori, cronologici, protocolli. Anche con l'OCR («2O19», «I23»).
 _CIFRA_OCR = r"[0-9OIl]"
-_NUM_ATTO = (rf"(?=[0-9OIl]*\d){_CIFRA_OCR}{{1,7}}(?:[ \t]?/[ \t]?(?=[0-9OIl]*\d){_CIFRA_OCR}{{2,4}})?"
-             rf"(?:[-/](?:[A-Z]{{1,3}}|\d{{1,2}}))?(?![\w/])")
+# anche con l'anno davanti, come nei protocolli: «prot. n. 2018/197348», «Prot. 2023/45597»
+_NUM_ATTO = (rf"(?:(?:19|20)\d\d[ \t]?/[ \t]?\d{{5,8}}(?![\w/])|"
+             rf"(?=[0-9OIl]*\d){_CIFRA_OCR}{{1,7}}(?:[ \t]?/[ \t]?(?=[0-9OIl]*\d){_CIFRA_OCR}{{2,4}})?"
+             rf"(?:[-/](?:[A-Z]{{1,3}}|\d{{1,2}}))?(?![\w/]))")
 _ETICHETTA_ATTO = (r"(?:sentenz[ae]|sent\.|ordinanz[ae]|ord\.|decret[oi](?:[ \t]+(?:ingiuntiv[oi]|dirigenzial[ei]|commissarial[ei]|"
                    r"presidenzial[ei]|del[ \t]+commissario[ \t]+ad[ \t]+acta|regional[ei]|sindacal[ei]))?|d\.[ \t]?i\.|decr\.|"
                    r"provvediment[oi]|r\.[ \t]?g\.(?:[ \t]?n\.[ \t]?r\.|[ \t]?l\.|[ \t]?a\.[ \t]?c\.|[ \t]?e\.)?|n\.[ \t]?r\.[ \t]?g\.|"
@@ -933,7 +997,7 @@ def taglia_luogo(s: str) -> str:
         parole.pop()
     return " ".join(parole)
 RE_CODICE_BARRA = re.compile(r"(?<![\w/.-])[A-Z0-9]{1,8}(?:[/-][A-Z0-9]{1,10}){1,3}(?![\w/-])")
-RE_NORMATIVA_VICINA = re.compile(r"(?i)(?<![\w])(?:legge|l\.|d\.?\s?lgs|d\.?\s?p\.?\s?r|d\.?\s?l\.|art\.|reg\.|regolamento|direttiva|dpcm|circolare)\.?\s*(?:\(?ue\)?\s*)?(?:n\.?\s*)?$")
+RE_NORMATIVA_VICINA = re.compile(r"(?i)(?<![\w])(?:legge|l\.|d\.?\s?lgs|d\.?\s?p\.?\s?r|d\.?\s?l\.|art[ \t]?\.|reg[ \t]?\.|regolamento|direttiva|dpcm|circolare)\.?\s*(?:\(?ue\)?\s*)?(?:n\.?\s*)?$")  # «Reg . UE»: lo spazio dell'OCR
 RE_NUMERO_LUNGO = re.compile(r"(?<![\w.,/])\d{6,}(?![\w,]|\.\d)")
 RE_PATOLOGIE = re.compile(r"(?<![\w])(?:" + "|".join(re.escape(p) for p in sorted(dati.PATOLOGIE, key=len, reverse=True)) + r")(?![\w])", re.I)
 _VIA = "|".join(re.escape(p) for p in sorted(dati.PREFISSI_STRADA, key=len, reverse=True))
@@ -958,6 +1022,11 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             add(Span(m.start(), m.end(), "EMAIL", m.group(0)))
         for m in RE_EMAIL_ROTTA.finditer(testo):  # «nome.cognome @pec.it», «nome.cognome@\npec.it»: nel dubbio si sostituisce
             if not RE_EMAIL.fullmatch(m.group(0)):
+                add(Span(m.start(), m.end(), "EMAIL", m.group(0), 0.9, {"rotta": True}))
+        if "@" in testo:
+            spans.extend(email_dominio_spezzato(testo))
+        if _INDIZIO_EMAIL_PAROLE.search(testo):
+            for m in RE_EMAIL_PAROLE.finditer(testo):
                 add(Span(m.start(), m.end(), "EMAIL", m.group(0), 0.9, {"rotta": True}))
         spans.extend(uffici(testo))
     for m in list(RE_IBAN.finditer(testo)) + list(RE_IBAN_MINUSCOLO.finditer(testo)):
@@ -1019,6 +1088,8 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
     for rx in (RE_TEL_INT, RE_TEL_NAZ):
         for m in rx.finditer(testo):
             c = _cifre(m.group(0))
+            if c.startswith("0039"):  # «0039 345-2122955»: il prefisso internazionale scritto con 00 non conta
+                c = c[2:]
             if 8 <= len(c) <= 13:
                 add(Span(m.start(), m.end(), "TELEFONO", m.group(0), 0.9))
     for m in RE_TEL_VERDE.finditer(testo):
@@ -1281,6 +1352,21 @@ _NON_CITTA_DOPO_VIA = {"fraz", "frazione", "loc", "localita", "piano", "scala", 
                        "citofono", "zona", "quartiere", "rione", "isolato", "torre", "blocco", "lato", "angolo"}
 _NON_VIA = {"pec", "email", "e-mail", "mail", "posta", "fax", "telefono", "web", "internet", "sms", "whatsapp", "raccomandata",
             "corriere", "app", "telematica", "portale", "sito", "piattaforma", "bonifico", "skype", "zoom", "teams"}
+_PARTICELLE_VIA = {"dei", "del", "della", "delle", "degli", "dello", "dell", "di", "de", "san", "santa", "sant"}
+_AVVERBI_VIA = {"subito", "presto", "ieri", "oggi", "domani", "adesso", "ora", "poi", "gia", "tutti", "tutto", "anche",
+                "per", "con", "entro", "dopo", "prima", "circa", "almeno", "solo", "sempre", "mai", "terra", "mare", "aerea",
+                "aria", "nave", "treno", "auto", "camion", "corriere", "cavo", "radio", "satellite", "breve",
+                "alle", "alla", "allo", "agli", "ai", "al", "il", "la", "le", "lo", "gli", "un", "una", "uno", "in",
+                "da", "dal", "dalle", "dalla", "su", "sul", "tra", "fra", "che", "non", "verso", "fino", "dove",
+                "quando", "come", "nel", "nella", "nelle", "numero", "n", "nr", "tel", "cell"}
+# «via 3 giorni», «via pec 2 volte», «corso 5 ore»: il numero dopo non è un civico
+_DOPO_NUMERO_NON_CIVICO = re.compile(r"[ \t]*(?:volt[ae]|giorn[oi]|ore\b|or[ae]\b|minut|settiman|mes[ei]|ann[oi]|euro|eur\b|"
+                                     r"pagin|copi[ae]|pezz|€|%|anni|km|metri|chili|kg)", re.I)
+RE_VIA_MINUSCOLA = re.compile(
+    r"(?<![\w])(?P<pref>via|viale|piazza|corso|vico|vicolo|largo|traversa|piazzale)[ \t]+"
+    r"(?P<via>(?:(?:dei|del|della|delle|degli|dello|dell['’]|di|de|san|santa|sant['’])[ \t]*)?[a-zà-ù][a-zà-ù'’]{2,}"
+    r"(?:[ \t]+(?:dei|del|della|delle|degli|di|[a-zà-ù][a-zà-ù'’]{2,}|[ivxl]+)){0,3})"
+    r"[ \t]*,?[ \t]*(?:n\.?[ \t]?|nr\.?[ \t]?|civ\.?[ \t]?)?(?P<civ>\d{1,4}(?:[ \t]?/[ \t]?[a-z0-9]{1,2}|[a-z](?![a-z]))?)(?![\d.,/]\d|\d)")
 
 
 RE_VIA_SENZA_PREFISSO = re.compile(
@@ -1351,6 +1437,8 @@ def trova_indirizzi(testo: str) -> list[Span]:
         if norm(pref) == "corte" and (RE_CORTE_UFFICIO.match(testo, m.end()) or not (civico_dopo and civico_dopo.group("civ"))
                                       and all(p[2].isupper() or _non_nome(p[2]) for p in parole if p[2][0].isupper())):
             continue  # «Corte di Cassazione», «Corte d'Appello di Napoli», «la Corte RIGETTA»: un giudice, non una via
+        if pref[0].islower() and parole[0][2].isdigit() and _DOPO_NUMERO_NON_CIVICO.match(testo, parole[0][1]):
+            continue  # «va via 3 giorni»: non è la «Via 3» di una città
         nome_ini, nome_fine = parole[0][0], parole[-1][1]
         fine = nome_fine
         civ = RE_CIVICO.match(testo, nome_fine)
@@ -1370,6 +1458,19 @@ def trova_indirizzi(testo: str) -> list[Span]:
         cap = re.match(r"[^\n]{0,25}?(?<![\d.,])(?P<cap>\d{5})(?![\d.,]\d|\d)", testo[fine:])  # «…112, 59100», «… (43036)», «…, interno 7, 10153»
         if cap:
             out.append(Span(fine + cap.start("cap"), fine + cap.end("cap"), "CAP", cap.group("cap"), 0.9))
+    # Appunti scritti in fretta, tutto in minuscolo: «via posillipo 124», «corso vittorio emanuele 155», «vico lungo
+    # gelso 3». Solo con il numero civico subito dopo, e mai «via pec 2 volte».
+    if "via " in testo or "corso " in testo or "piazza " in testo or "vico " in testo or "viale " in testo:
+        for m in RE_VIA_MINUSCOLA.finditer(testo):
+            nome = m.group("via")
+            nucleo = [w for w in re.split(r"[ \t'’]+", nome) if w and norm(w) not in _PARTICELLE_VIA]
+            if (not nucleo or norm(nucleo[0]) in _NON_VIA or norm(nucleo[0]) in _AVVERBI_VIA
+                    or _DOPO_NUMERO_NON_CIVICO.match(testo, m.end())
+                    or any(s.inizio <= m.start("pref") < s.fine for s in out if s.tipo == "INDIRIZZO")):
+                continue
+            meta = {"via": nome, "pref": m.group("pref"), "via_inizio": m.start("via"), "via_fine": m.end("via"),
+                    "civ": m.group("civ"), "civ_inizio": m.start("civ"), "civ_fine": m.end("civ")}
+            out.append(Span(m.start(), m.end(), "INDIRIZZO", m.group(0), 0.8, meta))
     # Vie senza «via» dopo una città o dopo un indizio di indirizzo: «Parma, Bixio 18», «residente in Bari, 70125,
     # Re David 220», «Domicilio fiscale: Madonna Pellegrina 40», «con sede in dell'Industria 27»
     for rx in (RE_VIA_DOPO_CITTA, RE_VIA_DOPO_INDIZIO):

@@ -6,6 +6,23 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- E-mails, chats and notes: Romanian names with comma-below letters («Ștefănescu», «Bianca Țurcanu») are recognised;
+  a phone number with «0039» or with the area code in brackets («(081) 5551234») gets the same fake as the bare number;
+  the same e-mail address in upper and lower case gets one fake; addresses written as «mario punto rossi chiocciola
+  gmail punto com», «m.rossi(at)libero(dot)it» or split across a quoted «> » line are protected; protocol numbers with
+  the year in front («prot. n. 2018/197348») stay real with public deeds on; restoring no longer alters dates that
+  contain a fake file number («03/11/2024»); «Samsung», «Wed», «Gentile» in quoted replies are no longer taken for
+  surnames; known first names and surnames written all in lower case («gaetano ha detto», «domenico iovine») come out
+  fake and come back, unless they are ordinary words («rosa», «gallo»); lower-case street addresses with a house
+  number («via posillipo 124») are protected, while «va via 3 giorni» is left alone; common West African, Filipino
+  and Chinese first names are recognised; foreign street addresses of foreign clients («Rue Carnot», «ulica
+  Floriańska», «Calea Victoriei») are protected; e-mail domains split by OCR («rossi@ali ce.it») are protected.
+- English texts with many phone numbers no longer fail with «nessun valore finto libero per il tipo TELEFONO» once
+  the few hundred numbers reserved for fiction (555-01xx, 07700 900xxx) are used up.
+- «Gentile H. Müller,» no longer makes «Gentile» a surname (which then changed every «Gentile» of the session); a
+  known first name that is also an English month or weekday («Jun», «Mar») is left alone inside dates («17 Jun
+  2025»); «Reg . UE 2016/679» with the OCR space stays real in mixed Italian/English texts; an OCR-split heading
+  («VERB ALE DI RIUNIONE») is no longer taken for a person.
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

@@ -31,6 +31,13 @@ All notable changes to this project are documented here. Format based on
   D 1 3 H 7 0 3 Q») stayed real.
 - A street first seen in capitals («VIA INDUSTRIALE 12») and later in normal case («via Industriale 12») came back as
   a placeholder; a known street name inside a company name («Lavanderia Industriale Aurora S.r.l.») was changed.
+- An uppercase name alone in a table column («BRUNO NUNZIA», «APICELLA GIANPAOLO ANGELO») stayed real when its first
+  names were outside the curated list; «VIA ROMA» followed by an amount in the next column took the amount as street
+  number and changed it; the OCR form «codice banca/p0ste/agenzia» of the F24 left the bank code real.
+- More names in ledgers and registers: «Bonifico a Riva Loredana» (not the street «Riva Loredana»), «DELLA CORTE
+  ROSA» followed by an amount column, «Crescenzo Ricci» (a first name outside the curated list), «A FAVORE DI TORTORA
+  GELSOMINA PATRIZIA» (a surname that is also a town), «RUSSO GENNARO» in a shareholder register followed by a tax
+  code starting with «RSS» (no longer read as a company form «SS»), «CAB/sp0rtello» (OCR).
 - In printed ledgers and schedules, an OCR-damaged VAT number without label («4720l986O32») is replaced; a cell
   holding only a document number («288/P», «2019-FE-037114») and an OCR-damaged invoice number («Fattura n.
   6I6/2022») stay identical instead of being changed or turned into placeholders.

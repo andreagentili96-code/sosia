@@ -339,7 +339,7 @@ def _preposizione_davanti(w: str) -> bool:
 def _nome_dopo(testo: str, fine: int, parola: str) -> bool:
     """«BONIFICO A FAVORE DI FASANO PATRIZIA»: subito dopo c'è un nome di battesimo con le stesse maiuscole."""
     m = re.match(r"[ \t]([^\W\d_][\w'’]+)", testo[fine:fine + 40])
-    return bool(m and norm(m.group(1)) in R.NOMI_BASE and m.group(1).isupper() == parola.isupper())
+    return bool(m and norm(m.group(1)) in R.NOMI and m.group(1).isupper() == parola.isupper())
 
 
 def _anni_compiuti(nascita: dt.date, oggi: dt.date) -> int:

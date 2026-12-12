@@ -237,3 +237,44 @@ def test_partita_iva_ocr_non_e_un_cap_e_codice_fiscale_nelle_caselle():
     assert not [d for d in s.pseudonimizza(t).dettagli if d[0] == "CAP_CITTA"]
     f = giro(s, "CONTRIBUENTE\nCODICE FI SCALE R V I V C N 4 4 D 1 3 H 7 0 3 Q\nDATI ANAGRAFICI\n")
     assert "R V I V C N 4 4 D 1 3 H 7 0 3 Q" not in f
+
+
+def test_nomi_in_maiuscolo_nella_prima_colonna_di_uno_scadenzario():
+    """«BRUNO NUNZIA», «APICELLA GIANPAOLO ANGELO» in colonna (nomi fuori dall'elenco curato): si cambiano tutte le parole;
+    «VIA ROMA» seguita dall'importo in colonna non prende l'importo come civico."""
+    s = sessione()
+    t = ("Fornitore                         P.IVA/C.F.        Doc.\n"
+         "BRUNO NUNZIA                       13577430815        828/2024          28/10/2024\n"
+         "APICELLA GIANPAOLO ANGELO          PCLGPL73M11A064G   2021-FE-098197    01/09/2021\n"
+         "SALDO FINALE                       12,00\n"
+         "VIA ROMA                           12,00\n")
+    f = giro(s, t)
+    for w in ("BRUNO", "NUNZIA", "APICELLA", "GIANPAOLO", "ANGELO"):
+        assert w not in f
+    assert "SALDO FINALE                       12,00" in f and f.endswith("12,00\n")
+
+
+def test_codice_banca_letto_male_dall_ocr_nell_f24():
+    s = sessione()
+    f = giro(s, "ESTREMI DEL VERSAMENTO  data 25 02 2024  codice banca/p0ste/agenzia 01242 CAB/sportello 48925\n")
+    assert "01242" not in f and "48925" not in f
+
+
+def test_persone_nei_mastrini_nelle_firme_e_nei_libri_soci():
+    s = sessione()
+    t = ("04/01/2020     4071  Bonifico a Riva Loredana                66.20.003 Spese varie          9.847,81\n"
+         "20/11/2018     8521  F24 tributi                               01.02.001 DELLA CORTE ROSA     27.780,32\n")
+    f = giro(s, t)
+    assert "Riva" not in f and "Loredana" not in f and "CORTE" not in f and "9.847,81" in f and "27.780,32" in f
+    f = giro(s, "Salerno, 28/04/2024            L'Amministratore Unico  Crescenzo Ricci\n")
+    assert "Ricci" not in f and "Crescenzo" not in f
+    f = giro(s, "1 Codice fiscale DLLLGU70R01E054I  2 Cognome DELLA CORTE  3 Nome LUIGI  4 Sesso M\n")
+    assert "CORTE" not in f and "LUIGI" not in f and "3 Nome" in f
+    f = giro(s, "21.03.22   21.03.22         3.304,96                BONIFICO A FAVORE DI TORTORA GELSOMINA PATRIZIA\n"
+                "21.03.22   21.03.22           104,96                SALDO\n")
+    assert "TORTORA" not in f and "GELSOMINA" not in f
+    f = giro(s, "N.  Socio                              C.F.\n7   RUSSO GENNARO                      RSS GNR60D26D612O   "
+                "Via Posidonia 52 - 84530 Giugliano in Campania (NA)   33,33%        3.333,00\n")
+    assert "RUSSO" not in f and "GENNARO" not in f and "3.333,00" in f
+    f = giro(s, "codice banca/poste/agenzia 07784 CAB/sp0rtello 16207\n")
+    assert "16207" not in f

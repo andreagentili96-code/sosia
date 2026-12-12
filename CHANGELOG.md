@@ -6,6 +6,26 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- New option `atti_pubblici` (off by default): public bodies and court offices with their place ("Tribunale di
+  Salerno", "ASL Salerno", "ASL SA/1", "INPS di Salerno", "Comune di Salerno") and the numbers of deeds (judgments,
+  R.G./N.R.G./RGNR case numbers, DGR/DGRC resolutions, decrees, repertory, protocol), also with OCR errors, stay real
+  and identical in every document. A person's place of birth or residence is still replaced.
+- A city that is also a surname ("Salerno") became a surname in one place and a city in another of the same text.
+- Names of public offices, trade associations and unions ("Ufficio Tecnico Erariale", "Confcommercio", "FIMMG"),
+  forms of address to the judge and closing formulas of expert reports ("Con Osservanza", "Tanto Dovevasi") are never
+  surnames, also in «fuga» mode; "Repertorio N. … Raccolta N. …" no longer becomes a city.
+- Repertory and collection numbers of a deed stay real in every spelling ("Rep. n. 4521", "repertorio 4521", "Racc.
+  789", "Raccolta N. 789"): before, one form was replaced and another stayed real next to its alias.
+- A file number with spaces ("Pratica n. AB 123 / 2020") stayed real while "AB123/2020" was replaced; both now get the
+  same alias, each in its own spacing.
+- The NER model no longer turns words of the legal lexicon ("GIUDICE ISTRUTTORE") into surnames.
+- Compound municipality names with "de'" ("Cava de' Tirreni") are replaced whole, not half.
+- Supreme Court joint sections written "Sez. U" are recognised as a precedent and left unchanged.
+- With `date="nascita"`: years and dates misread by OCR ("2O20", "I5/O3/2015") stay real instead of becoming random
+  letters; the year inside a case number with a suffix ("5678/2019-A") or misread by OCR ("5678/2O19") stays real, and
+  the number has the same alias as in "5678/2019".
+- "Sentenza n. 1234 / 2021" (spaces around the slash) after "n. 1234/2021" ended in a ⟦S…⟧ placeholder; a case number
+  alias could look like a year ("1964") and also end in a placeholder.
 - Names with Eastern European letters (Latin Extended-A/B: «Ştefan Rădulescu», «Wiśniewski», «Petrović», «Yılmaz»,
   «Łęcka») were not recognised at all, also in «fuga» mode.
 - The prefilter declared clean a short text with a first name in lower case after a greeting or a relative

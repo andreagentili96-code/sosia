@@ -93,11 +93,12 @@ def finto_ip(rng) -> str:
 
 def finta_pratica(rng, reale: str, delta_anni: int) -> str:
     """Cifre casuali, lettere invariate; un anno (19xx/20xx) delimitato si sposta come le date."""
-    pezzi = re.split(r"((?<![\d])(?:19|20)\d\d(?![\d]))", reale)
+    # anche l'anno letto male dall'OCR («2O19», «I998»): con delta 0 resta com'è
+    pezzi = re.split(r"((?<![\dOIl])(?:19|20|I9|2O)[\dOIl]{2}(?![\dOIl]))", reale)
     out = []
     for i, p in enumerate(pezzi):
         if i % 2 == 1 and re.search(r"[/\-.]", reale):
-            out.append(str(int(p) + delta_anni))
+            out.append(p if not delta_anni else str(int(p.translate(str.maketrans("OIl", "011"))) + delta_anni))
         else:
             out.append("".join(rng.choice("0123456789") if c.isdigit() else c for c in p))
     return "".join(out)

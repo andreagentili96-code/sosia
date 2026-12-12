@@ -6,6 +6,7 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Clinical scales that are also towns or surnames (Bristol, Glasgow, Harris…) no longer freeze a following UK postcode or street number.
 - `sosia verifica` no longer counts dates as phone numbers left real, nor 11 digits inside a longer number as a VAT number left real.
 - Court and legal deeds (OCR-scanned): a birth date after a line break («nata a Eboli (SA) il↵24.07.1976») is moved
   like the others; public offices split by a line break («Agenzia delle↵Entrate», «Tribunale di↵Salerno») and land

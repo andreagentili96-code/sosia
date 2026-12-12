@@ -83,7 +83,12 @@ _SCALE = (r"MMSE|MoCA|GCS|Glasgow(?:[ \t]+Coma[ \t]+Scale)?|Barthel|Tinetti|Apga
           r"MELD|Gleason|Hoehn[ \t]+e[ \t]+Yahr|NYHA|Killip|TIMI|GRACE|Wexner|Harris|WOMAC|Constant|DASH|Oswestry|ODI|"
           r"Berg|FIM|Lequesne|Bristol|Rockall|Blatchford|Forrest|Ranson|Alvarado|Ottawa|PHQ-?9|BPRS|PANSS|YMRS|"
           r"punteggio|score|scala|indice")
-RE_SCALA = re.compile(rf"(?<![\w])(?P<s>{_SCALE})(?![\w])[^\n\d]{{0,25}}?(?P<v>\d{{1,3}}(?:[.,]\d)?(?:[ \t]?/[ \t]?\d{{1,3}})?(?:[ \t]?\+[ \t]?\d)?(?:[ \t]?\([ \t]?\d[ \t]?\+[ \t]?\d[ \t]?\))?)(?![\d/])", re.I)
+# Fra la scala e il punteggio: solo segni («MMSE: 24/30», «GCS 15»), o parole che lo annunciano («indice di Barthel
+# pari a 45», «scala di Bristol tipo 4»). Molte scale sono anche città o cognomi: «Bristol BS1 5TH» è un codice postale,
+# «Dr Harris, 45 Park Road» un indirizzo; e il punteggio non è mai attaccato a lettere («BS1»).
+_FRA_SCALA_E_VALORE = (r"(?:[^\w\n]{0,4}|[^\n\d]{0,20}?(?i:score|punteggio|punti|scala|scale|indice|index|pari\s+a|totale|"
+                       r"tipo|grado|stadio|classe|di|=|:)[^\w\n]{0,4})")
+RE_SCALA = re.compile(rf"(?<![\w])(?P<s>{_SCALE})(?![\w]){_FRA_SCALA_E_VALORE}(?<![^\W\d_])(?P<v>\d{{1,3}}(?:[.,]\d)?(?:[ \t]?/[ \t]?\d{{1,3}})?(?:[ \t]?\+[ \t]?\d)?(?:[ \t]?\([ \t]?\d[ \t]?\+[ \t]?\d[ \t]?\))?)(?![\d/])", re.I)
 RE_ICD = re.compile(r"(?<![\w])(?:ICD[- ]?(?:9|10|IX|X)?(?:[- ]?CM)?|cod(?:ice|\.)?(?=[ \t]*\d{3}\.\d)|cod(?:ice|\.)?[ \t]+(?:nosologico|ICD(?:[- ]?(?:9|10)(?:[- ]?CM)?)?|diagnosi|patologia)|DRG)"
                     r"[ \t:.\-n°]*\(?[ \t]*(?P<v>(?:[A-Z]\d{2}(?:\.\d{1,3})?|V\d{2}(?:\.\d{1,2})?|E\d{3}(?:\.\d)?|\d{3}(?:\.\d{1,2})?)"
                     r"(?:[ \t]*[,;/e][ \t]*(?:[A-Z]\d{2}(?:\.\d{1,3})?|\d{3}(?:\.\d{1,2})?))*)(?![\w.])", re.I)

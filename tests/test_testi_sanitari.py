@@ -152,3 +152,16 @@ def test_nome_dopo_il_titolo_date_e_comuni_a_capo():
               "Bruni", "Carlo", "Enzo", "Federica", "Corti", "Valle", "Angelo", "Fragneto", "Abate"):
         assert x not in out, (x, out)
     assert "ricoverato il 12/03/2020" in out and "all'alba" in out, out
+
+
+def test_scale_cliniche_che_sono_citta_o_cognomi_non_fermano_indirizzi():
+    """«Bristol», «Glasgow», «Harris» sono anche scale cliniche: un codice postale o un civico che li segue non è un
+    punteggio e si sostituisce; «Glasgow Coma Scale 15/15» e «Barthel 45/100» restano."""
+    s = _s()
+    t = ("Mr John Baker, 12 High Street, Bristol BS1 5TH; Dr Mary Harris, 4 Park Road, Glasgow G11 6NX.\n"
+         "Glasgow Coma Scale 15/15, indice di Barthel 45/100, MMSE: 24/30, scala di Bristol tipo 4.\n")
+    out = _giro(s, t)
+    for x in ("BS1 5TH", "G11 6NX"):
+        assert x not in out, x
+    for x in ("Glasgow Coma Scale 15/15", "Barthel 45/100", "MMSE: 24/30", "Bristol tipo 4"):
+        assert x in out, x

@@ -146,3 +146,17 @@ def test_dati_personali_nelle_tabelle_restano_sostituiti():
     for vero in ("Esposito", "Gennaro", cf, "081 5551234", "3331234567"):
         assert vero not in finto
     assert finto.endswith("\t1234.5\n")
+
+
+def test_telefoni_e_documenti_nelle_tabelle_restano_sostituiti():
+    """La protezione delle celle numeriche non copre i dati personali: un telefono nordamericano («617.555.0134») non
+    è un codice di conto e un numero di 7 cifre può essere un documento d'identità."""
+    s = sessione()
+    for testo, veri in (("Name\tPhone\nJohn Smith\t617.555.0134\nAnna Lee\t630.555.0172\n",
+                         ("617.555.0134", "630.555.0172")),
+                        ("Nome  Cognome  Documento\nMario  Bianco   7741023\nLuca   Greco    7741024\n",
+                         ("7741023", "7741024"))):
+        finto = s.pseudonimizza(testo, usa_ner=False).testo
+        for vero in veri:
+            assert vero not in finto, vero
+        assert s.ripristina(finto).testo == testo

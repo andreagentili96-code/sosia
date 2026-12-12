@@ -12,11 +12,12 @@ import re
 from . import riconoscitori as R
 
 # str() di openpyxl: «12», «1234.56», «-0.5», «1e-05»; stampe italiane: «1.234,56», «1234,56»; codici di conto
-# «60.10.005»; percentuali; ore «00:00:00». Interi fino a 8 cifre e senza zeri davanti: un numero più lungo o con lo
-# zero davanti può essere un telefono, una partita IVA o una carta, e segue le regole di sempre.
+# «60.10.005»; percentuali; ore «00:00:00». Interi fino a 6 cifre e senza zeri davanti: un numero più lungo o con lo
+# zero davanti può essere un documento d'identità («7741023»), un telefono, una partita IVA o una carta, e segue le
+# regole di sempre.
 _NUMERO = re.compile(
     r"(?:€[ ]?)?[-+]?(?:"
-    r"(?:0|[1-9]\d{0,7})"
+    r"(?:0|[1-9]\d{0,5})"
     r"|(?:0|[1-9]\d*)\.\d+(?:[eE][-+]?\d+)?"
     r"|\d(?:\.\d+)?[eE][-+]?\d+"
     r"|\d{1,3}(?:\.\d{3})+(?:,\d+)?"
@@ -60,7 +61,13 @@ def tabellare(testo: str) -> bool:
 def _telefono(cella: str) -> bool:
     """«333.1234567», «081.123.4567»: un telefono scritto come un numero segue le regole di sempre. Con una o due cifre
     dopo la virgola o il punto finale è un importo («3132558.74»)."""
+    if _TEL_3_3_4.fullmatch(cella):
+        return True
     return bool(R.RE_TEL_NAZ.fullmatch(cella) or R.RE_TEL_INT.fullmatch(cella)) and not re.search(r"[.,]\d{1,2}$", cella)
+
+
+# «617.555.0134», «(617) 555-0134», «+1 617 555 0134»: forma dei telefoni nordamericani, mai un codice di conto
+_TEL_3_3_4 = re.compile(r"(?:\+?1[ .\-]?)?\(?\d{3}\)?[ .\-]\d{3}[ .\-]\d{4}")
 
 
 # numeri letti dall'OCR con lettere al posto delle cifre («2O21», «1.548,9O», «15/O1/2O22»)

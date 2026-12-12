@@ -9,7 +9,8 @@ All notable changes to this project are documented here. Format based on
 - Court and legal deeds (OCR-scanned): a birth date after a line break («nata a Eboli (SA) il↵24.07.1976») is moved
   like the others; public offices split by a line break («Agenzia delle↵Entrate», «Tribunale di↵Salerno») and land
   registry and notary offices («Conservatoria dei Registri Immobiliari», «Ufficio Provinciale del Territorio»,
-  «Consiglio Notarile», «Registro delle Imprese») stay real.
+  «Consiglio Notarile», «Registro delle Imprese») stay real, as does a detached section split by a line break («TAR
+  Campania, sezione↵staccata di Salerno»).
 - Surnames that are months or common words («Maggio Vanessa», «APRILE Diego», «Dott.ssa FIORELLA MARZO»,
   «GIUDICE MATTIA», «Geom. P. Maggio») are replaced when next to a first name, a title or «nato a»; the months and
   words elsewhere are untouched. «Casale», «Corte» and the like next to a first name or a title are a surname, not a

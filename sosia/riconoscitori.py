@@ -756,7 +756,10 @@ _SEQ_UFFICIO = rf"[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|(?i:di|del|della|d
 RE_UFFICIO = re.compile(rf"(?<![\w.])(?P<uff>(?i:{_UFFICI}))(?![\w])"
                         rf"(?P<mezzo>[ \t]+(?i:presso[ \t]+il[ \t]+tribunale[ \t]+)?(?:(?i:di|d[l1]|del|della|per[ \t]+il|per[ \t]+la|per[ \t]+l['’])[ \t]*|[-–][ \t]*)?)"
                         rf"(?P<luogo>{_SEQ_UFFICIO})")
-RE_SEDE_UFFICIO = re.compile(rf"(?P<mezzo>[ \t]*(?:[-–,][ \t]*)?(?i:(?:sez(?:ione|\.)[ \t]+(?:staccata[ \t]+)?|sede[ \t]+)(?:di[ \t]+)?)?)(?P<luogo>{_SEQ_UFFICIO})")
+# (la sezione può andare a capo, come la spezza l'OCR: «TAR Campania, sezione↵staccata di Salerno»)
+_SPAZIO_O_A_CAPO = r"(?:[ \t]+|[ \t]*\n[ \t]*)"
+RE_SEDE_UFFICIO = re.compile(rf"(?P<mezzo>[ \t]*(?:[-–,][ \t]*)?(?i:(?:sez(?:ione|\.){_SPAZIO_O_A_CAPO}(?:staccata{_SPAZIO_O_A_CAPO})?"
+                             rf"|sede[ \t]+)(?:di{_SPAZIO_O_A_CAPO})?)?)(?P<luogo>{_SEQ_UFFICIO})")
 
 
 def _luogo_ufficio(seq: str, sicuro: bool) -> str:

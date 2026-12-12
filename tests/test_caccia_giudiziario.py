@@ -152,6 +152,14 @@ def test_iniziale_e_cognome_che_e_un_mese():
     assert "3 maggio 2024" in f and "a marzo" in f, f
 
 
+def test_sezione_staccata_a_capo_resta_vera():
+    t = ("Il sig. Mario Bellotti, nato a Salerno il 3 marzo 1961. Il TAR Campania, sezione\nstaccata di Salerno non ha "
+         "risposto. Il TAR Campania, sezione staccata di\nSalerno comunicava il rigetto.")
+    f = _giro(_s(), t)
+    assert "sezione\nstaccata di Salerno non ha" in f and "staccata di\nSalerno comunicava" in f, f
+    assert "nato a Salerno" not in f, f
+
+
 def test_iniziale_e_cognome_con_apostrofo_resta_intero():
     s = _s()
     f = _giro(s, 'Da: "avv. J. Dell\'Aquila" <jose.dellaquila@legalmail.it>')

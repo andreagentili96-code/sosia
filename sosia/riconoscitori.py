@@ -633,7 +633,7 @@ RE_PRATICA_CTX = re.compile(
     r"(?=(?P<v>[A-Z0-9][A-Z0-9/\-.]{2,30}[A-Z0-9])(?![A-Za-z0-9]))", re.I)
 RE_CATASTO = re.compile(
     r"(?i:(?<![\w])(?:foglio|fg|f\.|particell[ae]|part|p\.lla|mappal[ei]|map|subaltern[oi]|sub|sezione(?:\s+urbana|\s+censuaria)?|sez)\.?)"
-    r"[ \t]*(?:n\.?|n°|nr\.?)?[ \t]*[:\-]?[ \t]*(?P<v>\d{1,5}(?:/\d{1,4})?(?![\w/])|[A-Z]{1,2}(?![\w]))")
+    r"[ \t]*(?:n\.?|n°|nr\.?)?[ \t]*[:\-]?[ \t]*(?P<v>\d{1,5}(?:/\d{1,4})?(?![\w/!])|[A-Z]{1,2}(?![\w!]))")  # «Foglio2!B16»: un foglio di calcolo
 RE_CATASTO_VICINO = re.compile(r"(?i)\b(?:foglio|fg\.|particell|mappal|subaltern|catast)")
 RE_CATASTO_ALTRI = re.compile(r"[ \t]*(?:,|\be\b|-)[ \t]*(?P<v>\d{1,5})(?![\w/])")
 RE_CIVICO = re.compile(r"(?P<sep>,?\s*(?:n\.\s?|n°\s?|nr\.?\s?|civ\.?\s?)?)(?P<civ>\d{1,4}(?!\d)(?:\s?/\s?[A-Za-z0-9]{1,3}|[A-Za-z](?![A-Za-z]))?)")

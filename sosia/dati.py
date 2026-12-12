@@ -341,6 +341,24 @@ Conclude Chiede Deduce Eccepisce Contesta Espone Impugna Propone Deposita Insist
 Così Qualora Laddove Pertanto Tuttavia Inoltre Infine Invero Orbene Ebbene Peraltro Nondimeno Sicché Ovvero Nonché""".split()
 LESSICO_NON_NOMI = frozenset({norm(x) for x in LESSICO_GIURIDICO} - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F})
 NON_NOMI |= {norm(x) for x in LESSICO_GIURIDICO if x.isupper()} & LESSICO_NON_NOMI
+# Lessico contabile (mastrini, scadenzari, piani dei conti, estratti conto): intestazioni e voci di bilancio stampate in
+# maiuscolo («RATEI PASSIVI», «ERARIO C/IVA», «GIROCONTO») non sono cognomi. Stesse regole del lessico giuridico.
+LESSICO_CONTABILE = """Mastrino Mastrini Partitario Contabile Contabili Contabilità Esercizio Pag Pagina Conto Conti
+Contropartita Contropartite Dare Avere Saldo Saldi Progressivo Riporto Totale Totali Subtotale Causale Movimento Movimenti
+Registrazione Registrazioni Documento Protocollo Giroconto Giroconti Storno Storni Rateo Ratei Risconto Risconti Erario
+Canone Canoni Locazione Locazioni Noleggio Leasing Scadenzario Scadenza Scadenze Bolletta Bollette Bonifico Bonifici
+Riscontro Sollecito Solleciti Insoluto Insoluti Imponibile Imposta Imposte Ritenuta Ritenute Acconto Acconti Fornitori
+Fornitore Clienti Crediti Debiti Credito Debito Banca Ammortamento Ammortamenti Accantonamento Accantonamenti Fondo Fondi
+Svalutazione Sopravvenienza Sopravvenienze Plusvalenza Minusvalenza Oneri Proventi Ricavi Costi Utenze Manutenzioni
+Manutenzione Riparazioni Assicurazioni Consulenze Valori Bollati Postali Telefoniche Elettrica Energia Pulizia Locali
+Passivi Passive Attivi Attive Estratto Corrispettivi Anticipi Finanziamento Finanziamenti Mutuo Commissioni Bancarie
+Tasse Tributi Contanti Rimanenze Magazzino Stipendi Salari Trasferte Rimborsi Omaggi Cespiti Cespite Immobilizzazioni
+Patrimoniale Economico Partita Partite Aperte Chiusura Apertura Mora Bollo""".split()
+LESSICO_NON_NOMI = LESSICO_NON_NOMI | (frozenset(norm(x) for x in LESSICO_CONTABILE) - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F})
+# quelle che non sono nomi né cognomi in nessun elenco non sono mai nomi: «Esposito Gennaro<TAB>Pag 4» non è una
+# persona di tre parole, «ERARIO C/IVA» non è il sig. Erario
+NON_NOMI |= {norm(x) for x in LESSICO_CONTABILE} - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F} - COGNOMI_EXTRA - \
+    COGNOMI_UFF - NOMI_EXTRA_M - NOMI_EXTRA_F - NOMI_UFF
 # Le regioni non sono dati personali: dopo «T.A.R.» o «Regione» restano come sono.
 REGIONI = {norm(x) for x in """Abruzzo|Basilicata|Calabria|Campania|Emilia-Romagna|Emilia Romagna|Friuli-Venezia Giulia|
 Friuli Venezia Giulia|Lazio|Liguria|Lombardia|Marche|Molise|Piemonte|Puglia|Sardegna|Sicilia|Toscana|Trentino-Alto Adige|

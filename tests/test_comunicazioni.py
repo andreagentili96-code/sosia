@@ -197,11 +197,55 @@ def test_ufficio_immigrazione_spezzato_dall_ocr_non_e_un_cognome():
     assert "Ufficio Immigrazione de lla Questura" in _giro(s, t)
 
 
+def test_cognome_della_corte_non_e_una_via():
+    s = _s()
+    finto = _giro(s, "As discussed with Della Corte Antonio, FYI: the documents are ready, la Regione Campania "
+                     "non ha ancora liquidato.\n")
+    assert "Corte" not in finto and "Antonio" not in finto and "FYI:" in finto, finto
+
+
 def test_media_omessi_della_chat_non_e_una_citta():
     s = _s()
     t = ("18/10/2024, 20:40 - Amadou: <Media omessi>\n"
          "20/10/24, 15:16 - Amadou: the hearing at the Tribunale di Salerno was postponed, on behalf of the client\n")
     assert "<Media omessi>" in _giro(s, t)
+
+
+# ------------------------------------------------------------------ intestazioni degli studi (forme viste nei testi veri)
+@pytest.mark.parametrize("riga, veri", [
+    ("Via Garibaldi, 12 - 84100 Salerno - Tel, 089.234567 234568- Fax 089.234569", ["234567", "234568", "234569"]),
+    ("Piazza Mazzini, 3 - 84100 089.234567 - 234568 Fax 089.234569", ["234567", "234568"]),
+    ("Tel. 089.2345671 089.2345672", ["2345671", "2345672"]),
+    ("Studio Legale Bianchi   Via Garibaldi 12   089.2345671 089.2345672   E-MAIL studio@esempio.it",
+     ["2345671", "2345672"]),
+])
+def test_telefoni_nelle_intestazioni_degli_studi(riga, veri):
+    s = _s()
+    finto = _giro(s, riga + "\n")
+    assert not any(v in finto for v in veri), finto
+
+
+@pytest.mark.parametrize("riga", ["scrivere a m a r i o . r o s s i @ e s e m p i o . i t per info",
+                                  "Da: Mario Rossi <m a r i o . r o s s i @ e s e m p i o . i t>",
+                                  "Da: Mario Rossi <m  a  r  i  o . r  o  s  s  i @ e  s  e  m  p  i  o . i  t>",
+                                  "<mario.rossi@esempio. postacert.it>",
+                                  "mario.rossi@esempio. it, per info"])
+def test_email_a_lettere_spaziate_o_con_lo_spazio_dopo_il_punto(riga):
+    s = _s()
+    finto = _giro(s, riga + "\n")
+    assert "r o s s i" not in finto and "r  o  s  s  i" not in finto and "mario.rossi" not in finto, finto
+
+
+def test_email_seguita_da_un_punto_e_da_una_frase_resta_intera():
+    s = _s()
+    finto = _giro(s, "Scrivimi a m.rossi@gmail.com. Domani ci vediamo\n")
+    assert finto.endswith("@gmail.com. Domani ci vediamo\n") and "m.rossi" not in finto, finto
+
+
+def test_codice_fiscale_numerico_a_gruppi():
+    s = _s()
+    finto = _giro(s, "Cod.Fisc.0123456789 1 P.IVA 0123456 789 1\n")
+    assert "0123456789" not in finto and "0123456 789" not in finto, finto
 
 
 # ------------------------------------------------------------------ telefoni nei testi inglesi

@@ -672,6 +672,21 @@ _INDIZIO_EMAIL_PAROLE = re.compile(r"(?i)[ \t](?:chiocciola|at)[ \t]+[a-z0-9-]+[
 _RE_EMAIL_DOM_SPEZZATO = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+(?:[ \t][A-Za-z0-9.-]+){1,3}")
 
 
+# PDF con spaziatura larga: «m a r i o . r o s s i @ e s e m p i o . i t» (una lettera alla volta, anche più spazi)
+_UNA = r"[A-Za-z0-9._%+-](?![A-Za-z0-9])"
+RE_EMAIL_SPAZIATA = re.compile(rf"(?<![A-Za-z0-9._%+-])[A-Za-z0-9](?![A-Za-z0-9])(?:[ \t]+{_UNA}){{1,63}}[ \t]*@[ \t]*"
+                               rf"[A-Za-z0-9](?![A-Za-z0-9])(?:[ \t]+{_UNA}){{3,63}}")
+
+
+def email_spaziate(testo: str) -> list:
+    out = []
+    for m in RE_EMAIL_SPAZIATA.finditer(testo):
+        v = m.group(0).rstrip(" \t.")
+        if RE_EMAIL.fullmatch(re.sub(r"\s+", "", v)):
+            out.append(Span(m.start(), m.start() + len(v), "EMAIL", v, 0.95, {"rotta": True}))
+    return out
+
+
 def email_dominio_spezzato(testo: str) -> list:
     """OCR: il dominio spezzato da uno spazio («rossi@ali ce.it», «zhouy@ho tm ail.it», «m.rossi@tiscali.i t»).
     Si accetta solo se, tolti gli spazi, il dominio è uno di quelli pubblici noti (o la loro PEC)."""
@@ -680,7 +695,10 @@ def email_dominio_spezzato(testo: str) -> list:
         pezzi = m.group(0).split("@", 1)[1].replace("\t", " ").split(" ")
         for k in range(len(pezzi), 1, -1):  # dal più lungo: «ho tm ail.it» prima di «ho tm»
             dom = "".join(pezzi[:k]).lower().rstrip(".")
-            if dom in dati.DOMINI_PUBBLICI or dom.startswith("pec.") and dom[4:] in dati.DOMINI_PUBBLICI:
+            dopo_punto = (all(p.endswith(".") for p in pezzi[:k - 1]) and "." not in pezzi[0].rstrip(".")
+                          and not any(p[:1].isupper() for p in pezzi[1:k])) and re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,6}", dom)
+            if dom in dati.DOMINI_PUBBLICI or dom.startswith("pec.") and dom[4:] in dati.DOMINI_PUBBLICI or dopo_punto:
+                # «mario.rossi@esempio. postacert.it»: lo spazio dopo un punto del dominio (PDF, OCR)
                 fine = m.start() + len(m.group(0).split("@", 1)[0]) + 1 + len(" ".join(pezzi[:k]).rstrip("."))
                 out.append(Span(m.start(), fine, "EMAIL", testo[m.start():fine], 0.95, {"rotta": True}))
                 break
@@ -743,6 +761,8 @@ RE_TEL_INT = re.compile(r"(?<![\w+])(?:\+|00)\s?39[\s.\-/]?\(?(?:3\d{2}|0\d{1,3}
 # «(081) 7819402»: anche il prefisso tra parentesi fa parte del numero (prima restava vero e il resto era un codice)
 RE_TEL_NAZ = re.compile(r"(?<![\w+/.,\-])(?<!\d[ ])(?:\(0\d{1,3}\)[ \t]?|(?:3[1-9]\d|0\d{1,3})(?:[ \t]?/[ \t]?|[\s.\-/])?)"
                         r"\d(?:[\s.\-/]?\d){5,7}(?!\d|[.,\-]\d|[ ]\d{3,})")
+RE_TEL_DOPPIO = re.compile(r"(?<![\w+/.,\-])(?P<a>0\d{1,3}[./]\d{5,8})(?:[ \t]+-?[ \t]*|[ \t]*-[ \t]*)"
+                           r"(?P<b>(?:0\d{1,3}[./])?\d{6,8})(?!\d|[.,/]\d)")
 RE_TEL_VERDE = re.compile(r"(?<![\w+/.,\-])(?:800|803|199|840|848|892|895|899)(?:[ .]?|[ \t]?/[ \t]?)\d{3}[ .]?\d{3,4}(?![\d])")
 RE_TEL_CTX = re.compile(r"(?:tel(?:efono)?|cell(?:ulare)?|fax|mob(?:ile)?|whatsapp|recapito)\.?\s*(?:n\.?|:)?\s*(?P<v>\+?\d(?:[ .\-/]?\d){5,15})(?![\d])", re.I)
 RE_IP = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]|\.\d)")
@@ -1042,6 +1062,8 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
                 add(Span(m.start(), m.end(), "EMAIL", m.group(0), 0.9, {"rotta": True}))
         if "@" in testo:
             spans.extend(email_dominio_spezzato(testo))
+            if " @ " in testo or "\t@" in testo or " @\t" in testo:
+                spans.extend(email_spaziate(testo))
         if _INDIZIO_EMAIL_PAROLE.search(testo):
             for m in RE_EMAIL_PAROLE.finditer(testo):
                 add(Span(m.start(), m.end(), "EMAIL", m.group(0), 0.9, {"rotta": True}))
@@ -1112,8 +1134,21 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
     for m in RE_TEL_VERDE.finditer(testo):
         add(Span(m.start(), m.end(), "TELEFONO", m.group(0), 0.85))
     for m in RE_TEL_CTX.finditer(testo):
-        if 6 <= len(_cifre(m.group("v"))) <= 13:
-            add(Span(m.start("v"), m.end("v"), "TELEFONO", m.group("v"), 0.95))
+        v = m.group("v")
+        taglio = re.search(r"[ \t]+(?=0\d)", v)  # «Tel. 089.2345671 089.2345672»: sono due numeri, non uno solo
+        if taglio and len(_cifre(v[:taglio.start()])) >= 8:
+            v = v[:taglio.start()]
+        if 6 <= len(_cifre(v)) <= 13:
+            add(Span(m.start("v"), m.start("v") + len(v), "TELEFONO", v, 0.95))
+    if "0" in testo:
+        # intestazioni degli studi: «Tel, 089.234567 234568», «84100 089.234567 - 234568», «089.2345671 089.2345672»:
+        # due numeri di fila, il secondo anche solo con le cifre finali (stesso prefisso)
+        for m in RE_TEL_DOPPIO.finditer(testo):
+            a, b = m.group("a"), m.group("b")
+            if not b.startswith("0") and abs(len(_cifre(b)) - len(_cifre(a.split(".")[-1].split("/")[-1]))) > 1:
+                continue
+            add(Span(m.start("a"), m.end("a"), "TELEFONO", a, 0.95))
+            add(Span(m.start("b"), m.end("b"), "TELEFONO", b, 0.95, {} if b.startswith("0") else {"gruppo": True}))
     for m in (RE_IP.finditer(testo) if not solo_ritorno else ()):
         add(Span(m.start(), m.end(), "IP", m.group(0)))
     for m in RE_TARGA.finditer(testo):
@@ -1453,6 +1488,8 @@ def trova_indirizzi(testo: str) -> list[Span]:
                                   or (_non_nome(parole[0][2]) and not (civico_dopo and civico_dopo.group("civ"))
                                       and norm(parole[0][2]) not in COMUNI)):
             continue  # «via PEC», «via Email»: non è un indirizzo; «via Roma 15», «via dei Tigli 3» sì
+        if re.search(r"(?<![\w])(?:Della|Delle|Dalla|Della|De|Di|Del|Lo|La|DELLA|DE|DI|DEL)[ \t]+$", testo[max(0, m.start() - 8):m.start()]):
+            continue  # «Della Corte Antonio», «De Piazza Mario»: il cognome, non una via
         if norm(pref) == "corte" and (RE_CORTE_UFFICIO.match(testo, m.end()) or not (civico_dopo and civico_dopo.group("civ"))
                                       and all(p[2].isupper() or _non_nome(p[2]) for p in parole if p[2][0].isupper())):
             continue  # «Corte di Cassazione», «Corte d'Appello di Napoli», «la Corte RIGETTA»: un giudice, non una via

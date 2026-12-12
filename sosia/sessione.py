@@ -2363,6 +2363,8 @@ class Sessione:
         if t == "TELEFONO" and R.RE_TEL_VERDE.fullmatch(v):  # numero verde: il prefisso resta (800, 199…)
             c = re.sub(r"\D", "", v)
             return G.stampo(v, self._valore("TELEFONO", v, lambda: c[:3] + G.cifre_casuali(rng, len(c) - 3))["f"])
+        if t == "TELEFONO" and s.meta.get("gruppo"):  # «089.234567 - 234568»: le sole cifre finali del secondo numero
+            return G.stampo(v, self._valore("TELEFONO", v, lambda: G.cifre_casuali(rng, len(canon("TELEFONO", v)), True))["f"])
         if t == "TELEFONO":
             naz = canon("TELEFONO", v)
             f = self._valore("TELEFONO", v, lambda: G.finto_telefono(rng, naz))["f"]

@@ -30,6 +30,12 @@ All notable changes to this project are documented here. Format based on
   other public offices are no longer learned as surnames; «<Media omessi>» in exported chats is no longer the US town
   of Media; «la sig.ra Blessing Okonkwo» is recognised, and a known chat sender is replaced even when the name is
   also an English word («[08/10/24, 13:42] Blessing: ok»).
+- Letterheads of law firms: two phone numbers in a row («Tel. 089.2345671 089.2345672», «089.234567 - 234568»,
+  «84100 089.234567 - 234568», also in a line with wide column spaces) are all protected; before, the second one
+  stayed real or kept its real digits behind a fake area code. E-mail addresses spread letter by letter by PDF
+  extraction («m a r i o . r o s s i @ e s e m p i o . i t») or with a space after a dot of the domain
+  («mario.rossi@esempio. postacert.it») are protected and come back exactly.
+- «Della Corte Antonio» is a person, not the street «Corte Antonio» followed by the town «FYI».
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

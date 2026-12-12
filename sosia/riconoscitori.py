@@ -377,9 +377,9 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         if w.isupper() and n not in NOMI_BASE and _riga_maiuscola(testo, m.start()) and not (
                 dopo and re.match(r"(?:DE|DI|DEL|DELLA|DA|DAL|LA|LO|LI)[ \t]", dopo[0][2])):
             continue  # titoli in maiuscolo («DATI CATASTALI»): solo i nomi dell'elenco curato (o «GIACINTA DE ROSA»)
-        if (w.isupper() and dopo and " " in dopo[0][2] and _non_nome(dopo[0][2].split()[-1])
-                and _riga_maiuscola(testo, m.start())):
-            continue  # «VERB ALE DI RIUNIONE» (OCR): «Ale» seguito da «di» e da una parola comune è un titolo
+        if (w.isupper() and dopo and " " in dopo[0][2] and _riga_maiuscola(testo, m.start())
+                and (_non_nome(dopo[0][2].split()[-1]) or norm(dopo[0][2].split()[-1]) not in COGNOMI)):
+            continue  # «VERB ALE DI RIUNIONE», «RICEV UTA DI AVVENUTA CONSEGNA» (OCR): un titolo, non «Ale Di Riunione»
         prima = None
         pm = re.search(rf"((?:(?:De['’]|DE['’]|De|Di|Del|Della|Lo|La|Li|Da|Dal|Dalla|DE|DI|DEL|DELLA|LO|LA|LI|DA)[ \t])?(?:D['’]|Dall['’]|Dell['’]|DALL['’]|DELL['’])?"
                        rf"(?:[{_UP}][{_LO}]+|[{_UP}]{{2,}})(?:['’][{_UP}][{_LO}]+)?)[ \t]$", testo[max(0, m.start() - 40):m.start()])
@@ -669,7 +669,7 @@ RE_EMAIL_PAROLE = re.compile(
 _INDIZIO_EMAIL_PAROLE = re.compile(r"(?i)[ \t](?:chiocciola|at)[ \t]+[a-z0-9-]+[ \t]+(?:punto|dot)[ \t]")
 
 
-_RE_EMAIL_DOM_SPEZZATO = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+(?:[ \t][A-Za-z0-9.-]+){1,3}")
+_RE_EMAIL_DOM_SPEZZATO = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+[ \t]?@[ \t]?[A-Za-z0-9.-]+(?:[ \t][A-Za-z0-9.-]+){1,3}")
 
 
 # PDF con spaziatura larga: «m a r i o . r o s s i @ e s e m p i o . i t» (una lettera alla volta, anche più spazi)
@@ -692,14 +692,16 @@ def email_dominio_spezzato(testo: str) -> list:
     Si accetta solo se, tolti gli spazi, il dominio è uno di quelli pubblici noti (o la loro PEC)."""
     out = []
     for m in _RE_EMAIL_DOM_SPEZZATO.finditer(testo):
-        pezzi = m.group(0).split("@", 1)[1].replace("\t", " ").split(" ")
+        resto = m.group(0).split("@", 1)[1]
+        inizio_dom = m.start() + len(m.group(0)) - len(resto.lstrip())  # «sabatinol @ fastw ebnet.it»
+        pezzi = resto.lstrip().replace("\t", " ").split(" ")
         for k in range(len(pezzi), 1, -1):  # dal più lungo: «ho tm ail.it» prima di «ho tm»
             dom = "".join(pezzi[:k]).lower().rstrip(".")
             dopo_punto = (all(p.endswith(".") for p in pezzi[:k - 1]) and "." not in pezzi[0].rstrip(".")
                           and not any(p[:1].isupper() for p in pezzi[1:k])) and re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,6}", dom)
             if dom in dati.DOMINI_PUBBLICI or dom.startswith("pec.") and dom[4:] in dati.DOMINI_PUBBLICI or dopo_punto:
                 # «mario.rossi@esempio. postacert.it»: lo spazio dopo un punto del dominio (PDF, OCR)
-                fine = m.start() + len(m.group(0).split("@", 1)[0]) + 1 + len(" ".join(pezzi[:k]).rstrip("."))
+                fine = inizio_dom + len(" ".join(pezzi[:k]).rstrip("."))
                 out.append(Span(m.start(), fine, "EMAIL", testo[m.start():fine], 0.95, {"rotta": True}))
                 break
     return out

@@ -470,6 +470,8 @@ def leggi_parole_en(testo: str, pos: int, massimo: int = 4) -> list:
 
 
 def _inizio_frase(testo: str, i: int) -> bool:
+    if re.search(r"(?:^|\n)(?:[ \t]*>)+[ \t]*$", testo[max(0, i - 40):i]):
+        return True  # riga citata di una risposta: «> Ho parlato con…»
     prima = testo[max(0, i - 4):i]
     return i == 0 or bool(re.search(r"(?:[.!?:;\n\"(]\s*|^\s*)$", prima))
 

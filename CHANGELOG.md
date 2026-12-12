@@ -36,6 +36,10 @@ All notable changes to this project are documented here. Format based on
   extraction («m a r i o . r o s s i @ e s e m p i o . i t») or with a space after a dot of the domain
   («mario.rossi@esempio. postacert.it») are protected and come back exactly.
 - «Della Corte Antonio» is a person, not the street «Corte Antonio» followed by the town «FYI».
+- A heading split by OCR («RICEV UTA DI AVVENUTA CONSEGNA») is not a person.
+- An e-mail with spaces around «@» and a domain split by OCR is protected as a whole.
+- In English texts, a capitalised word at the start of a quoted line («> Ho parlato…») is no longer learned as a
+  surname.
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

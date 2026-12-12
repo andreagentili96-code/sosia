@@ -138,7 +138,8 @@ def test_parole_delle_email_citate_non_sono_cognomi():
 
 
 @pytest.mark.parametrize("email", ["ilaria.vastarella12@ali ce.it", "zhouy@ho tm ail.it", "costas@tiscali.i t",
-                                   "f.munteanu@outlook.c om", "m.rossi@pec.li bero.it"])
+                                   "f.munteanu@outlook.c om", "m.rossi@pec.li bero.it", "sabatinol @ fastw ebnet.it",
+                                   "rinaldig @ yaho o.it"])
 def test_email_con_il_dominio_spezzato_dall_ocr(email):
     s = _s()
     finto = _giro(s, f"Scrivimi a {email} entro domani.\n")
@@ -178,6 +179,12 @@ def test_mittente_della_chat_noto_che_e_anche_una_parola_inglese():
     finto = _giro(s, "[08/10/24, 13:42] Blessing: ok\n[08/10/24, 13:45] Mario Rossi: va bene\n"
                      "08/10/2024, 13:50 - Blessing: a dopo\n")
     assert "Blessing" not in finto, finto
+
+
+def test_ricevuta_pec_spezzata_dall_ocr_non_e_una_persona():
+    s = _s()
+    t = "PEC: mricci@pec.it\n\nRICEV UTA DI AVVENUTA CONSEGNA\n\nIl giorno 05/06/2022 alle ore 11:35:00\n"
+    assert "RICEV UTA DI AVVENUTA CONSEGNA" in _giro(s, t)
 
 
 def test_nome_noto_che_e_anche_un_mese_inglese():
@@ -348,3 +355,12 @@ def test_nome_noto_da_solo_in_minuscolo_nella_chat():
     finto = _giro(s, testo)
     assert "gaetano" not in finto.lower() and "pasquale" not in finto.lower(), finto
     assert "⟦S" not in finto
+
+
+def test_parola_maiuscola_in_testa_a_una_riga_citata_non_e_un_cognome():
+    s = _s()
+    testo = ("> Ho parlato con oleksandr kovalenko, mi ha detto di chiamarlo al 334 2254131.\n"
+             "> On Fri, 06 Jul 2018 at 02:11, Mihai Ionescu wrote:\n")
+    finto = _giro(s, testo)
+    assert "> Ho parlato" in finto, finto
+    assert "ho" not in s.unita

@@ -658,7 +658,9 @@ def _cf_dopo_etichetta(testo: str, i: int) -> tuple[int, int] | None:
 
 
 RE_PIVA = re.compile(r"(?<![\w])(?:IT\s?)?\d{11}(?!\d)")
-RE_PIVA_CTX = re.compile(r"(?:p\.?\s?iva|partita\s+iva|c\.?f\.?\s*/\s*p\.?\s?iva|vat|codice\s+fiscale)\s*(?:n\.?|n°|:)?\s*(?P<v>(?:IT\s?)?\d{11})(?!\d)", re.I)
+# dopo l'etichetta anche a gruppi: «P.IVA 128 153 304 64», «Partita I.V.A. n. 128.153.304.64» (prima restavano vere)
+RE_PIVA_CTX = re.compile(r"(?:p\.?\s?i\.?v\.?a\.?|partita\s+i\.?v\.?a\.?|c\.?f\.?\s*/\s*p\.?\s?iva|vat|codice\s+fiscale)\s*(?:n\.?|n°|:)?\s*"
+                         r"(?P<v>(?:IT\s?)?\d(?:[ .]?\d){10})(?!\d)", re.I)
 RE_CARTA = re.compile(r"(?<![\d\w])[3-6]\d{3}(?:[ \-_]?\d){9,15}(?!\d)")
 RE_TEL_INT = re.compile(r"(?<![\w+])(?:\+|00)\s?39[\s.\-/]?\(?(?:3\d{2}|0\d{1,3})\)?(?:[\s.\-/]?\d){5,8}(?!\d)")
 RE_TEL_NAZ = re.compile(r"(?<![\w+/.,\-])(?<!\d[ ])(?:3[1-9]\d|0\d{1,3})(?:[ \t]?/[ \t]?|[\s.\-/])?\d(?:[\s.\-/]?\d){5,7}(?!\d|[.,\-]\d|[ ]\d{3,})")
@@ -899,15 +901,27 @@ RE_ATTO_VICINO = re.compile(r"(?i)(?:cass|sez|s\.\s?u|ss\.\s?uu|corte|tribunale|
                             r"dgrc?|d\.\s?g\.\s?r|ruolo|r\.\s?g|rgnr|cron|rep|giunta|consiglio|t\.?a\.?r|cons\.)[^\n]{0,60}$")
 
 
+# «Viale della Repubblica, n. 7/B», «Via del Tribunale n. 7», «Piazza della Sentenza, n. 3»: il numero civico di un
+# indirizzo, anche se il nome della via contiene «rep», «tribunale», «sentenza». Prima restava fermo come numero di
+# un atto, e con lui restava vero l'intero indirizzo.
+RE_CIVICO_DOPO_VIA = re.compile(
+    r"(?<![\w.])(?i:via|viale|v\.le|piazza|p\.zza|p\.za|piazzale|piazzetta|corso|c\.so|largo|vicolo|vico|contrada|"
+    r"c\.da|localit[aà]|loc\.|traversa|salita|lungomare|strada)[ \t]+(?:[a-zà-ù'’.]{1,6}[ \t]+){0,2}"  # «della», «S.»
+    rf"[{_UP}0-9][\w'’.]*(?:[ \t]+[\w'’.]+){{0,4}}[ \t]*,?[ \t]*(?:(?i:n\.|n°|nr\.?|civ\.?)[ \t]*)?$")  # non «in via definitiva»
+
+
 def numeri_atti(testo: str) -> list[tuple[int, int]]:
     """Intervalli dei numeri di atti pubblici e di ruolo (solo con atti_pubblici): restano identici."""
     out = []
+
+    def civico(m) -> bool:  # «Via Sentenza n. 2», «Viale della Repubblica, n. 7/B»: il civico di una via
+        return bool(RE_CIVICO_DOPO_VIA.search(testo[max(0, m.start("n") - 80):m.start("n")]))
     for m in RE_NUMERO_ATTO.finditer(testo):
-        if re.search(r"\d", m.group("mezzo")) or "\n" in m.group("mezzo"):
+        if re.search(r"\d", m.group("mezzo")) or "\n" in m.group("mezzo") or civico(m):
             continue
         out.append((m.start("n"), m.end("n")))
     for m in RE_N_DOPO_ATTO.finditer(testo):
-        if RE_ATTO_VICINO.search(testo[max(0, m.start() - 80):m.start()]):
+        if RE_ATTO_VICINO.search(testo[max(0, m.start() - 80):m.start()]) and not civico(m):
             out.append((m.start("n"), m.end("n")))
     return out
 

@@ -268,6 +268,13 @@ def _tabelle(testo: str, righe: list, nascite: list):
             if sep not in r or not r.strip():
                 break
             celle = _celle(r, sep)
+            unite = 0  # riga del Markdown spezzata dalla scansione: senza la «|» finale continua nella riga dopo
+            while (sep == "|" and unite < 3 and len(celle) < len(intest) - 1 and not r.rstrip().endswith("|")
+                   and i + 1 < len(linee) and linee[i + 1].strip()):
+                i += 1
+                unite += 1
+                r = r.rstrip() + " " + linee[i].rstrip("\r").lstrip()
+                celle = _celle(r, sep)
             if len(celle) < len(intest) - (1 if sep == "|" else 0):
                 break
             if tenute:

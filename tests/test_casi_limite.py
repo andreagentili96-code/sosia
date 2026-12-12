@@ -160,6 +160,8 @@ _TABELLE = [
     ("json chiavi inglesi", '{"name": "Paolo", "surname": "Ferretti", "data_nascita": "03/11/1961", "telefono": "333 1234567"}'),
     ("markdown", "| Nome | Cognome | Data di nascita | Importo |\n|---|---|---|---|\n"
                  "| Lucia | Bortolami | 03/11/1961 | € 50,00 |"),
+    ("markdown spezzato", "| Nome | Cognome | CF | Data di nascita | Importo |\n|---|---|---|---|---|\n"
+                          "| Lucia | Bortolami | BRTLCU61S43F205X\n| 03/11/1961 | € 50,00 |"),  # a capo della scansione
     ("csv", "nome;cognome;cf;data_nascita;importo\nLucia;Bortolami;BRTLCU61S43F205X;1961-11-03;50"),
     ("foglio", "[[foglio Clienti]]\nNome\tCognome\tNato il\nLucia\tBortolami\t1961-11-03 00:00:00"),
 ]

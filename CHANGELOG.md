@@ -6,6 +6,16 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
+  printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
+  such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in
+  descriptions («Fattura n. 120») are never changed, on the way out or back, even when an older map already holds the
+  same number as a code. Before, they became fake codes, phone numbers across two cells («00\t23704.45»), impossible
+  dates («2018-68-01») or placeholders swallowing whole lines. Date cells stay valid dates (moved only as the
+  configuration asks). Names in the cells are still replaced.
+- Ledger words printed in capitals or as headings («RATEI PASSIVI», «ERARIO C/IVA», «GIROCONTO», «Contropartita»,
+  «Pag.») are no longer taken for surnames, also in «fuga» mode.
+- «Foglio2!B16»: the sheet number is not a cadastral sheet.
 - Names with Eastern European letters (Latin Extended-A/B: «Ştefan Rădulescu», «Wiśniewski», «Petrović», «Yılmaz»,
   «Łęcka») were not recognised at all, also in «fuga» mode.
 - The prefilter declared clean a short text with a first name in lower case after a greeting or a relative

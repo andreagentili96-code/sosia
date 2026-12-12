@@ -26,6 +26,7 @@ from . import giuridico as GIU
 from . import inglese as EN
 from . import prefiltro as PF
 from . import riconoscitori as R
+from . import tabelle as TAB
 from .dati import norm
 from .intervalli import Intervalli
 from .termini import calcola as calcola_termine
@@ -117,6 +118,18 @@ ISTRUZIONI_MARCATORI = (
 RE_MARCATORE = re.compile(r"⟦\s*(?P<tipo>OGGI|ETA|ETÀ|GIORNI|SCADENZA|TERMINE)\s*(?::\s*(?P<arg>[^⟧]{1,70}))?⟧", re.I)
 RE_SEGNAPOSTO = re.compile(r"⟦S\d+⟧")
 RE_ANNOTAZIONE_ETA = re.compile(r" ?\[(?:età \d{1,3} ann[oi]|age \d{1,3})\]")
+
+
+# tipi di dato che in un testo tabellare non attraversano mai un TAB o un a capo (sarebbero due celle o due righe)
+_TIPI_CELLA = frozenset(("TELEFONO", "CODICE", "PRATICA", "NUMERO", "CATASTO", "DOCUMENTO", "CARTA", "TARGA"))
+
+
+def _tocca(s, intervalli: list) -> bool:
+    """Lo span `s` si sovrappone a uno degli intervalli (ordinati e disgiunti): basta guardare l'ultimo che comincia
+    prima della fine dello span."""
+    from bisect import bisect_left
+    k = bisect_left(intervalli, (s.fine,))
+    return k > 0 and intervalli[k - 1][1] > s.inizio
 
 
 def _fuori_dai_fermi(persone: list, fermi: list) -> list:
@@ -801,6 +814,7 @@ class Sessione:
         self._deboli: dict = {}            # vedi _debole (solo in memoria)
         self.cause_nostre: set = set()     # numeri delle nostre cause («812/2023»): una citazione che li contiene non si congela
         self._zone_giu = (None, [])        # ultimo testo e sue zone giuridiche (solo in memoria)
+        self._celle = (None, [], [])       # ultimo testo e sue celle numeriche e di data (testi tabellari, solo in memoria)
         self.zone_viste: set = set()       # impronte delle citazioni e leggi lette negli originali (non il testo)
         self._minuscole_doc = None         # parole minuscole del documento in corso (solo in memoria)
         self._esauriti: set = set()        # elenchi di finti già trovati pieni (solo in memoria): si va subito alla riserva
@@ -1515,6 +1529,8 @@ class Sessione:
                           "le sue occorrenze andranno verificate dopo il ripristino")
         modo = getattr(self, "_modo", cfg.modalita)
         schemi = R.trova_schemi(testo, modo, sanitari=cfg.sanitari != "lascia")
+        if TAB.tabellare(testo):  # testo tabellare: un numero non attraversa due celle («00\t23704.45» non è un telefono)
+            schemi = [s for s in schemi if not (s.tipo in _TIPI_CELLA and ("\t" in s.testo or "\n" in s.testo))]
         if cfg.aziende:
             schemi += R.trova_aziende(testo)
         if not cfg.citta:
@@ -1540,7 +1556,8 @@ class Sessione:
         if fermi:  # denominazioni intoccabili: nessun dato, nessuna persona e nessun valore noto le tocca
             schemi = [x for x in schemi if not any(a < x.fine and x.inizio < b for a, b in fermi)]
             persone = _fuori_dai_fermi(persone, fermi)
-            schemi += [R.Span(a, b, "FERMO", testo[a:b]) for a, b in fermi]
+            celle_data = set(self._celle_di(testo)[1])  # le celle di data restano date: si spostano se la configurazione lo chiede
+            schemi += [R.Span(a, b, "FERMO", testo[a:b]) for a, b in fermi if (a, b) not in celle_data]
         if self.ner is not None and usa_ner and ignote is not None:
             # modalità «auto»: il modello solo sulle frasi con parole sconosciute che le regole non hanno già coperto
             coperti = [(x.inizio, x.fine) for x in schemi] + [(x.inizio, x.fine) for x in persone]
@@ -2126,7 +2143,15 @@ class Sessione:
         # di serie: abbreviazioni, riferimenti di legge e citazioni di giurisprudenza (dati pubblici, mai finti)
         if self._zone_giu[0] != testo:
             self._zone_giu = (testo, GIU.zone(testo, self.cause_nostre))
-        return out + self._zone_giu[1]
+        ferme, date = self._celle_di(testo)
+        return out + self._zone_giu[1] + ferme + date
+
+    def _celle_di(self, testo: str) -> tuple[list, list]:
+        """Celle numeriche, riferimenti di cella e numeri di documento (da non toccare) e celle di sola data di un testo
+        tabellare, e riferimenti di cella anche fuori dalle tabelle (vedi tabelle.py)."""
+        if self._celle[0] != testo:
+            self._celle = (testo, *TAB.celle_ferme(testo))
+        return self._celle[1], self._celle[2]
 
     def _debole(self, k: str) -> int:
         """Quanto vale da sola un'unità già in mappa: 0 un nome come gli altri; 2 una parola della lingua o del lessico
@@ -2468,6 +2493,11 @@ class Sessione:
                      if b - a > 12 and GIU.impronta(testo[a:b]) in self.zone_viste]
             if ferme:
                 spans = [s for s in spans if s.tipo == "CALCOLO" or not any(a <= s.inizio and s.fine <= b for a, b in ferme)]
+        if TAB.tabellare(testo):  # celle numeriche e riferimenti di cella: all'andata non si toccano, al ritorno neanche
+            ferme, date_c = TAB.celle_ferme_ritorno(testo)
+            if ferme or date_c:
+                spans = [s for s in spans if s.tipo == "CALCOLO" or not (
+                    _tocca(s, ferme) or (s.tipo != "DATA" and _tocca(s, date_c)))]
         finali = R.arbitra(spans)
         out, cur, sostituzioni, conteggi = [], 0, [], {}
         for s in finali:

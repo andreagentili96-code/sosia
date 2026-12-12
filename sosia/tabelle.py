@@ -140,6 +140,39 @@ def celle_ferme(testo: str) -> tuple[list, list]:
     return unite, date
 
 
+_INTESTAZIONE_NASCITA = re.compile(r"(?i)(?:data[ ]+(?:di[ ]+)?nascita|nat[oa](?:/a)?[ ]+il|nascita|d\.[ ]?n\.|dob|"
+                                   r"date[ ]+of[ ]+birth|birth[ ]?date|data[ ]+nasc\.?)")
+
+
+def celle_nascita(testo: str) -> set:
+    """Inizi delle celle di sola data nelle colonne intitolate «Data di nascita» («Nato il», «DOB»…) di una tabella a
+    TAB: sono date di nascita anche senza «nato il» accanto. L'intestazione vale per le righe che la seguono, finché la
+    tabella non si interrompe (riga vuota, riga senza TAB, «[[foglio …]]»)."""
+    out: set = set()
+    if "\t" not in testo or not _INTESTAZIONE_NASCITA.search(testo):
+        return out
+    colonne, fine = (), -2
+    for m in _RIGA_TAB.finditer(testo):
+        a0, r = m.start(), m.group(0)
+        if a0 != fine + 1:
+            colonne = ()
+        fine = m.end()
+        celle, pos = [], 0  # anche le celle vuote: contano per la colonna
+        for s in r.split("\t"):
+            celle.append((pos, s))
+            pos += len(s) + 1
+        nascita = tuple(i for i, (_, s) in enumerate(celle) if _INTESTAZIONE_NASCITA.fullmatch(s.strip()))
+        if nascita:
+            colonne = nascita
+            continue
+        for i in colonne:
+            if i < len(celle):
+                p, s = celle[i]
+                if _DATA.fullmatch(s.strip()):
+                    out.add(a0 + p + (len(s) - len(s.lstrip())))
+    return out
+
+
 def celle_ferme_ritorno(testo: str) -> tuple[list, list]:
     """Come celle_ferme, solo per i testi tabellari (al ritorno i riferimenti fuori dalle tabelle non servono)."""
     return celle_ferme(testo) if tabellare(testo) else ([], [])

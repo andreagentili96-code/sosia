@@ -373,3 +373,12 @@ def test_preposizione_inglese_in_fondo_alla_riga_non_introduce_un_nome():
     finto = _giro(s, testo)
     assert "\nGentile " in finto, finto
     assert "gentile" not in s.unita
+
+
+def test_nome_che_e_una_parola_inglese_accanto_al_cognome_nella_chat():
+    s = _s()
+    testo = ("[26/09/20 06:18:56] Blessing Okonkwo: va bene\n"
+             "[26/09/20 06:20:10] Mario Rossi: senti Blessing Okonkwo e digli che domani nn posso\n"
+             "[26/09/20 06:21:30] Mario Rossi: il numero di Okonkwo Blessing è 345 6570704\n")
+    finto = _giro(s, testo)
+    assert "Blessing" not in finto and "Okonkwo" not in finto, finto

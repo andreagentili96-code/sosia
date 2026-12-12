@@ -2757,7 +2757,12 @@ class Sessione:
                     continue  # «di», «del» entrati in mappa da soli: mai più sostituiti; «Cass.», «Pres.» neanche
                 if re.match(r"['’](?!s(?![\w]))[a-zà-ÿ]", testo[m.end():m.end() + 3]):
                     continue  # «Com'è», «Dov'era»: una parola elisa non è il cognome noto «Com»
-                mittente = testo.startswith(":", m.end()) and _MITTENTE_CHAT.search(testo, max(0, m.start() - 30), m.start())
+                mittente = (re.match(r"(?:[ \t]+[A-ZÀ-Ý][\w'’-]+){0,2}:", testo[m.end():m.end() + 60])
+                            and _MITTENTE_CHAT.search(testo, max(0, m.start() - 30), m.start()))  # anche «Blessing Okonkwo:»
+                if not mittente and tipo == "NOME" and w[:1].isupper():  # «senti Blessing Okonkwo»: seguito dal cognome noto
+                    dopo = re.match(r"[ \t]([A-ZÀ-Ý][\w'’-]+)", testo[m.end():m.end() + 40])
+                    prima = re.search(r"([A-ZÀ-Ý][\w'’-]+)[ \t]$", testo[max(0, m.start() - 40):m.start()])  # «Okonkwo Blessing»
+                    mittente = any(x and self.unita.get(norm(x.group(1)), {}).get("ruolo") == "cognome" for x in (dopo, prima))
                 if not mittente and self._occorrenza_parola(testo, m.start(), m.end(), k, w):
                     continue  # «La Cassazione rigetta», «In Fede»: la parola; ma «[08/10/24, 13:42] Blessing: ok» è la persona
                 if R._GIORNO_MESE_BREVE.fullmatch(w) and (R._DATA_ACCANTO.match(testo, m.end())

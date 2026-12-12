@@ -155,7 +155,7 @@ def _cognome_parola(w: str, nome: str, titolo: bool) -> bool:
 
 
 def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = True, dopo_nome: bool = False,
-                 nome_prima: str | None = None, titolo: bool = False) -> list:
+                 nome_prima: str | None = None, titolo: bool = False, mittente: bool = False) -> list:
     """Parole maiuscole consecutive a partire da pos (separate da spazi semplici). `nome_prima`: il nome di battesimo
     che precede pos; `titolo`: pos segue un titolo («sig.»). Servono a leggere un cognome che è anche una parola."""
     parole = []
@@ -170,7 +170,7 @@ def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = Tru
         secondo_nome = dopo_nome and not parole and norm(w) in NOMI_BASE and norm(w) not in dati.NOMI_PAROLA  # «Paolo Maria»
         # «la sig.ra Blessing Okonkwo», «il sig. Godwin Mensah»: dopo un titolo, una parola solo inglese seguita da
         # un'altra maiuscola è il nome di battesimo (nomi africani e filippini che in inglese sono parole)
-        inglese_nome = (titolo and not parole and not w.isupper() and _solo_inglese(w)
+        inglese_nome = ((titolo or mittente) and not parole and not w.isupper() and _solo_inglese(w)
                         and re.match(rf"[ \t][{_UP}][{_LO}]", testo[m.end():m.end() + 3]))
         if _non_nome(w) and not secondo_nome and not inglese_nome and not (parole and norm(w) in COMUNI and norm(w) in COGNOMI):
             prima = parole[0][2] if titolo and len(parole) == 1 else nome_prima if not parole else None
@@ -423,7 +423,7 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
                 aggiungi([(m.start(), m.end(), w)], "cognome", 0.75)
     # Chat esportate: «[08/10/2025, 18:36] Fede: …» — chi parla è una persona.
     for m in RE_CHAT.finditer(testo):
-        parole = leggi_parole(testo, m.start("chi"), massimo=3)
+        parole = leggi_parole(testo, m.start("chi"), massimo=3, mittente=True)  # «[…] Blessing Okonkwo: …»
         if parole:
             aggiungi(parole, "chat", 0.9)
         elif _nome_minuscolo(m.group("chi").strip()):  # «[08/10/25, 18:36] marco: …»

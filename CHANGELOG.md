@@ -80,6 +80,8 @@ All notable changes to this project are documented here. Format based on
   code starting with «RSS» (no longer read as a company form «SS»), «CAB/sp0rtello» (OCR).
 - «PEC» (certified e-mail) after «a» or «41/A» became a town; a spreadsheet cell holding only an invoice number
   («102/2019», «FPR 157/19») could come back as a placeholder when the same number had been replaced elsewhere.
+- A short date alone in a table cell («15/09», «12/10») is a date again, not an invoice number: with `date=True` it
+  was left in clear. Cells with a document prefix («FT 12/10») or a number that is not a day and month («157/19») stay frozen.
 - «Bonifico a Riva Vincenzo Maria» in a ledger was read as a street («Riva …») followed by first names, so the
   person came back as a placeholder; «Corso Vittorio Emanuele» is still a street.
 - «BON. DA LUCIA BARBIERI», «BONIFICO DA MARIO ROSSI»: «DA» + first name was read as one surname («Da Lucia») and the

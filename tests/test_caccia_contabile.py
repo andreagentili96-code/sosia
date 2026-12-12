@@ -354,3 +354,15 @@ def test_la_sigla_cf_dopo_il_nome_non_entra_nel_nome():
                 "RIMBORSO FINANZIAMENTO SOCIO FERRARA ANTONIETTA CF FRRNNT45C65G834J\t13006.19\n")
     assert "ANTONIETTA" not in f and " CF " in f and "3938.34" in f
     assert "cf" not in s.unita
+
+
+def test_giorno_e_mese_da_soli_in_una_cella_sono_date_non_numeri_di_fattura():
+    s = sessione(date=True)
+    t = ("MOVIMENTI\n15/09  Bonifico a favore di SHEVCHENKO Olena        -   250,00\n"
+         "22/09  Addebito rata prestito                     -   312,00\n"
+         "Prove:\n                     12/10   19/10   26/10   2/11\n")
+    f = giro(s, t)
+    for data in ("15/09", "22/09", "12/10", "19/10", "26/10", "2/11"):
+        assert data not in f
+    f = giro(s, "Cliente\tN. fattura\tImporto\nMoretti Giuseppe\tFT 12/10\t3747.12\nROSSI ILARIA\t157/19\t3467.37\n")
+    assert "\tFT 12/10\t" in f and "\t157/19\t" in f

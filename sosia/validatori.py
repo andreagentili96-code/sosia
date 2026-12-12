@@ -36,6 +36,36 @@ def cf_valido(cf: str) -> bool:
     return controllo_cf(s[:15]) == s[15]
 
 
+_POS_LETTERA = (0, 1, 2, 3, 4, 5, 8, 11, 15)
+_OCR_LETTERA = {"0": "O", "1": "I", "5": "S", "8": "B"}
+_OCR_CIFRA = {"O": ("0",), "o": ("0",), "I": ("1",), "i": ("1",), "|": ("1",), "l": ("1", "L")}
+
+
+def cf_da_ocr(cf: str, valido: bool = True) -> str | None:
+    """Codice fiscale letto da una scansione («BLLMRC7OA01H7O3I», «BLLMRC70A0lH703I»): la forma pulita, in maiuscolo,
+    con le cifre e le lettere scambiate dall'OCR rimesse a posto (O e 0, I e 1, l e 1). `valido`: solo se la forma
+    pulita ha la cifra di controllo giusta. None se non diventa un codice fiscale."""
+    s = re.sub(r"[\s.\-/]", "", cf)
+    if len(s) != 16 or not s.isalnum():
+        return None
+    scelte = []
+    for i, c in enumerate(s):
+        if i in _POS_LETTERA:
+            scelte.append((_OCR_LETTERA.get(c, c).upper(),))
+        else:
+            scelte.append(_OCR_CIFRA.get(c, (c.upper(),)))
+    forme = [""]
+    for alt in scelte:
+        forme = [f + a for f in forme for a in alt]
+        if len(forme) > 16:
+            return None
+    buone = [f for f in forme if RE_CF.fullmatch(f)]
+    giuste = [f for f in buone if cf_valido(f)]
+    if giuste:
+        return giuste[0]
+    return None if valido or not buone else buone[0]
+
+
 def decodifica_cf(cf: str, oggi: _dt.date | None = None) -> dict | None:
     """Data di nascita, sesso e codice del comune ricavati dal codice fiscale (se la forma è corretta)."""
     s = re.sub(r"\s", "", cf).upper()

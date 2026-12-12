@@ -196,6 +196,7 @@ sosia restore answer.md --session case-42                      # real data back
 sosia pseudonymize report.pdf --leak-proof                     # "leak-proof" mode: replace when in doubt
 sosia pseudonymize deed.docx --dates birth                     # real dates kept, only birth dates shifted
 sosia sessions --purge                                         # delete expired maps
+sosia verify --session case-42 output/                         # leak check: counts only, map opened read-only
 ```
 
 ### Optional local NER (GLiNER)

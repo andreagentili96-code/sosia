@@ -247,8 +247,27 @@ All notable changes to this project are documented here. Format based on
   upper case and before "S.R.L.".
 - E-mail addresses damaged by scanning or line breaks are replaced: spaces or a line break around "@", a local part
   split by a hyphen at the end of a line, "(at)", a comma for a dot, a space next to the dot of the domain.
+- Tax codes written with dots («C.F. P.G.L.R.H.L.8.4.D…», «cod. fisc. F.R.R.G.N.R.8.9…») stayed real when a piece of
+  them looked like a law reference («L.8») or a docket label («N.R. 8»), or when the text had nothing else in it; a
+  law reference or a deed number is never inside a tax code or an IBAN.
+- VAT numbers written in groups after a label («P.IVA 128 153 304 64», «Partita I.V.A. n. 128.153.304.64») stayed
+  real; now they get a valid fake with the same grouping, and the restore gives back the original spelling.
+- With `atti_pubblici=True`, a house number after a street whose name contains «Repubblica», «Tribunale»,
+  «Sentenza»… («Viale della Repubblica, n. 7/B») was taken for a deed number, and the whole address stayed real.
+- Short Latin and legal words («pro forma», «PRO-FORMA», «ad abundantiam», «ex», «sub», «ut», «cum», «vs») never
+  become a city: once «Pro» had entered a map as a city (from «Pro, 12/03/2021», «PRO FORMA, 12/03/2021», «Pro (SA)»,
+  «residente in Pro forma»), every later «Pro forma» turned into a town name. Maps that already hold such an entry keep
+  it for the restore, but no longer apply it to new texts. As names, these words count only next to a title or a first
+  name («dott.ssa Elvira Pro»).
+- A fake city is never a town already seen as real in the same session.
 
 ### Added
+- `Sessione.verifica_uscita(testo)` and `sosia verifica --sessione NAME FILES_OR_FOLDERS…`: a leak check on texts that
+  already went through Sosia. Every IBAN, tax code, VAT number, e-mail, phone number and postal address is counted as
+  fake (from the map), REAL LEFT (a real value of the map: a leak) or unknown (never seen by Sosia, or public); real
+  values are also searched with spaces, dots and line breaks removed. Only counts are printed; `--valori` prints the
+  values, for invented test texts only. The session is read without locking or saving (`Cassaforte.leggi_sola`), and
+  the command exits with code 1 when a file holds a real value.
 - `aziende="persone"`: replaces only the company names that name a person (partnerships with a partner's name,
   names made only of first names and surnames); limited companies stay real.
 - `Configurazione(schemi_intoccabili=(...))`: regular expressions of references never to be touched (about one in five

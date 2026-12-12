@@ -201,6 +201,7 @@ sosia ripristina risposta.md --sessione pratica-42            # tornano i dati v
 sosia pseudonimizza referto.pdf --fuga                        # modalità «a prova di fuga»: nel dubbio sostituisce
 sosia pseudonimizza atto.docx --date nascita                  # date vere, si spostano solo quelle di nascita
 sosia sessioni --pulisci                                      # cancella le mappe scadute
+sosia verifica --sessione pratica-42 usciti/                  # controllo delle fughe: solo conteggi, mappa in sola lettura
 ```
 
 ### NER locale facoltativo (GLiNER)

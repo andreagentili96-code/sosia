@@ -610,6 +610,32 @@ class _Indice:
 _TIPI_NOTI = frozenset(("CITTA", "VIA", "AZIENDA", "PRATICA", "DOCUMENTO", "CODICE", "EMAIL", "NUMERO", "TARGA", "SANITARIO", "CAP") + TIPI_EN)
 _TIPI_FINTI = frozenset(("CITTA", "VIA", "AZIENDA", "EMAIL", "DOMINIO", "PRATICA", "SANITARIO", "NUMERO", "IP", "CAP", "DOCUMENTO", "CODICE", "TARGA") + TIPI_EN)
 _TIPI_CORTI = frozenset(TIPI_EN + ("CODICE",))
+_TIPI_VERIFICA = ("IBAN", "CF", "PIVA", "EMAIL", "TELEFONO", "INDIRIZZO")   # verifica_uscita
+_CLASSI_VERIFICA = ("finto", "vero_rimasto", "sconosciuto")
+_TIPI_NUMERICI = ("TELEFONO", "PIVA", "CODICE", "NUMERO", "PRATICA", "DOCUMENTO", "CARTA", "IBAN", "CF")
+
+
+def _telefono_in(gruppo: str, c: str) -> bool:
+    """Il numero `c` (cifre, senza prefisso internazionale) è un numero intero dentro `gruppo` (cifre con spazi, punti,
+    barre, trattini): comincia all'inizio di un gruppo di cifre (o subito dopo +39/0039) e finisce alla fine di un
+    gruppo. Non basta che le cifre compaiano in fila: «12/2021 1234567» non contiene il telefono «2021123456»."""
+    cifre, inizi, fini = [], set(), set()
+    for m in re.finditer(r"\d+", gruppo):
+        n = len(cifre)
+        inizi.add(n)
+        if m.group(0).startswith("39") and (n == 0 and gruppo.lstrip().startswith("+")):
+            inizi.add(n + 2)
+        if n == 0 and m.group(0).startswith("0039"):
+            inizi.add(n + 4)
+        cifre.extend(m.group(0))
+        fini.add(len(cifre))
+    s = "".join(cifre)
+    i = s.find(c)
+    while i >= 0:
+        if i in inizi and i + len(c) in fini:
+            return True
+        i = s.find(c, i + 1)
+    return False
 _TIPI_A_CARATTERI = frozenset(("DOCUMENTO", "CODICE", "TARGA") + TIPI_EN)
 _TIPI_NOME = ("CITTA", "VIA", "AZIENDA", "SANITARIO")   # finti fatti di parole: mai uguali a un nome o a un luogo vero
 # finti che possono prendere una cifra in più quando le forme della stessa lunghezza sono finite
@@ -668,6 +694,7 @@ class _Indici:
         self.fughe: list = []          # (tipo, forma da cercare, classe) nell'ordine di `valori`
         self.usati: set = set()        # forme finte già prese (vedi _usati_finti)
         self.citta_finte: set = set()
+        self.citta_vere: set = set()    # comuni italiani entrati in mappa come città vere (nomi come in dati.COMUNI)
         self.n_tipi_finti = 0
         self.finti_per_tipo: dict = {}  # tipo -> forme canoniche finte (per i dati «simili ma non identici»)
         self.vicini: dict = {}          # tipo -> (quanti finti indicizzati, {forma con al più 2 lettere tolte -> [finti]})
@@ -782,6 +809,8 @@ class _Indici:
                         self.fughe.append((tipo, c, 2))
                 elif tipo == "CITTA":
                     self.citta_finte.add(v["f"])
+                    if c in R.COMUNI:  # un comune vero già visto non diventa il finto di un altro
+                        self.citta_vere.add(R.COMUNI[c][0])
                     self._alias_simile(v["f"])
                 elif tipo == "AZIENDA":
                     self._alias_simile(v["f"])
@@ -1426,7 +1455,8 @@ class Sessione:
 
         def crea():  # gli insiemi da evitare si calcolano una volta sola per città (non a ogni tentativo)
             if "v" not in cache:
-                cache["v"] = {nome} | self._indici().citta_finte
+                ind = self._indici()
+                cache["v"] = {nome} | ind.citta_finte | ind.citta_vere
             vietate = cache["v"]
             if estera:
                 if "en" not in cache:
@@ -1779,6 +1809,12 @@ class Sessione:
             self._toccata()
         fermi = self._fermi(testo)
         fermi += self._piva_ferme(testo, schemi, aziende_testo)
+        # Un riferimento di legge o un numero di atto non sta mai DENTRO un codice fiscale o un IBAN: «C.F.
+        # P.G.L.R.H.L.8.4…» non contiene la «L. 8», «F.R.R.G.N.R.8.9…» non contiene il ruolo «N.R. 8». Prima la zona
+        # ferma vinceva e il codice fiscale vero restava in chiaro.
+        codici = [(x.inizio, x.fine) for x in schemi if x.tipo in ("CF", "IBAN") and x.confidenza >= 0.95]
+        if codici and fermi:
+            fermi = [(a, b) for a, b in fermi if not any(x <= a and b <= y and b - a < y - x for x, y in codici)]
         atti = self._zone_atti(testo)  # enti e numeri degli atti (atti_pubblici): anche brevi («ASL SA/1», «812/2023»)
         brevi = set(atti)
         for a, b in self._zone_giu[1] + atti:  # citazioni e leggi lasciate vere: al ritorno restano come sono
@@ -1879,6 +1915,9 @@ class Sessione:
             persone = _fuori_dai_fermi(persone, fermi)  # anche quelle del modello
         if protette:
             persone = _fuori_dai_fermi(persone, protette)
+        # «Pro forma», «PRO-FORMA», «Ad abundantiam»: mai una città (né dalle regole né dal modello)
+        schemi = [s for s in schemi if not (s.tipo in ("CITTA", "CAP_CITTA") and GIU.locuzione_latina(
+            s.meta.get("citta") or re.sub(r"\s*\([A-Z]{2}\)\s*$", "", s.testo)))]
         prelim = schemi + span_date + [R.Span(p.inizio, p.fine, "PERSONA", testo[p.inizio:p.fine], p.confidenza,
                                               {"cand": p}) for p in persone]
         scelti = R.arbitra(prelim)
@@ -2255,8 +2294,9 @@ class Sessione:
             return G.stampo(v, self._finto_cf(v))
         if t == "PIVA":
             f = self._valore("PIVA", v, lambda: G.finto_piva(rng))["f"]
-            pref = re.match(r"IT\s?", v)
-            return (pref.group(0) if pref else "") + f
+            pref = re.match(r"IT\s?", v, re.I)
+            p = pref.group(0) if pref else ""
+            return p + G.stampo(v[len(p):], f)  # «128 153 304 64» → «741 852 963 01»: stessi gruppi
         if t == "IBAN":
             return G.stampo(v, self._valore("IBAN", v, lambda: G.finto_iban(rng, v, self.config.iban_banca))["f"])
         if t == "CARTA":
@@ -2685,6 +2725,8 @@ class Sessione:
                 nuovo = self._forma_finta(self.unita[k], w, self.unita[k]["f"], True)
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": nuovo}))
             elif tipo == "CITTA":
+                if GIU.locuzione_latina(k.split("|", 1)[1]):
+                    continue  # «Pro» entrato in una mappa come città (prima di questa regola): «Pro forma» resta
                 out.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": self._forma_finta(self.valori[k], w, self.valori[k]["f"], False)}))
             elif tipo == "SANITARIO" and self.config.sanitari != "sostituisci":
                 continue
@@ -2774,6 +2816,102 @@ class Sessione:
                     break
         return fughe
 
+    def verifica_uscita(self, testo: str, valori: bool = False) -> dict:
+        """Controllo a posteriori di un testo GIÀ pseudonimizzato, senza l'originale: ogni IBAN, codice fiscale, partita
+        IVA, email, telefono e indirizzo (via con civico, CAP con città) del testo, nelle grafie che i riconoscitori
+        conoscono, è «finto» (un finto della mappa), «vero_rimasto» (un valore vero della mappa: una fuga) o
+        «sconosciuto» (né l'uno né l'altro: un dato mai visto da Sosia o un dato pubblico). I valori veri della mappa si
+        cercano anche «appiattiti» (spazi, punti, trattini e a capo tolti: un IBAN spezzato su due righe), anche dove i
+        riconoscitori non li vedono. La sessione non cambia.
+
+        Restituisce {tipo: {classe: numero}}; con `valori=True` {tipo: {classe: [testi trovati]}}: solo per testi
+        inventati (prove), perché i valori veri finirebbero a schermo o in un registro."""
+        uscita = {t: {c: [] for c in _CLASSI_VERIFICA} for t in _TIPI_VERIFICA}
+        trovati = [s for s in R.trova_schemi(testo) if s.tipo in _TIPI_VERIFICA or s.tipo == "CAP_CITTA"]
+        if any(s.tipo == "TELEFONO" and s.confidenza < 0.95 for s in trovati):  # «05/06/1970» è una data, come per Sosia
+            date = trova_date(testo, self.oggi_reale.year, True, self.convenzione, oggi=self.oggi_reale)
+            trovati = [s for s in trovati if not (s.tipo == "TELEFONO" and s.confidenza < 0.95
+                                                  and any(d.inizio < s.fine and s.inizio < d.fine for d in date))]
+        scelti = R.arbitra(trovati)
+        veri_da_schemi: dict = {}
+        for s in scelti:
+            tipo = "INDIRIZZO" if s.tipo == "CAP_CITTA" else s.tipo
+            chiavi = self._chiavi_verifica(s)
+            vera = next((k for k in chiavi if k in self.valori), None)
+            # Un testo che è insieme un vero e un finto della mappa (il finto di Afragola è «Avellino», e Avellino è
+            # anche la città vera di un altro documento) è con ogni probabilità il finto: Sosia sostituisce sempre il
+            # vero con il suo finto, mai con sé stesso.
+            if vera is not None and not any(k in self.valori_finti for k in chiavi):
+                classe = "vero_rimasto"
+                veri_da_schemi[vera] = veri_da_schemi.get(vera, 0) + 1
+            elif vera is not None or any(k in self.valori_finti for k in chiavi):
+                classe = "finto"
+            else:
+                classe = "sconosciuto"
+            uscita[tipo][classe].append(s.testo)
+        # i valori veri della mappa anche dove i riconoscitori non arrivano (spezzati su due righe, puntati, attaccati)
+        ind = self._indici()
+        piatto = cifre = senza_spazi = gruppi = None
+        testo = re.sub(r"\[\[pagina \d+\]\]", "", testo)  # «IT60 X054\n[[pagina 2]]\n2811…» è un IBAN solo
+        for tipo, c, _ in ind.fughe:
+            if tipo not in _TIPI_VERIFICA:
+                continue
+            k = f"{tipo}|{c}"
+            if k in self.valori_finti:
+                continue  # è anche un finto (vedi sopra)
+            if tipo == "EMAIL":
+                if senza_spazi is None:
+                    senza_spazi = re.sub(r"\s", "", testo).lower()
+                if c not in senza_spazi:
+                    continue
+                pat = r"\s*".join(re.escape(x) for x in c)
+                trovati = re.findall(rf"(?<![\w.+-]){pat}(?![\w-])", testo, re.I)
+            elif tipo == "TELEFONO":
+                if cifre is None:
+                    cifre = re.sub(r"\D", "", testo)
+                if c not in cifre:
+                    continue
+                if gruppi is None:  # numeri fatti di gruppi di cifre («081 / 123 45 67», «+39 333.123.4567»)
+                    gruppi = re.findall(r"\+?\d(?:[\d \t.\-/()]|\n(?=\d))*\d", testo)
+                trovati = [g for g in gruppi if _telefono_in(g, c)]
+            else:
+                if piatto is None:
+                    piatto = re.sub(r"[\s\-.]", "", testo).upper()
+                trovati = [c] * piatto.count(c)
+            extra = len(trovati) - veri_da_schemi.get(k, 0)
+            if extra > 0:
+                uscita[tipo]["vero_rimasto"].extend(trovati[:extra])
+        if valori:
+            return uscita
+        return {t: {c: len(v) for c, v in d.items()} for t, d in uscita.items()}
+
+    @staticmethod
+    def _chiavi_verifica(s: R.Span) -> list:
+        """Chiavi della mappa sotto cui può stare il testo di un dato trovato da verifica_uscita."""
+        if s.tipo == "INDIRIZZO":
+            return [f"VIA|{canon('VIA', s.meta['via'])}"]
+        if s.tipo == "CAP_CITTA":
+            return [f"CITTA|{canon('CITTA', s.meta['citta'])}"]
+        if s.tipo == "EMAIL":  # «nome.cognome @pec.it», «nome.cognome@\npec.it», «nome(at)dominio.it»
+            v = re.sub(r"[ \t]?[(\[][ \t]?at[ \t]?[)\]][ \t]?", "@", re.sub(r"-\n", "", s.testo))
+            v = re.sub(r"\s+", "", v).replace(",", ".")
+            return [f"EMAIL|{canon('EMAIL', v)}"]
+        c = canon(s.tipo, s.testo)
+        chiavi = [f"{s.tipo}|{c}"]
+        if s.tipo == "CF":  # «BLLMRC7OA01H7O3I»: anche la lettura pulita
+            pulito = V.cf_da_ocr(c, valido=False)
+            if pulito and pulito != c:
+                chiavi.append(f"CF|{pulito}")
+        # lo stesso numero può essere entrato in mappa con un altro tipo («082 - 58967340» preso per un codice, una
+        # partita IVA letta come telefono): si guarda anche lì, solo per i numeri lunghi
+        if len(re.sub(r"\D", "", s.testo)) >= 8:
+            for t in _TIPI_NUMERICI:
+                if t != s.tipo:
+                    k = f"{t}|{canon(t, s.testo)}"
+                    if k not in chiavi and len(k) > len(t) + 6:
+                        chiavi.append(k)
+        return chiavi
+
     # ------------------------------------------------------------------ ripristino
     def _schema_finti(self, testo: str, ind: _Indici):
         """Schema degli alias e dei valori finti, compilato con le sole voci che possono comparire in `testo`."""
@@ -2821,7 +2959,8 @@ class Sessione:
                     cifre = re.sub(r"\D", "", s.testo)
                     nuovo = G.stampo(s.testo, cifre[: len(cifre) - len(naz_r)] + naz_r)
                 elif s.tipo == "PIVA":
-                    nuovo = (re.match(r"IT\s?", s.testo).group(0) if s.testo.upper().startswith("IT") else "") + canon("PIVA", reale)
+                    p = re.match(r"IT\s?", s.testo, re.I).group(0) if s.testo.upper().startswith("IT") else ""
+                    nuovo = p + G.stampo(s.testo[len(p):], canon("PIVA", reale))
                 else:
                     nuovo = G.stampo(s.testo, canon(s.tipo, reale)) if s.tipo != "PRATICA" else reale
                     esatto = re.sub(r"[\s\-./]", "", reale)

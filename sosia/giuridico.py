@@ -30,7 +30,24 @@ PAROLE_FUNZIONE = frozenset(
 # nome solo con un titolo o un nome di battesimo accanto («dott. Est», «Elvira Pro»).
 ABBREVIAZIONI = frozenset(
     "cass civ pen lav sez sezz trib app cost cons pres est rel cron rep ill ecc gent egr spett cfr art artt co lett "
-    "cod proc disp att ord sent decr giur mass rv cit segg ss un st conf contra pro ex reg circ racc ud dep sigg".split())
+    "cod proc disp att ord sent decr giur mass rv cit segg ss un st conf contra pro ex reg circ racc ud dep sigg "
+    "ad ut sub cum vs et ab post ante supra infra iure bis ter quater sine inter ultra citra idem ibidem".split())
+# Parole latine e giuridiche corte («pro forma», «ad abundantiam», «ex art.», «ut supra», «sub doc.», «Rossi vs
+# Bianchi»): da sole, o seguite solo da altre parole di una locuzione latina, non sono MAI una città. Entrate in una
+# mappa come città (da «Pro, 12/03/2021», «residente in Pro forma», «Pro (SA)»), ogni «Pro forma» dei documenti
+# successivi diventava il nome di un comune.
+PAROLE_LATINE = frozenset(
+    "pro ad ex de ut sub cum vs per et ab post ante supra infra contra iure bis ter quater sine inter ultra citra "
+    "idem ibidem".split())
+_LOCUZIONI_LATINE = PAROLE_LATINE | frozenset(
+    "forma tempore rata quota capite die diem facto hoc lite litem abundantiam colorandum relationem cuius bono domo "
+    "parte nunc tunc quem quo sic officio cautelam mortis causa se fine personam".split())
+
+
+def locuzione_latina(nome: str) -> bool:
+    """«Pro», «PRO-FORMA», «Ad abundantiam», «Ex»: un pezzo di locuzione latina, mai una città."""
+    parole = [p for p in re.split(r"[\s\-–]+", norm(nome).strip(" .,;:")) if p]
+    return bool(parole) and parole[0] in PAROLE_LATINE and all(p in _LOCUZIONI_LATINE for p in parole)
 
 # Abbreviazioni con il punto (scritte così, mai un nome). Le sigle che aprono un numero («R.G.», «Cron.») restano:
 # il numero dopo è della nostra causa e si sostituisce.

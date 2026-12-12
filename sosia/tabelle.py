@@ -1,0 +1,145 @@
+"""Testi tabellari (fogli di calcolo e mastrini passati come testo, celle separate da TAB): le celle che contengono
+solo un numero (importi, numeri di fattura e di documento, giorni, tassi, codici di conto), i riferimenti di cella
+(«B12», «C3:C40», «Foglio2!B16») e i numeri di fattura o di documento nelle descrizioni sono il contenuto del documento,
+non dati personali: non si toccano mai, né all'andata né al ritorno. Le celle che contengono solo una data restano
+date: si spostano solo se la configurazione lo chiede (date di nascita, o tutte le date), mai come codici o telefoni.
+
+Si guarda solo alle righe con almeno un TAB: un testo senza TAB costa una ricerca di un carattere."""
+from __future__ import annotations
+
+import re
+
+from . import riconoscitori as R
+
+# str() di openpyxl: «12», «1234.56», «-0.5», «1e-05»; stampe italiane: «1.234,56», «1234,56»; codici di conto
+# «60.10.005»; percentuali; ore «00:00:00». Interi fino a 6 cifre e senza zeri davanti: un numero più lungo o con lo
+# zero davanti può essere un documento d'identità («7741023»), un telefono, una partita IVA o una carta, e segue le
+# regole di sempre.
+_NUMERO = re.compile(
+    r"(?:€[ ]?)?[-+]?(?:"
+    r"(?:0|[1-9]\d{0,5})"
+    r"|(?:0|[1-9]\d*)\.\d+(?:[eE][-+]?\d+)?"
+    r"|\d(?:\.\d+)?[eE][-+]?\d+"
+    r"|\d{1,3}(?:\.\d{3})+(?:,\d+)?"
+    r"|\d+,\d+"
+    r"|\d{1,4}(?:\.\d{1,6}){1,3}"
+    r"|\d{1,2}:\d{2}(?::\d{2})?"
+    r")(?:[ ]?%|[ ]?€)?")
+_DATA = re.compile(r"\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)?|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}")
+# riferimenti di cella: intervalli, con il nome del foglio o con «$»; da soli fino a due lettere e quattro cifre («B12»)
+_RIF = re.compile(
+    r"(?<![\w$!:.])(?:(?:'[^'\n\t]{1,31}'|[A-Za-z_][\w.]{0,30})!)?(?P<c>"
+    r"\$?[A-Z]{1,3}\$?[1-9]\d{0,6}:\$?[A-Z]{1,3}\$?[1-9]\d{0,6}"
+    r"|(?<=!)\$?[A-Z]{1,3}\$?[1-9]\d{0,6}"
+    r"|\$[A-Z]{1,3}\$?[1-9]\d{0,6}|[A-Z]{1,3}\$[1-9]\d{0,6}"
+    r"|[A-Z]{1,2}[1-9]\d{0,3})(?![\w(])")
+# riferimenti che non possono essere altro, anche fuori dalle tabelle: intervalli («C3:C40») e celle di un foglio
+# nominato («Foglio2!B16», «'Estratto conto'!C3»). Si protegge solo la cella (gruppo «c»): il nome del foglio segue le
+# regole di sempre (un foglio può chiamarsi come una persona).
+_RIF_FORTE = re.compile(
+    r"(?<![\w$!:.])(?:(?:'[^'\n\t]{1,31}'|[A-Za-z_][\w.]{0,30})!(?P<c>\$?[A-Z]{1,3}\$?[1-9]\d{0,6}"
+    r"(?::\$?[A-Z]{1,3}\$?[1-9]\d{0,6})?)|(?P<r>\$?[A-Z]{1,3}\$?[1-9]\d{0,6}:\$?[A-Z]{1,3}\$?[1-9]\d{0,6}))(?![\w(])")
+_INDIZIO_RIF = re.compile(r"[:!](?<=\d:|\w!|'!)\$?[A-Z]")  # comincia da un carattere fisso: veloce
+# numero di fattura o di documento in una descrizione: «Fattura n. 120 del 11/03/2021», «Nota di credito n. 45»
+_DOC = re.compile(
+    r"(?i)(?<![\w])(?:fattur[ae]|fatt\.|ft\.|nota\s+(?:di\s+)?credito|nota\s+(?:di\s+)?debito|n\.\s?c\.|documento|"
+    r"doc\.|registrazione|reg\.|bolletta|ricevuta|scontrino|mandato|reversale|movimento|mov\.|partita|rata)"
+    r"[ \t]*(?:n(?:\.|°|r\.?|um\.?|umero)?[ \t]*)?(?P<v>[1-9]\d{0,7}(?:/\d{2,4})?)(?![\w/]|[.,]\d)")
+_CODICE_CONTO = re.compile(r"\d{1,4}(?:\.\d{1,6}){1,3}(?=[ ]+[^\W\d])")
+# righe di tabella: con un TAB (fogli di calcolo), o con almeno due spazi larghi fra colonne (stampe e PDF di gestionali)
+_RIGA_TAB = re.compile(r"[^\n]*\t[^\n]*")
+_LARGHI = re.compile(r"(?<=\S)[ ]{3,}(?=\S)")
+_CELLA_TAB = re.compile(r"[^\t]+")
+_CELLA_SPAZI = re.compile(r"\S+(?:[ ]\S+)*")
+
+
+def tabellare(testo: str) -> bool:
+    """Il testo può contenere righe di tabella (controllo di un carattere: costa quasi nulla)."""
+    return "\t" in testo or "   " in testo
+
+
+def _telefono(cella: str) -> bool:
+    """«333.1234567», «081.123.4567»: un telefono scritto come un numero segue le regole di sempre. Con una o due cifre
+    dopo la virgola o il punto finale è un importo («3132558.74»)."""
+    if _TEL_3_3_4.fullmatch(cella):
+        return True
+    return bool(R.RE_TEL_NAZ.fullmatch(cella) or R.RE_TEL_INT.fullmatch(cella)) and not re.search(r"[.,]\d{1,2}$", cella)
+
+
+# «617.555.0134», «(617) 555-0134», «+1 617 555 0134»: forma dei telefoni nordamericani, mai un codice di conto
+_TEL_3_3_4 = re.compile(r"(?:\+?1[ .\-]?)?\(?\d{3}\)?[ .\-]\d{3}[ .\-]\d{4}")
+
+
+# numeri letti dall'OCR con lettere al posto delle cifre («2O21», «1.548,9O», «15/O1/2O22»)
+_OCR = re.compile(r"(?<![\w])(?=[\dOolI.,/:\-]*\d)(?=[\dOolI.,/:\-]*[OolI])[\dOolI][\dOolI.,/:\-]*(?<![.,/:\-])(?![\w])")
+_CIFRE_OCR = str.maketrans("OolI", "0011")
+
+
+def _numero(s: str) -> bool:
+    """Cella (o pezzo di cella) che è solo un numero o una data, anche con gli errori tipici dell'OCR."""
+    n = s.translate(_CIFRE_OCR) if s.isascii() and not s.isdigit() else s
+    if n != s and (_DATA.fullmatch(n) or n.isdigit() and len(n) == 4):
+        return True  # «15/O1/2O22», «2O21»: una data o un anno sporcati dall'OCR
+    return bool(_NUMERO.fullmatch(n)) and not _telefono(n)
+
+
+def _righe(testo: str) -> list:
+    """(inizio, testo) delle righe di tabella: quelle con un TAB, e quelle con almeno due spazi larghi. Si parte dai TAB
+    e dagli spazi larghi (ricerche in C), così la prosa con qualche spazio largo isolato costa quasi nulla."""
+    inizi = {}
+    if "\t" in testo:
+        for m in _RIGA_TAB.finditer(testo):
+            inizi[m.start()] = m.group(0)
+    if "   " in testo:
+        contati: dict = {}
+        for m in _LARGHI.finditer(testo):
+            a = testo.rfind("\n", 0, m.start()) + 1
+            contati[a] = contati.get(a, 0) + 1
+        for a, n in contati.items():
+            if n >= 2 and a not in inizi:
+                b = testo.find("\n", a)
+                inizi[a] = testo[a:b if b >= 0 else len(testo)]
+    return sorted(inizi.items())
+
+
+def celle_ferme(testo: str) -> tuple[list, list]:
+    """(intervalli da non toccare mai, intervalli delle celle che contengono solo una data). Celle: i pezzi fra due TAB;
+    nelle righe senza TAB, i pezzi fra due o più spazi, se la riga ha almeno due spazi larghi (tre o più spazi)."""
+    ferme, date = [], []
+    if _INDIZIO_RIF.search(testo):  # la ricerca completa solo se c'è almeno un «C3:C» o un «!B»
+        ferme = [m.span("c") if m.group("c") else m.span("r") for m in _RIF_FORTE.finditer(testo)]
+    if not tabellare(testo):
+        return ferme, date
+    for a0, r in _righe(testo):
+        for c in (_CELLA_TAB if "\t" in r else _CELLA_SPAZI).finditer(r):
+            s = c.group(0)
+            if not s.strip():
+                continue
+            a = a0 + c.start() + (len(s) - len(s.lstrip()))
+            s = s.strip()
+            if not any(ch.isdigit() for ch in s):
+                continue
+            if _DATA.fullmatch(s):
+                date.append((a, a + len(s)))
+            elif _numero(s):
+                ferme.append((a, a + len(s)))
+            else:
+                ferme += [(a + m.start("c"), a + m.end("c")) for m in _RIF.finditer(s)]  # la sola cella
+                ferme += [(a + m.start("v"), a + m.end("v")) for m in _DOC.finditer(s)]
+                ferme += [(a + m.start(), a + m.end()) for m in _OCR.finditer(s) if _numero(m.group(0))]
+                m = _CODICE_CONTO.match(s)  # «20.05.001 Fornitori Italia»: il codice del conto davanti alla voce
+                if m:
+                    ferme.append((a, a + m.end()))
+    ferme.sort()
+    unite = []  # ordinati e disgiunti (serve alla ricerca per bisezione)
+    for a, b in ferme:
+        if unite and a < unite[-1][1]:
+            unite[-1] = (unite[-1][0], max(b, unite[-1][1]))
+        else:
+            unite.append((a, b))
+    return unite, date
+
+
+def celle_ferme_ritorno(testo: str) -> tuple[list, list]:
+    """Come celle_ferme, solo per i testi tabellari (al ritorno i riferimenti fuori dalle tabelle non servono)."""
+    return celle_ferme(testo) if tabellare(testo) else ([], [])

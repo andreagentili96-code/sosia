@@ -77,7 +77,10 @@ def finta_carta(rng, reale: str) -> str:
 
 
 def finto_telefono(rng, cifre_naz: str) -> str:
-    """Cifre nazionali finte: si conserva il tipo (cellulare 3xx o fisso 0x) e la lunghezza."""
+    """Cifre nazionali finte: si conserva il tipo (cellulare 3xx o fisso 0) e la lunghezza. Del fisso resta solo lo 0:
+    la seconda cifra del prefisso dice la zona («089», «0828»: Salerno e provincia) e cambia sempre."""
+    if cifre_naz.startswith("0") and len(cifre_naz) > 2 and cifre_naz[1] != "0":
+        return "0" + rng.choice([c for c in "123456789" if c != cifre_naz[1]]) + cifre_casuali(rng, len(cifre_naz) - 2)
     tieni = 3 if cifre_naz.startswith("3") else 2
     return cifre_naz[:tieni] + cifre_casuali(rng, len(cifre_naz) - tieni)
 
@@ -93,11 +96,12 @@ def finto_ip(rng) -> str:
 
 def finta_pratica(rng, reale: str, delta_anni: int) -> str:
     """Cifre casuali, lettere invariate; un anno (19xx/20xx) delimitato si sposta come le date."""
-    pezzi = re.split(r"((?<![\d])(?:19|20)\d\d(?![\d]))", reale)
+    # anche l'anno letto male dall'OCR («2O19», «I998»): con delta 0 resta com'è
+    pezzi = re.split(r"((?<![\dOIl])(?:19|20|I9|2O)[\dOIl]{2}(?![\dOIl]))", reale)
     out = []
     for i, p in enumerate(pezzi):
         if i % 2 == 1 and re.search(r"[/\-.]", reale):
-            out.append(str(int(p) + delta_anni))
+            out.append(p if not delta_anni else str(int(p.translate(str.maketrans("OIl", "011"))) + delta_anni))
         else:
             out.append("".join(rng.choice("0123456789") if c.isdigit() else c for c in p))
     return "".join(out)

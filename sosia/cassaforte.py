@@ -397,6 +397,19 @@ class Cassaforte:
             self._annota(s, f, dati)
             return s
 
+    def leggi_sola(self, nome: str, ner=None) -> Sessione:
+        """Sessione in sola lettura, per i controlli (sosia verifica): nessun blocco preso, nessun file scritto né
+        eliminato, nemmeno se la sessione è scaduta (carica la eliminerebbe). La sessione restituita non va salvata."""
+        f = self._file(nome)
+        if not f.exists():
+            raise FileNotFoundError(f"Sessione «{nome}» inesistente")
+        d, _ = self._decifra(self._leggi(f), nome, f)
+        try:
+            return Sessione.da_dizionario(d, ner)
+        except Exception as e:
+            raise CassaforteIllegibile(f"Il file della sessione «{nome}» ({f.name}) ha un contenuto non valido "
+                                       f"({type(e).__name__}). Il file non è stato modificato.") from e
+
     @contextmanager
     def sessione_bloccata(self, nome: str, ner=None, config=None):
         """`with cassa.sessione_bloccata("pratica") as s:` carica (o crea), cede la sessione e la salva, tutto sotto

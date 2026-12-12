@@ -5,6 +5,7 @@
   sosia sessioni [--pulisci] [--elimina NOME]
   sosia oggi --sessione NOME            (la data di oggi da dichiarare al modello)
   sosia proxy [--porta 8787] [--immagini blocca|lascia]
+  sosia verifica --sessione NOME CARTELLA_O_FILE...   (controllo delle fughe su testi già pseudonimizzati: solo conteggi)
 
 In English: pseudonymize, restore, sessions, today, proxy (--session, --output, --dates all|birth|none, --leak-proof…).
 
@@ -23,7 +24,10 @@ from .cassaforte import (BloccoOccupato, Cassaforte, CassaforteIllegibile, Confi
 from .sessione import Configurazione, FugaRilevata, Sessione, SessioneScaduta
 
 
-INGLESE = {"pseudonymize": "pseudonimizza", "pseudonymise": "pseudonimizza", "restore": "ripristina", "sessions": "sessioni", "today": "oggi"}
+INGLESE = {"pseudonymize": "pseudonimizza", "pseudonymise": "pseudonimizza", "restore": "ripristina", "sessions": "sessioni", "today": "oggi",
+           "verify": "verifica"}
+ESTENSIONI_TESTO = {".txt", ".md", ".csv", ".tsv", ".json", ".jsonl", ".eml", ".html", ".htm", ".xml", ".log"}
+NOMI_CLASSI = {"finto": "finti", "vero_rimasto": "VERI RIMASTI", "sconosciuto": "sconosciuti"}
 VALORI = {"all": "tutte", "birth": "nascita", "none": "nessuna", "block": "blocca", "allow": "lascia",
           "flag": "segnala", "replace": "sostituisci", "keep": "lascia"}
 
@@ -129,6 +133,14 @@ def principale(argv=None):
     d = sp.add_parser("oggi", aliases=["today"], help="istruzioni sulla data di oggi da dare al modello")
     d.add_argument("--sessione", "--session", required=True)
 
+    v = sp.add_parser("verifica", aliases=["verify"],
+                      help="conta IBAN, codici fiscali, partite IVA, email, telefoni e indirizzi finti, veri rimasti e "
+                           "sconosciuti in testi già pseudonimizzati (la sessione si apre in sola lettura)")
+    v.add_argument("percorsi", nargs="+", help="file di testo o cartelle (lette per intero, sottocartelle comprese)")
+    v.add_argument("--sessione", "--session", required=True)
+    v.add_argument("--valori", "--values", action="store_true",
+                   help="stampa anche i valori trovati, file per file: SOLO per testi inventati di prova")
+
     e = sp.add_parser("proxy", help="proxy locale per le API di Anthropic e OpenAI")
     e.add_argument("--porta", "--port", type=int, default=8787)
     e.add_argument("--immagini", "--images", type=_valore, choices=["blocca", "lascia"], default="blocca")
@@ -194,6 +206,8 @@ def _esegui(a_, cassa: Cassaforte):
             print(f"Sessioni scadute eliminate: {cassa.pulisci()}")
         else:
             print(json.dumps(cassa.elenco(), ensure_ascii=False, indent=2))
+    elif a_.comando == "verifica":
+        _verifica(a_, cassa)
     elif a_.comando == "oggi":
         s, _ = _sessione(a_, cassa, crea=False)
         print(s.istruzioni_oggi())
@@ -224,6 +238,57 @@ def _esegui(a_, cassa: Cassaforte):
                        ner_budget=a_.ner_budget, altri_percorsi=a_.altri_percorsi)
         print(f"Sosia in ascolto su http://127.0.0.1:{a_.porta} (gettone locale in {cassa.cartella.parent / 'gettone.txt'})")
         uvicorn.run(app, host="127.0.0.1", port=a_.porta, log_level="warning")
+
+
+def _file_di_testo(percorsi) -> list[Path]:
+    out = []
+    for p in map(Path, percorsi):
+        if p.is_dir():
+            out += sorted(x for x in p.rglob("*") if x.is_file() and x.suffix.lower() in ESTENSIONI_TESTO)
+        elif p.is_file():
+            out.append(p)
+        else:
+            print(f"Avviso: {p} non esiste", file=sys.stderr)
+    return out
+
+
+def _verifica(a_, cassa: Cassaforte):
+    """Controllo delle fughe su testi già pseudonimizzati. La sessione si legge in sola lettura e non si salva MAI.
+    Di serie si stampano solo i conteggi (mai i valori); --valori è per i soli testi inventati delle prove.
+    Esce con codice 1 se almeno un file contiene un valore vero della mappa."""
+    if not cassa.esiste(a_.sessione):
+        sys.exit(f"Sessione «{a_.sessione}» inesistente.")
+    s = cassa.leggi_sola(a_.sessione)
+    if s.scaduta():
+        print(f"Avviso: la sessione «{a_.sessione}» è scaduta (letta lo stesso, in sola lettura)", file=sys.stderr)
+    totali: dict = {}
+    file_letti = file_con_fughe = 0
+    for f in _file_di_testo(a_.percorsi):
+        try:
+            testo = f.read_text(encoding="utf-8", errors="replace")
+        except OSError as err:
+            print(f"Avviso: {f} non si legge ({type(err).__name__})", file=sys.stderr)
+            continue
+        file_letti += 1
+        esito = s.verifica_uscita(testo, valori=a_.valori)
+        if any(d["vero_rimasto"] for d in esito.values()):
+            file_con_fughe += 1
+        for tipo, d in esito.items():
+            for classe, n in d.items():
+                t = totali.setdefault(tipo, {})
+                t[classe] = t.get(classe, 0) + (len(n) if a_.valori else n)
+        if a_.valori and any(v for d in esito.values() for v in d.values()):
+            print(f"== {f}")
+            for tipo, d in esito.items():
+                for classe, valori in d.items():
+                    for x in valori:
+                        print(f"   {tipo} {NOMI_CLASSI[classe]}: {x!r}")
+    print(f"File letti: {file_letti}")
+    print(f"File con almeno un VERO RIMASTO: {file_con_fughe}")
+    for tipo, d in totali.items():
+        print(f"{tipo}: " + ", ".join(f"{NOMI_CLASSI[c]} {n}" for c, n in d.items()))
+    if file_con_fughe:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

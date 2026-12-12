@@ -6,6 +6,66 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
+  printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
+  such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in
+  descriptions («Fattura n. 120») are never changed, on the way out or back, even when an older map already holds the
+  same number as a code. Before, they became fake codes, phone numbers across two cells («00\t23704.45»), impossible
+  dates («2018-68-01») or placeholders swallowing whole lines. Date cells stay valid dates (moved only as the
+  configuration asks). Names in the cells are still replaced.
+- Ledger words printed in capitals or as headings («RATEI PASSIVI», «ERARIO C/IVA», «GIROCONTO», «Contropartita»,
+  «Pag.») are no longer taken for surnames, also in «fuga» mode.
+- «Foglio2!B16»: the sheet number is not a cadastral sheet.
+- The same company got different results in different documents (or copies of the same deed): kept real in one,
+  partly turned into a person's name in another («EDILTECNICA↵GIORDANO s.r.l.», «la Ediltecnica Giordano»), and then
+  changed everywhere. Company names seen with their legal form are now remembered in the session (saved with the
+  map) and every variant is one unit: case, without «S.r.l.», split across lines, abbreviated («Ediltecnica G. srl»),
+  or in front of the same VAT number. With `aziende=False` they stay real and whole (only the surname of a person
+  already replaced elsewhere still changes); with `aziende=True` all variants share one fake name.
+- «Russo & C. S.n.c.», «Esposito e Figli S.n.c.»: the partner's surname stayed real with `aziende=True`.
+- VAT numbers next to an untouchable name («Villa dei Fiori S.r.l., P.IVA …») stay real, also when they appear alone
+  in later documents; the others keep getting a valid fake (a VAT number already replaced keeps its fake).
+- Bank codes written on their own («ABI 05428 CAB 76170», «cod. ABI») and account numbers after «c/c», «conto
+  corrente», «CC» («c/c 1000/00012345», «c/c n. 12345/67») stayed real or kept their last two digits.
+- Fake landline numbers kept the first two digits of the area code («089…» → «08…»), so the area of the real number
+  could be guessed; now only the leading 0 is kept.
+- Tax codes after a label («C.F.», «CF», «cod. fisc.», «codice fiscale») are replaced also when split by dots, spaces
+  or a line break («B.L.L.M.R.C…», «C.F.:\nBLLMRC70A01\nH703I»); before, part of the real code stayed.
+- Tax codes damaged by OCR (O for 0, I or l for 1) became a random string that was not a tax code: now they get a
+  valid fake code of the same fake person (same name and birth, another municipality), always the same for the same
+  spelling, and the restore gives back the damaged original. A spaced tax code («BLL MRC 70A01 H703I») now also
+  matches the fake name of its person.
+- A known person read badly by OCR («Espos1to», «ESPOSlTO», «Esp osito», «E sposito») stayed in clear or got a
+  second alias: now it gets the same alias with the same defect («Zanard1», «Zan ardi»), so the person keeps one name
+  through a long document, and the restore gives back the original spelling.
+- A placeholder ⟦Sn⟧ on one half of a name no longer leaves the other, real half next to it («Mario ⟦S9⟧»): the
+  placeholder takes the adjacent name words that were not replaced.
+- A file number written with spaces («1123 / 2019») next to the same number without them became two placeholders:
+  now it gets the same fake number and comes back with its spaces.
+- A listed surname that is also a town after a first name («Ditta individuale Mario Ferrara», «Anna Messina»)
+  stayed real; a known surname of this kind no longer replaces the town after a preposition («per Ferrara»).
+- Surnames in the names of professional firms («Studio Legale Amato», «Studio legale Rossi & Bianchi», also in an
+  e-mail header) are replaced; firms named by a common word («Studio Medico Pediatrico») stay.
+- New option `atti_pubblici` (off by default): public bodies and court offices with their place ("Tribunale di
+  Salerno", "ASL Salerno", "ASL SA/1", "INPS di Salerno", "Comune di Salerno") and the numbers of deeds (judgments,
+  R.G./N.R.G./RGNR case numbers, DGR/DGRC resolutions, decrees, repertory, protocol), also with OCR errors, stay real
+  and identical in every document. A person's place of birth or residence is still replaced.
+- A city that is also a surname ("Salerno") became a surname in one place and a city in another of the same text.
+- Names of public offices, trade associations and unions ("Ufficio Tecnico Erariale", "Confcommercio", "FIMMG"),
+  forms of address to the judge and closing formulas of expert reports ("Con Osservanza", "Tanto Dovevasi") are never
+  surnames, also in «fuga» mode; "Repertorio N. … Raccolta N. …" no longer becomes a city.
+- Repertory and collection numbers of a deed stay real in every spelling ("Rep. n. 4521", "repertorio 4521", "Racc.
+  789", "Raccolta N. 789"): before, one form was replaced and another stayed real next to its alias.
+- A file number with spaces ("Pratica n. AB 123 / 2020") stayed real while "AB123/2020" was replaced; both now get the
+  same alias, each in its own spacing.
+- The NER model no longer turns words of the legal lexicon ("GIUDICE ISTRUTTORE") into surnames.
+- Compound municipality names with "de'" ("Cava de' Tirreni") are replaced whole, not half.
+- Supreme Court joint sections written "Sez. U" are recognised as a precedent and left unchanged.
+- With `date="nascita"`: years and dates misread by OCR ("2O20", "I5/O3/2015") stay real instead of becoming random
+  letters; the year inside a case number with a suffix ("5678/2019-A") or misread by OCR ("5678/2O19") stays real, and
+  the number has the same alias as in "5678/2019".
+- "Sentenza n. 1234 / 2021" (spaces around the slash) after "n. 1234/2021" ended in a ⟦S…⟧ placeholder; a case number
+  alias could look like a year ("1964") and also end in a placeholder.
 - Names with Eastern European letters (Latin Extended-A/B: «Ştefan Rădulescu», «Wiśniewski», «Petrović», «Yılmaz»,
   «Łęcka») were not recognised at all, also in «fuga» mode.
 - The prefilter declared clean a short text with a first name in lower case after a greeting or a relative
@@ -187,8 +247,29 @@ All notable changes to this project are documented here. Format based on
   upper case and before "S.R.L.".
 - E-mail addresses damaged by scanning or line breaks are replaced: spaces or a line break around "@", a local part
   split by a hyphen at the end of a line, "(at)", a comma for a dot, a space next to the dot of the domain.
+- Tax codes written with dots («C.F. P.G.L.R.H.L.8.4.D…», «cod. fisc. F.R.R.G.N.R.8.9…») stayed real when a piece of
+  them looked like a law reference («L.8») or a docket label («N.R. 8»), or when the text had nothing else in it; a
+  law reference or a deed number is never inside a tax code or an IBAN.
+- VAT numbers written in groups after a label («P.IVA 128 153 304 64», «Partita I.V.A. n. 128.153.304.64») stayed
+  real; now they get a valid fake with the same grouping, and the restore gives back the original spelling.
+- With `atti_pubblici=True`, a house number after a street whose name contains «Repubblica», «Tribunale»,
+  «Sentenza»… («Viale della Repubblica, n. 7/B») was taken for a deed number, and the whole address stayed real.
+- Short Latin and legal words («pro forma», «PRO-FORMA», «ad abundantiam», «ex», «sub», «ut», «cum», «vs») never
+  become a city: once «Pro» had entered a map as a city (from «Pro, 12/03/2021», «PRO FORMA, 12/03/2021», «Pro (SA)»,
+  «residente in Pro forma»), every later «Pro forma» turned into a town name. Maps that already hold such an entry keep
+  it for the restore, but no longer apply it to new texts. As names, these words count only next to a title or a first
+  name («dott.ssa Elvira Pro»).
+- A fake city is never a town already seen as real in the same session.
 
 ### Added
+- `Sessione.verifica_uscita(testo)` and `sosia verifica --sessione NAME FILES_OR_FOLDERS…`: a leak check on texts that
+  already went through Sosia. Every IBAN, tax code, VAT number, e-mail, phone number and postal address is counted as
+  fake (from the map), REAL LEFT (a real value of the map: a leak) or unknown (never seen by Sosia, or public); real
+  values are also searched with spaces, dots and line breaks removed. Only counts are printed; `--valori` prints the
+  values, for invented test texts only. The session is read without locking or saving (`Cassaforte.leggi_sola`), and
+  the command exits with code 1 when a file holds a real value.
+- `aziende="persone"`: replaces only the company names that name a person (partnerships with a partner's name,
+  names made only of first names and surnames); limited companies stay real.
 - `Configurazione(schemi_intoccabili=(...))`: regular expressions of references never to be touched (about one in five
   8-character hexadecimal ids such as "[fonte:ab12cd34 p.3]" was altered as a code), saved with the session.
 - `Configurazione(intoccabili=(...))`: names that are never replaced nor split, in any letter case, saved with the session.

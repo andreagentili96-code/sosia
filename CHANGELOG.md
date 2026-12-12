@@ -40,6 +40,8 @@ All notable changes to this project are documented here. Format based on
   code starting with «RSS» (no longer read as a company form «SS»), «CAB/sp0rtello» (OCR).
 - «PEC» (certified e-mail) after «a» or «41/A» became a town; a spreadsheet cell holding only an invoice number
   («102/2019», «FPR 157/19») could come back as a placeholder when the same number had been replaced elsewhere.
+- «Bonifico a Riva Vincenzo Maria» in a ledger was read as a street («Riva …») followed by first names, so the
+  person came back as a placeholder; «Corso Vittorio Emanuele» is still a street.
 - In printed ledgers and schedules, an OCR-damaged VAT number without label («4720l986O32») is replaced; a cell
   holding only a document number («288/P», «2019-FE-037114») and an OCR-damaged invoice number («Fattura n.
   6I6/2022») stay identical instead of being changed or turned into placeholders.

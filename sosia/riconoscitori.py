@@ -300,6 +300,8 @@ _RE_CAUSALE_PRIMA = re.compile(r"(?i)(?<![\w])(?:favore|bonifico|bonif\.|bon\.|s
 # causale in maiuscolo subito prima del nome («VS DISPOSIZIONE DI BONIFICO A: VALLE GELSOMINA»): lì anche un nome fuori
 # dall'elenco curato è una persona, non una parola di un titolo
 _RE_CAUSALE_ANTE = re.compile(r"(?:BONIFICO|FAVORE|ORDINANTE|BENEFICIARIO|DISPOSIZIONE)(?![\w])[^\n]{0,30}$")
+_RE_CAUSALE_ANTE_I = re.compile(r"(?i)(?<![\w])(?:bonifico|favore|ordinante|beneficiario|disposizione|rimborso)(?![\w])"
+                                r"[^\n]{0,30}$")  # «Bonifico a Riva Vincenzo»: la sig.ra Riva, non una riva
 
 
 def _nome_davanti(testo: str, i: int, parola: str) -> bool:
@@ -1367,6 +1369,8 @@ def luoghi_it(testo: str) -> list[Span]:
     return out
 
 
+# odonimi che sono anche cognomi ma che davanti a nomi di persona sono quasi sempre la via («Corso Vittorio Emanuele»)
+_ODONIMI_COMUNI = {"via", "viale", "corso", "piazza", "piazzale", "largo", "strada", "vicolo", "contrada", "salita"}
 _NON_CITTA_DOPO_VIA = {"fraz", "frazione", "loc", "localita", "piano", "scala", "sc", "int", "interno", "pal", "palazzina",
                        "edificio", "lotto", "km", "contrada", "c", "presso", "cap", "tel", "telefono", "fax", "cell",
                        "citofono", "zona", "quartiere", "rione", "isolato", "torre", "blocco", "lato", "angolo"}
@@ -1444,9 +1448,10 @@ def trova_indirizzi(testo: str) -> list[Span]:
         if norm(pref) in COGNOMI and pref[0].isupper() and (
                 norm(parole[0][2]) in NOMI_BASE and parole[0][2].isupper() == pref.isupper()
                 and not (civico_dopo and civico_dopo.group("civ"))
-                and (len(parole) == 1 or norm(parole[1][2]) in dati.LESSICO_NON_NOMI or norm(parole[1][2]) in dati.NON_NOMI)
+                and (len(parole) == 1 or norm(parole[1][2]) in dati.LESSICO_NON_NOMI or norm(parole[1][2]) in dati.NON_NOMI
+                     or norm(pref) not in _ODONIMI_COMUNI and all(norm(p[2]) in NOMI for p in parole))
                 or _nome_davanti(testo, m.start(), pref)
-                or norm(parole[0][2]) in NOMI and _RE_CAUSALE_ANTE.search(testo, max(0, m.start() - 45), m.start())):
+                or norm(parole[0][2]) in NOMI and _RE_CAUSALE_ANTE_I.search(testo, max(0, m.start() - 45), m.start())):
             continue  # «BON. DA VINCENZO RIVA PER FATTURA», «DA RIVA VINCENZO CAUS:»: il sig. Riva, non una riva
         if norm(pref) == "corte" and (RE_CORTE_UFFICIO.match(testo, m.end()) or not (civico_dopo and civico_dopo.group("civ"))
                                       and all(p[2].isupper() or _non_nome(p[2]) for p in parole if p[2][0].isupper())):

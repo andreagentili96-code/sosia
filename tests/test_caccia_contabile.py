@@ -299,3 +299,12 @@ def test_numeri_di_fattura_da_soli_nelle_celle_del_foglio():
     giro(s, "Si veda la pratica n. 157/19 e la fattura n. 102/2019 del sig. Bianchi.\n")
     f = giro(s, t)
     assert "\t102/2019\t" in f and "\tFPR 157/19\t" in f
+
+
+def test_riva_dopo_bonifico_anche_in_minuscolo_e_corso_resta_una_via():
+    s = sessione()
+    f = giro(s, "05/01/2019     3926  Bonifico a Riva Vincenzo Maria       60.30.015 Energia elettrica      21.419,59\n"
+                "06/01/2019     3927  Saldo                               60.30.015 Energia elettrica       1.419,59\n")
+    assert "Vincenzo" not in f and "21.419,59" in f
+    assert not [d for d in s.pseudonimizza("Bonifico a Riva Vincenzo Maria\n").dettagli if d[0] == "INDIRIZZO"]
+    assert [d for d in s.pseudonimizza("Abita in CORSO VITTORIO EMANUELE, a Napoli.\n").dettagli if d[0] == "INDIRIZZO"]

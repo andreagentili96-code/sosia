@@ -44,6 +44,8 @@ All notable changes to this project are documented here. Format based on
   («… solleci to⏎Gentile Vitale Francesco»).
 - A first name that is also an English word («Blessing») is replaced when it is the chat sender or stands next to the
   known surname («Blessing Okonkwo», «Okonkwo Blessing»).
+- «María» no longer stays real when «Maria» is already known: a Spanish accent on «i» or «u» next to another vowel
+  is accepted as the same name.
 - Spreadsheets and ledgers passed as tabular text (cells separated by TAB, or columns separated by wide spaces as in
   printed ledgers): cells holding only a number (amounts, invoice and document numbers, days, rates, account codes
   such as «20.05.001»), cell references («B12», «C3:C40», «Foglio2!B16») and invoice or document numbers in

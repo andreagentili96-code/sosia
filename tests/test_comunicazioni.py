@@ -382,3 +382,11 @@ def test_nome_che_e_una_parola_inglese_accanto_al_cognome_nella_chat():
              "[26/09/20 06:21:30] Mario Rossi: il numero di Okonkwo Blessing è 345 6570704\n")
     finto = _giro(s, testo)
     assert "Blessing" not in finto and "Okonkwo" not in finto, finto
+
+
+def test_nome_con_l_accento_spagnolo_dopo_lo_stesso_nome_senza():
+    s = _s()
+    _giro(s, "Ho parlato con Maria Rossi ieri.\n")
+    finto = _giro(s, "[15/03/20 19:30:13] María Fernanda López: mandami tutto\nsenti María García e Raúl Díaz\n")
+    for w in ("María", "García", "Raúl"):
+        assert w not in finto, finto

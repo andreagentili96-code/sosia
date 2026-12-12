@@ -518,7 +518,10 @@ def schema_flessibile(superficie: str) -> str:
             b = unicodedata.normalize("NFD", c.lower())[0]
             # varianti solo dove l'accento cade davvero: ultima lettera («Bertè») o lettera già accentata («Müller»);
             # classi su ogni lettera rallenterebbero la costruzione dello schema
-            if b in _VARIANTI and (i == len(w) - 1 or b != c.lower()):
+            # e la «i» o la «u» accanto a un'altra vocale, dove lo spagnolo mette l'accento: «Maria» = «María», «Garcia»,
+            # «Raul»
+            iato = b in "iu" and any(0 <= j < len(w) and w[j].lower() in "aeiou" for j in (i - 1, i + 1))
+            if b in _VARIANTI and (i == len(w) - 1 or b != c.lower() or iato):
                 out.append("[" + "".join(sorted(_VARIANTI[b])) + "]")
                 if b != c.lower() and i == len(w) - 1:
                     out.append("['’]?")  # «BERTE'» per «Bertè»

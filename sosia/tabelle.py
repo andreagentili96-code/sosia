@@ -49,7 +49,8 @@ _DOC = re.compile(
     r"(?P<v>(?:(?-i:[A-Z]{1,4})[ \t])?(?:(?-i:(?=[\dOIl]{0,7}\d)[1-9OIl][\dOIl]{0,7})(?:/(?:\d{2,6}|(?-i:[A-Z]{1,3})))?|(?:19|20)\d\d[/-]\d{1,6}"
     r"|(?:19|20)\d\d-(?-i:[A-Z]{1,4})-\d{1,8}))(?![\w/]|[.,]\d)")
 # cella che è da sola il numero del documento, nella colonna «Doc.» di uno scadenzario: «288/P», «2019-FE-037114»
-_DOC_SOLO = re.compile(r"[1-9]\d{0,5}/[A-Z]{1,3}|(?:19|20)\d\d-[A-Z]{1,4}-(?=[\dOIl]*\d)[\dOIl]{1,8}")  # anche «2023-FE-06I076»
+_DOC_SOLO = re.compile(r"(?:[A-Z]{1,4} )?(?:[1-9]\d{0,5}/(?:[A-Z]{1,3}|\d{2}|(?:19|20)\d\d)|(?:19|20)\d\d/\d{1,6})"
+                       r"|(?:19|20)\d\d-[A-Z]{1,4}-(?=[\dOIl]*\d)[\dOIl]{1,8}")  # «FPR 157/19», «102/2019», «2023-FE-06I076»
 # etichette delle coordinate bancarie: la cella numerica che le segue («ABI<TAB>03545<TAB>CAB<TAB>39097») è il codice
 # della banca, della filiale o del conto, non un importo (le regole di sempre la sostituiscono)
 _ETICHETTA_BANCA = re.compile(r"(?i)(?:cod(?:ice)?\.?[ ]*)?(?:abi|cab|cin)(?:/sportello)?|a\.b\.i\.|c\.a\.b\.|c/c|c\.c\.|"

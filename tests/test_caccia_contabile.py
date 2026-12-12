@@ -278,3 +278,24 @@ def test_persone_nei_mastrini_nelle_firme_e_nei_libri_soci():
     assert "RUSSO" not in f and "GENNARO" not in f and "3.333,00" in f
     f = giro(s, "codice banca/poste/agenzia 07784 CAB/sp0rtello 16207\n")
     assert "16207" not in f
+
+
+def test_pec_non_e_una_citta_e_riva_nelle_causali():
+    """«rif. fatt. 41/A<TAB>PEC mario@alice.it»: «A PEC» non è la città Peć; «BONIFICO SEPA DA RIVA FRANCESCA
+    FRANCESCA CAUS:» è la sig.ra Riva, non la via «RIVA FRANCESCA FRANCESCA CAUS»."""
+    s = sessione()
+    f = giro(s, "PAGANO SIMONA\tPGNSMN01P68B990K\t41/A\t10201.72\trif. fatt. 41/A\tPEC simona.pagano@alice.it\n"
+                "ROSSI ANNA\tRSSNNA80A41H703X\t42/A\t1.72\tsaldo\tPEC anna.rossi@alice.it\n")
+    assert f.count("\tPEC ") == 2 and "rif. fatt. 41/A" in f
+    f = giro(s, "25.11.22   25.11.22          4.265,90  BONIFICO SEPA DA RIVA FRANCESCA FRANCESCA CAUS: SALDO FATT. 1304\n"
+                "25.11.22   25.11.22          1.265,90  SALDO\n")
+    assert "RIVA" not in f and "FRANCESCA" not in f and "CAUS: SALDO FATT. 1304" in f
+
+
+def test_numeri_di_fattura_da_soli_nelle_celle_del_foglio():
+    s = sessione()
+    t = ("Cliente\tN. fattura\tData\tImporto\nMoretti Giuseppe\t102/2019\t2019-07-07 00:00:00\t3747.12\n"
+         "ROSSI ILARIA\tFPR 157/19\t2019-02-22 00:00:00\t3467.37\n")
+    giro(s, "Si veda la pratica n. 157/19 e la fattura n. 102/2019 del sig. Bianchi.\n")
+    f = giro(s, t)
+    assert "\t102/2019\t" in f and "\tFPR 157/19\t" in f

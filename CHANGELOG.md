@@ -38,6 +38,8 @@ All notable changes to this project are documented here. Format based on
   ROSA» followed by an amount column, «Crescenzo Ricci» (a first name outside the curated list), «A FAVORE DI TORTORA
   GELSOMINA PATRIZIA» (a surname that is also a town), «RUSSO GENNARO» in a shareholder register followed by a tax
   code starting with «RSS» (no longer read as a company form «SS»), «CAB/sp0rtello» (OCR).
+- «PEC» (certified e-mail) after «a» or «41/A» became a town; a spreadsheet cell holding only an invoice number
+  («102/2019», «FPR 157/19») could come back as a placeholder when the same number had been replaced elsewhere.
 - In printed ledgers and schedules, an OCR-damaged VAT number without label («4720l986O32») is replaced; a cell
   holding only a document number («288/P», «2019-FE-037114») and an OCR-damaged invoice number («Fattura n.
   6I6/2022») stay identical instead of being changed or turned into placeholders.

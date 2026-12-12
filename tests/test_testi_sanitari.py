@@ -140,9 +140,13 @@ def test_nome_dopo_il_titolo_date_e_comuni_a_capo():
          "Richiedente: MMG Dr.ssa Leone\nQuesito diagnostico: dispnea.\n"
          "Sig./Sig.ra Vincenza Moretti n. 18 dicembre 1982 C.F.:mrtvcn82t58h646g, res. a Roma.\n"
          "Cognome e nome: Donato Conti n. 16.01.1995 C.F.:CNT DNT 95A16 H097V\n"
+         "Nato/a a: San Mango sul Calore (AV) il 12/10/1949. Comune di nascita: SANTA CROCE DEL SANNIO\n"
+         "nata a Santa Maria la Carità (NA) il 3/3/1950, residente a Santa Maria la Fossa in Via Garibaldi 9.\n"
+         "Bruni\tCarlo Enzo\t1993-08-21 00:00:00\tBRNCLN93M21F839X\tAlbumina\t4.1\n"
          "Mario Rossi nato a Roma\nricoverato il 12/03/2020\n")
     out = _giro(s, t)
     for x in ("Sabato", "Lanzetta", "29-03-1994", "Pietrelcina", "13/09/1988", "Montefalcone", "Fortore", "CAPRIATI",
-              "VOLTURNO", "Leone", "18 dicembre 1982", "16.01.1995"):
+              "VOLTURNO", "Leone", "18 dicembre 1982", "16.01.1995", "Mango", "Calore", "SANNIO", "Carità", "Fossa",
+              "Bruni", "Carlo", "Enzo"):
         assert x not in out, (x, out)
     assert "ricoverato il 12/03/2020" in out, out

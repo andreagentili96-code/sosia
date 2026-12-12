@@ -224,6 +224,12 @@ def _con_giorno_nome(testo: str, parole: list) -> list:
         m = re.match(r"[ \t]([^\W\d_]+)(?![\w'’])", testo[b:b + 24])  # «FORMISANO DOMENICA FILOMENA»: il secondo nome
         if m and norm(m.group(1)) in NOMI and not _non_nome(m.group(1)) and m.group(1).isupper() == parole[-1][2].isupper():
             parole = parole + [(b + 1, b + 1 + len(m.group(1)), m.group(1))]
+    # «Rizzo\tDonato Enzo\t…»: il secondo nome di battesimo in fondo alla cella o alla riga fa parte della persona
+    b = parole[-1][1]
+    m = re.match(r" ([^\W\d_]+)(?=[\t\n,;]|$)", testo[b:b + 30])
+    if (m and norm(parole[-1][2]) in NOMI_BASE and norm(m.group(1)) in NOMI_BASE and norm(m.group(1)) not in dati.NOMI_PAROLA
+            and not _non_nome(m.group(1)) and m.group(1)[:1].isupper() and m.group(1).isupper() == parole[-1][2].isupper()):
+        parole = parole + [(b + 1, b + 1 + len(m.group(1)), m.group(1))]
     return parole
 
 
@@ -800,9 +806,9 @@ RE_CATASTO_VICINO = re.compile(r"(?i)\b(?:foglio|fg\.|particell|mappal|subaltern
 RE_CATASTO_ALTRI = re.compile(r"[ \t]*(?:,|\be\b|-)[ \t]*(?P<v>\d{1,5})(?![\w/])")
 RE_CIVICO = re.compile(r"(?P<sep>,?\s*(?:n\.\s?|n°\s?|nr\.?\s?|civ\.?\s?)?)(?P<civ>\d{1,4}(?!\d)(?:\s?/\s?[A-Za-z0-9]{1,3}|[A-Za-z](?![A-Za-z]))?)")
 RE_CAP_CITTA = re.compile(rf"(?<![\w\-/])(?P<cap>\d{{5}})[ \t]*[-–]?[ \t]*(?P<citta>[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|di|del|sul|sull['’]|in|de['’]|de)){{0,3}})(?:[ \t]*\((?P<prov>[A-Z]{{2}})\))?")
-_LUOGO = (rf"[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|di|del|della|dei|delle|d['’]\w+|in|sul|sull['’]\w+|al|alla|de['’]|de|"
+_LUOGO = (rf"[{_UP}][\w'’]+(?:[ \t](?:[{_UP}][\w'’]+|di|del|della|dei|delle|la|LA|d['’]\w+|in|sul|sull['’]\w+|al|alla|de['’]|de|"
           rf"sopra|sotto|IN|DI|DEL|DELLA|SUL|AL)){{0,4}}")
-_PARTICELLE_LUOGO = {"di", "del", "della", "dei", "delle", "in", "sul", "al", "alla", "de", "sopra", "sotto"}
+_PARTICELLE_LUOGO = {"di", "del", "della", "dei", "delle", "la", "in", "sul", "al", "alla", "de", "sopra", "sotto"}
 RE_CITTA_CTX = re.compile(rf"(?<![\w])(?i:nat[oa]\s+a|nat[oa]/[ao]\s+a[ \t]*:|nat[oa]\s+il\s+[\w./\- ]{{4,22}}?\s+(?:a|in)|res(?:idente|\.)\s+(?:a|in)|domiciliat[oa]\s+(?:a|in)|"
                           rf"con\s+sede\s+(?:legale\s+)?(?:a|in)|sit[oa]\s+in|abitante\s+a|vive\s+a|trasferit[oa]\s+a|comune\s+di|"
                           rf"frazione|fraz\.|localit[aà]['’]?|loc\.|quartiere|rione|borgata)\s+(?P<citta>{_LUOGO})(?:[ \t]*\((?P<prov>[A-Z]{{2}})\))?")
@@ -1310,7 +1316,9 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
                 continue
             fine = m.end() if m.group("prov") and c == m.group("citta") else m.start("citta") + len(c)
             fine = _allunga_comune(testo, m.start("citta"), fine)
-            intero = norm(re.sub(r"\s+", " ", testo[m.start("citta"):fine]))
+            # il nome senza la sigla della provincia: «San Mango sul Calore (AV)»
+            intero = norm(re.sub(r"\s+", " ", testo[m.start("citta"):max(fine, m.start("citta") + len(c))]
+                                 if fine != m.end() or not m.group("prov") else c))
             if norm(c.split()[0]) in dati.NON_NOMI and not _comune_intero(intero):
                 continue
             add(Span(m.start("citta"), fine, "CITTA", testo[m.start("citta"):fine], 0.9))
@@ -1338,7 +1346,7 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
                 add(Span(a, m.end(), "CITTA", testo[a:m.end()], 0.85))
         for m in RE_CITTA_ETICHETTA.finditer(testo):
             c = taglia_luogo(m.group("citta"))
-            if c and not (norm(c.split()[0]) in dati.NON_NOMI and norm(c) not in COMUNI):
+            if c and not (norm(c.split()[0]) in dati.NON_NOMI and not _comune_intero(c)):
                 add(Span(m.start("citta"), m.start("citta") + len(c), "CITTA", c, 0.85))
         for m in RE_CITTA_DATA.finditer(testo):
             if not _non_nome(m.group("citta").split()[0]) or norm(m.group("citta")) in COMUNI:

@@ -835,7 +835,7 @@ RE_CITTA_CTX = re.compile(rf"(?<![\w])(?i:nat[oa]\s+a|nat[oa]\s+il\s+[\w./ ]{{4,
 RE_AZIENDA = re.compile(rf"(?P<nome>(?:[{_UP}][\w&'’.-]*[ \t]+(?:(?:&|e)[ \t]+)?){{1,4}}?)(?P<forma>{dati.FORME_SOCIETARIE})(?![\w])")
 # Coordinate bancarie scritte a parte (atti notarili, mastrini): «ABI 05428 CAB 76170», «c/c n. 1000/00012345»
 RE_ABI_CAB = re.compile(r"(?<![\w])(?:(?i:cod(?:ice)?\.?[ \t]*)?(?i:abi|cab)(?i:/sp[o0]rtello)?|A\.B\.I\.|C\.A\.B\.|"
-                        r"(?i:codice[ \t]+banca(?:/p[o0]ste(?:/agenzia)?)?))[ \t]*(?:n\.|:)?[ \t]*(?P<v>\d{5})(?!\d)")
+                        r"(?i:c[o0]dice[ \t]+banca(?:/p[o0]ste(?:/agenzia)?)?))[ \t]*(?:n\.|:)?[ \t]*(?P<v>\d{5})(?!\d)")
 RE_CONTO_CTX = re.compile(r"(?<![\w])(?:(?i:c/c|c\.c\.|conto[ \t]+corrente|conto[ \t]+bancario|conto[ \t]+di[ \t]+deposito)|CC)"
                           r"[ \t]*(?:(?i:n\.|n°|nr\.?|num\.|numero)[ \t]*)?:?[ \t]*(?P<v>\d[\d/.\-]*\d)(?![\w/\-]|[.,]\d)")
 RE_CAP_ETICHETTA = re.compile(r"(?i:\bc\.?a\.?p\.?)\s*(?:[:.]|(?i:è|e'))?\s*(?P<v>\d{5})(?!\d)")
@@ -1505,7 +1505,9 @@ def trova_indirizzi(testo: str) -> list[Span]:
                                       and norm(parole[0][2]) not in COMUNI)):
             continue  # «via PEC», «via Email»: non è un indirizzo; «via Roma 15», «via dei Tigli 3» sì
         if norm(pref) in COGNOMI and pref[0].isupper() and (
-                norm(parole[0][2]) in NOMI_BASE and parole[0][2].isupper() == pref.isupper()
+                (norm(parole[0][2]) in NOMI_BASE or norm(pref) not in _ODONIMI_COMUNI and norm(parole[0][2]) in NOMI
+                 and norm(parole[0][2]) not in dati.LUOGHI_IT)  # «RIVA NUNZIA»: un nome fuori dall'elenco curato
+                and parole[0][2].isupper() == pref.isupper()
                 and not (civico_dopo and civico_dopo.group("civ"))
                 and (len(parole) == 1 or norm(parole[1][2]) in dati.LESSICO_NON_NOMI or norm(parole[1][2]) in dati.NON_NOMI
                      or norm(pref) not in _ODONIMI_COMUNI and all(norm(p[2]) in NOMI for p in parole))

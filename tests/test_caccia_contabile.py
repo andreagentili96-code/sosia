@@ -333,3 +333,16 @@ def test_cliente_dello_scadenzario_con_cognome_fuori_elenco_o_secondo_nome():
     assert "VOLLARO" not in f and "GRECO" not in f and "Memoli" not in f
     assert "FT 2023/01889" in f and "42.460,75" in f and "275/B" in f and "5843.95" in f
     assert "TOTALE CLIENTE" in giro(s, "TOTALE CLIENTE                     76462190810        1419\n")
+
+
+def test_riva_con_un_nome_fuori_elenco_nella_colonna_del_mastrino():
+    s = sessione()
+    f = giro(s, "18/04/2021     6764  Giroconto di chiusura                     10.01.000 RIVA NUNZIA                        22.790,05\n"
+                "24/10/2021     3250  Fattura n. 303/2021 del 24/10/2021        12.02.003 RIVA NUNZIA          19.425,34\n")
+    assert "NUNZIA" not in f and "⟦" not in f and "22.790,05" in f and "12.02.003" in f
+
+
+def test_codice_banca_con_lo_zero_al_posto_della_o():
+    s = sessione()
+    f = giro(s, "ESTREMI DEL VERSAMENTO  data 02 12 2019  c0dice banca/p0ste/agenzia 06322 CAB/sportello 90376\n")
+    assert "06322" not in f and "90376" not in f

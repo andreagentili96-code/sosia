@@ -578,6 +578,38 @@ def _iniziali(trovate):
         yield _Lettera(m.group(k), m.start(k), m.end(k), m.end(k) + coda.end())
 
 
+_MESI_COGNOME = {"aprile", "maggio", "marzo", "settembre", "agosto", "gennaio"}
+_PRIMA_DEL_MESE = {"a", "ad", "di", "da", "in", "il", "fino", "entro", "dal", "del", "nel", "al", "mese", "inizio", "fine",
+                   "metà", "meta", "tra", "fra", "per", "dopo", "prima", "scorso", "prossimo", "ogni", "come"}
+_MESI_PERSONA_CACHE: list = [None, {}]  # l'ultimo testo guardato e, per mese, la risposta
+
+
+def _mese_cognome_nel_testo(testo: str, a: int, b: int, k: str, w: str) -> bool:
+    """«Il sig. Antonio Agosto … Agosto ha firmato.»: un mese che nello stesso testo è il cognome di una persona (dopo un
+    nome di battesimo o un titolo), scritto con la maiuscola iniziale lontano da numeri e preposizioni, è quella persona.
+    In italiano i mesi si scrivono in minuscolo; nelle date («12 Agosto 2024», «a Maggio») resta il mese."""
+    if k not in _MESI_COGNOME or not w[:1].isupper() or w.isupper():
+        return False
+    if re.search(r"\d[ \t./-]*$", testo[max(0, a - 4):a]) or re.match(r"[ \t,]*(?:\d|'\d)", testo[b:b + 4]):
+        return False
+    if R._precedente(testo, a) in _PRIMA_DEL_MESE:
+        return False
+    if _MESI_PERSONA_CACHE[0] is not testo:
+        _MESI_PERSONA_CACHE[:] = [testo, {}]
+    v = _MESI_PERSONA_CACHE[1].get(k)
+    if v is None:
+        v = False
+        for m in re.finditer(rf"(?<![\w'’])(?i:{re.escape(k)})(?![\w'’])", testo):
+            prima = re.search(r"([^\W\d_]+)[ \t]+$", testo[max(0, m.start() - 30):m.start()])
+            if R.RE_TITOLO.search(testo[max(0, m.start() - 14):m.start()]) or (
+                    prima and prima.group(1)[:1].isupper() and norm(prima.group(1)) in R.NOMI
+                    and norm(prima.group(1)) not in dati.NOMI_PAROLA):
+                v = True
+                break
+        _MESI_PERSONA_CACHE[1][k] = v
+    return v
+
+
 def _iniziale_accanto(testo: str, a: int, b: int) -> bool:
     """«L. Verdi», «M.T. Verdi», «Verdi L.»: un'iniziale maiuscola puntata subito prima o subito dopo la parola."""
     return bool(re.search(r"(?<![\w.])[A-Z]\.(?:[ \t]?[A-Z]\.){0,2}[ \t]?$", testo[max(0, a - 12):a])
@@ -3242,7 +3274,8 @@ class Sessione:
         """Un titolo prima («il dott. Sentenza») o un nome di battesimo accanto («Sentenza Mario», «Anna COM»)."""
         if R.RE_TITOLO.search(testo[max(0, a - 14):a]) or R.RE_STUDIO_PRIMA.search(testo[max(0, a - 80):a]):
             return True  # anche «Studio Associato Verdi»
-        vicine =[re.match(r"[ \t]([^\W\d_]+)", testo[b:b + 40]), re.search(r"([^\W\d_]+)[ \t]$", testo[max(0, a - 40):a])]
+        vicine =[re.match(r",?[ \t]([^\W\d_]+)", testo[b:b + 40]),  # anche «Verdi, Anna» degli elenchi
+                  re.search(r"([^\W\d_]+)[ \t]$", testo[max(0, a - 40):a])]
         giorno = norm(testo[a:b]) in R._GIORNI_NOMI  # «Domenica Esposito», «Sabato Righetti»: basta il cognome accanto
         if giorno and re.search(r"(?i)(?:nome|nominativo|paziente)[ \t]*[:\t][ \t]*$", testo[max(0, a - 20):a]):
             return True  # «NOME\tDOMENICA»
@@ -3263,7 +3296,8 @@ class Sessione:
         e per il controllo delle fughe, che non devono dire cose diverse."""
         d = self._debole(k)
         if (d and (d == 2 or (w.isupper() and len(w) > 1)) and not self._contesto_di_persona(testo, a, b)
-                and not (k in R.COGNOMI and not w.islower() and _iniziale_accanto(testo, a, b))):
+                and not (k in R.COGNOMI and not w.islower() and _iniziale_accanto(testo, a, b))
+                and not (self.unita[k].get("ruolo") == "cognome" and _mese_cognome_nel_testo(testo, a, b, k, w))):
             return True
         return (self.unita[k].get("ruolo") == "nome" and k in dati.NOMI_PAROLA
                 and R._precedente(testo, a) in _FORMULE_NOME_PAROLA
@@ -3388,12 +3422,12 @@ class Sessione:
         if cognomi:
             alt = "|".join(rf"(?-i:{re.escape(sup[:1].upper() + sup[1:].lower())}|{re.escape(sup.upper())})" if debole
                            else r"\s+".join(re.escape(w) for w in sup.split()) for sup, debole in cognomi)
-            for m in _iniziali(re.finditer(rf"(?:(?<![\w.])|(?<=(?<![\w.])[A-Z]\.)|(?<=(?<![\w.])[A-Z]\. ))([A-Z])\.\s?(?=(?:{alt})(?![\w]))|(?<![\w.])([A-Z])\.(?=\s?[A-Z]\.\s?(?:{alt})(?![\w]))", testo, re.I)):
+            for m in _iniziali(re.finditer(rf"(?:(?<![\w.])|(?<=(?<![\w.])[A-Z]\.)|(?<=(?<![\w.])[A-Z]\. ))((?-i:[A-Z]))\.\s?(?=(?:{alt})(?![\w]))|(?<![\w.])((?-i:[A-Z]))\.(?=\s?[A-Z]\.\s?(?:{alt})(?![\w]))", testo, re.I)):
                 cg = re.match(rf"(?:{alt})", testo[m.cognome:], re.I).group(0)
                 ini = self._iniziale(m.group(1), cg)
                 if ini:
                     out.append(R.Span(m.start(1), m.end(1), "INIZIALE", m.group(1), 1.0, {"nuovo": ini}))
-            for m in re.finditer(rf"(?<![\w])(?:{alt}),?\s([A-Z])\.(?![\w])", testo, re.I):  # «Rossi M.», «Rossi, M.»
+            for m in re.finditer(rf"(?<![\w])(?:{alt}),?[ \t]((?-i:[A-Z]))\.(?![\w])", testo, re.I):  # «Rossi M.», «Rossi, M.»
                 cg = re.match(rf"(?:{alt})", testo[m.start():], re.I).group(0)
                 ini = self._iniziale(m.group(1), cg)
                 if ini:
@@ -3738,10 +3772,10 @@ class Sessione:
                 presenti = [cognomi_f[ind.ind_cognomi_f.voci[i][1]] for i in ind.ind_cognomi_f.per_schema(self._impronta(testo))]
             if presenti:
                 alt = "|".join(re.escape(self.unita[nr]["f"]) for nr in presenti)
-                for m in _iniziali(re.finditer(rf"(?:(?<![\w.])|(?<=(?<![\w.])[A-Z]\.)|(?<=(?<![\w.])[A-Z]\. ))([A-Z])\.\s?(?=(?:{alt})(?![\w]))|(?<![\w.])([A-Z])\.(?=\s?[A-Z]\.\s?(?:{alt})(?![\w]))", testo, re.I)):
+                for m in _iniziali(re.finditer(rf"(?:(?<![\w.])|(?<=(?<![\w.])[A-Z]\.)|(?<=(?<![\w.])[A-Z]\. ))((?-i:[A-Z]))\.\s?(?=(?:{alt})(?![\w]))|(?<![\w.])((?-i:[A-Z]))\.(?=\s?[A-Z]\.\s?(?:{alt})(?![\w]))", testo, re.I)):
                     cg = re.match(rf"(?:{alt})", testo[m.cognome:], re.I).group(0)
                     self._iniziale_inversa(m, cg, cognomi_f, spans, incerti)
-                for m in re.finditer(rf"(?<![\w])(?:{alt}),?\s([A-Z])\.(?![\w])", testo, re.I):  # «Bortolin, G.»
+                for m in re.finditer(rf"(?<![\w])(?:{alt}),?[ \t]((?-i:[A-Z]))\.(?![\w])", testo, re.I):  # «Bortolin, G.»
                     cg = re.match(rf"(?:{alt})", testo[m.start():], re.I).group(0)
                     self._iniziale_inversa(m, cg, cognomi_f, spans, incerti)
         # c) calcoli rispetto a oggi chiesti dal modello e annotazioni d'età da togliere

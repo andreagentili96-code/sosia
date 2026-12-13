@@ -45,7 +45,7 @@ _UP = dati.LETTERE_MAIUSCOLE
 _LO = dati.LETTERE_MINUSCOLE
 PAROLA_NOME = re.compile(
     rf"(?:(?:De['’]|DE['’]|De|Di|Del|Della|Dello|Dei|Degli|Da|Dal|Dalla|La|Lo|Li|Le|Lu|Mac|Van|Von|El|Ben|Abu|Bin|Ould|EL|DE|DI|DEL|DELLA|DA|DAL|LA|LO|LI)[ \t]+)?"  # sulla stessa riga: «DA» a fine riga non apre un cognome
-    rf"(?:(?:D|L|O|Dell|Dall|Sant|DELL|DALL)['’])?(?:[{_UP}][{_LO}]+(?:['’][{_UP}][{_LO}]+)?|[{_UP}]{{2,}}(?:['’][{_UP}]+)?)"
+    rf"(?:(?:D|L|O|Dell|Dall|Sant|DELL|DALL)['’]|D['’] (?=[{_UP}][{_LO}]))?(?:[{_UP}][{_LO}]+(?:['’][{_UP}][{_LO}]+)?|[{_UP}]{{2,}}(?:['’][{_UP}]+)?)"
     rf"(?:-[{_UP}][{_LO}]+|-[{_UP}]{{2,}})?(?![\w]|['’](?!s(?![\w]))[{_LO}])")  # «Com'è», «Dov'era», «Quest'anno»: parole elise, non nomi
 # Elenchi curati (servono anche da soli) e dizionari estesi (solo accanto a un altro indizio: titolo, etichetta,
 # nome + cognome). Dai dizionari estesi si tolgono le parole comuni italiane e inglesi e le voci di due lettere.
@@ -175,11 +175,11 @@ def _non_nome(parola: str) -> bool:
 # Parole che dopo un nome di battesimo restano parole anche se un titolo le precede: indirizzi e simili. Fra le parole
 # che non sono mai nomi, questi sono invece anche cognomi diffusi («il sig. Paolo Sabato»).
 _MAI_COGNOMI_DOPO_NOME = {"via", "viale", "piazza", "piazzale", "corso", "largo", "vicolo", "strada", "localita", "frazione"}
-_COGNOMI_NON_NOMI = {"sabato", "natale", "pasqua"}
+_COGNOMI_NON_NOMI = {"sabato", "natale", "pasqua", "gentile"}  # «il sig. Marco Gentile»
 # Mesi e parole degli atti che sono anche cognomi diffusi: accanto a un nome di battesimo (dopo un titolo, scritti tutti
 # in maiuscolo o prima di «nato/a») sono il cognome («dott. APRILE Diego», «Dott.ssa FIORELLA MARZO», «per Maggio
 # Vanessa, nata a…», «il sig. GIUDICE MATTIA»). Da soli restano parole: «3 maggio 2019», «il Giudice», «l'avvocato».
-_COGNOMI_DI_PAROLA = {"aprile", "maggio", "marzo", "settembre", "giudice", "avvocato"}
+_COGNOMI_DI_PAROLA = {"aprile", "maggio", "marzo", "settembre", "agosto", "gennaio", "giudice", "avvocato"}
 RE_NATO_DOPO = re.compile(r",?[ \t]+nat[oa][ \t]")
 
 
@@ -188,6 +188,9 @@ def _cognome_parola(w: str, nome: str, titolo: bool) -> bool:
     battesimo degli elenchi curati è il cognome. Dopo un titolo basta la maiuscola; senza titolo serve che la parola stia
     negli elenchi dei cognomi (qui il nome da solo non basta: «Grazie Mario Buona giornata»)."""
     n, nn = norm(w), norm(nome)
+    if (titolo and n in _COGNOMI_DI_PAROLA and nn in NOMI and nn not in dati.NOMI_PAROLA and w[:1].isupper()
+            and not (w.isupper() and not nome.isupper())):
+        return True  # «il sig. Dino Maggio»: dopo un titolo basta un nome degli elenchi larghi
     if nn not in NOMI_BASE or nn in dati.NOMI_PAROLA or not w[:1].isupper() or (w.isupper() and not nome.isupper()):
         return False
     if n in _COGNOMI_DI_PAROLA:
@@ -199,6 +202,13 @@ def _cognome_parola(w: str, nome: str, titolo: bool) -> bool:
     if n in dati.NON_NOMI or n.rstrip(".") in dati.NON_NOMI:
         return titolo and n in _COGNOMI_NON_NOMI
     return titolo or n in COGNOMI_BASE or n in dati.COGNOMI_EXTRA or n in dati.COGNOMI_UFF
+
+
+def _cognome_citta(w: str) -> bool:
+    """«Ferrara», «Messina»: un comune che è anche un cognome diffuso dell'elenco curato (non un nome di battesimo)."""
+    n = norm(w)
+    return (n == "gentile") or (n in COGNOMI_BASE and (n in dati.LUOGHI_IT or n in COMUNI) and n not in NOMI and n not in _GIU.PAROLE_FUNZIONE
+            and n not in dati.NON_NOMI and n not in _DE.COMMON_WORDS and n not in _PAROLE_COMUNI)
 
 
 def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = True, dopo_nome: bool = False,
@@ -227,6 +237,8 @@ def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = Tru
             prima = parole[0][2] if titolo and len(parole) == 1 else nome_prima if not parole else None
             if prima and " " not in w and _cognome_parola(w, prima, titolo) and not _denominazione(testo, m.end()):
                 parole.append((m.start(), m.end(), w))  # il cognome chiude la persona
+            elif titolo and not parole and _cognome_citta(w):
+                parole.append((m.start(), m.end(), w))  # «il sig. Ferrara», «l'avv. Messina»: dopo un titolo è il cognome
             break  # «Pasquale Ferrara»: dopo un nome, un comune che è anche cognome è il cognome
         parole.append((m.start(), m.end(), w))
         j = m.end()
@@ -344,6 +356,9 @@ def _dopo_struttura(testo: str, i: int) -> bool:
 
 def _genere_contesto(testo: str, inizio: int) -> str | None:
     prima = testo[max(0, inizio - 30):inizio].lower()
+    # il titolo subito prima vale più di uno più indietro: «La sig.ra Anna Bianchi e il sig. Luigi Verdi»
+    if not prima.rstrip().endswith(dati.TITOLI_FEMMINILI) and re.search(r"\b(?:sig\.|signor|dott\.|dottor|prof\.|mr\.)\s*$", prima):
+        return "M"
     for t in dati.TITOLI_FEMMINILI:
         if t in prima:
             return "F"
@@ -473,6 +488,9 @@ def _dopo_causale(m):
 _RE_CAUSALE_ANTE = re.compile(r"(?:BONIFICO|FAVORE|ORDINANTE|BENEFICIARIO|DISPOSIZIONE)(?![\w])[^\n]{0,30}$")
 _RE_CAUSALE_ANTE_I = re.compile(r"(?i)(?<![\w])(?:bonifico|favore|ordinante|beneficiario|disposizione|rimborso)(?![\w])"
                                 r"[^\n]{0,30}$")  # «Bonifico a Riva Vincenzo»: la sig.ra Riva, non una riva
+
+
+_INIZIO_VOCE = re.compile(r"(?:^|[;:\n])[ \t]*$")  # inizio di una voce di elenco (con pos: «^» solo a inizio testo)
 
 
 def _nome_davanti(testo: str, i: int, parola: str) -> bool:
@@ -610,7 +628,15 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         prima = None
         pm = re.search(rf"((?:(?:De['’]|DE['’]|De|Di|Del|Della|Lo|La|Li|Da|Dal|Dalla|DE|DI|DEL|DELLA|LO|LA|LI|DA)[ \t])?(?:D['’]|Dall['’]|Dell['’]|DALL['’]|DELL['’])?"
                        rf"(?:[{_UP}][{_LO}]+|[{_UP}]{{2,}})(?:['’][{_UP}][{_LO}]+)?)[ \t]$", testo[max(0, m.start() - 40):m.start()])
-        if pm and not _non_nome(pm.group(1)):
+        citta_cognome = (pm and _cognome_citta(pm.group(1)) and n in NOMI_BASE
+                         and (norm(pm.group(1)) != "gentile" or RE_NATO_DOPO.match(testo, m.end())  # non il saluto «GENTILE ANNA,»
+                              or (w.isupper() and not re.match(r"[ \t]*[,:;!]", testo[m.end():m.end() + 3])))
+                         and (n not in dati.NOMI_PAROLA or w.isupper())
+                         and pm.group(1).isupper() == w.isupper() and not dopo
+                         and not RE_PREP_LUOGO_IT.search(testo, max(0, m.start() - len(pm.group(0)) - 12), m.start() - len(pm.group(0))))
+        if pm and (not _non_nome(pm.group(1)) or citta_cognome):
+            # «Ferrara Antonio ha telefonato», «FERRARA ROSA, nata a…»: un comune che è anche un cognome diffuso,
+            # davanti a un nome di battesimo e non dopo «a», «di», «per», è il cognome
             prima = (m.start() - len(pm.group(0)), m.start() - 1, pm.group(1))
             par = re.match(r"(?:DE|DI|DEL|DELLA|LO|LA|LI|DA)[ \t]", prima[2])
             if par and norm(prima[2]) not in COGNOMI and (norm(prima[2][par.end():]) in COGNOMI or _RE_CAUSALE_PRIMA.search(
@@ -618,6 +644,11 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
                 # «BONIFICO A FAVORE DI BARBIERI ANNA»: «DI» è la preposizione, il cognome è «BARBIERI» (prima «DI
                 # BARBIERI» era un'altra persona, con un altro cognome finto)
                 prima = (prima[0] + par.end(), prima[1], prima[2][par.end():])
+            # «Russo Spena Paolo»: davanti c'è un altro cognome dell'elenco curato, è il doppio cognome
+            dc = re.search(rf"(?<![\w'’])([{_UP}][{_LO}]+|[{_UP}]{{2,}})[ ]$", testo[max(0, prima[0] - 30):prima[0]])
+            if (dc and " " not in prima[2] and dc.group(1).isupper() == prima[2].isupper() and norm(dc.group(1)) in COGNOMI_BASE
+                    and norm(dc.group(1)) not in NOMI and not _non_nome(dc.group(1)) and norm(prima[2]) not in NOMI):
+                prima = (prima[0] - len(dc.group(0)), prima[1], testo[prima[0] - len(dc.group(0)):prima[1]])
         elif not pm and n in NOMI_BASE and (testo[m.start() - 2:m.start()] in (", ", ",\t")
                                             or testo[m.start() - 3:m.start()] == "\t\t\t"):
             # «Rossi, Mario», «"Bianchi, Anna" <…>»: rubriche e Outlook, il cognome davanti e la virgola. Solo un cognome
@@ -628,7 +659,11 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             pv = re.search(rf"(?<![\w'’-])([{_UP}][{_LO}]+|[{_UP}]{{2,}})$", testo[max(0, m.start() - 30):m.start() - sep])
             c = pv and norm(pv.group(1))
             debole = pv and (c in dati.COGNOMI_PAROLA or c in dati.COMUNI_UFF)
-            if (pv and c in COGNOMI_BASE and c not in NOMI_BASE and c not in dati.LUOGHI_IT and not _non_nome(pv.group(1))
+            # «Destinatari: Rossi, Mario; Verdi, Anna»: in un elenco (dopo «:» o «;», a inizio riga) vale anche un
+            # cognome che è una parola, davanti a un nome che non lo è
+            a_pv = pv and m.start() - sep - len(pv.group(1))
+            voce = pv and c in dati.COGNOMI_PAROLA and n not in dati.NOMI_PAROLA and _INIZIO_VOCE.search(testo, max(0, a_pv - 20), a_pv)
+            if (pv and (c in COGNOMI_BASE or voce) and c not in NOMI_BASE and c not in dati.LUOGHI_IT and not _non_nome(pv.group(1))
                     and not (debole and n in dati.NOMI_PAROLA) and pv.group(1).isupper() == w.isupper()):
                 prima = (m.start() - sep - len(pv.group(1)), m.start() - sep, pv.group(1))
         elif pm and norm(pm.group(1)) in _COGNOMI_DI_PAROLA and n in NOMI_BASE and n not in dati.NOMI_PAROLA:
@@ -785,6 +820,19 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             continue  # «Coverage A.», «Exhibit B.»: in inglese «Parola X.» non indica una persona
         out.append(PersonaCandidata(m.start("c"), m.end("c"), [(m.start("c"), m.end("c"), c)], None, 0.8, "iniziale",
                                     [("cognome", m.start("c"), m.end("c"), None)]))
+    # «causa Rossi c/ Bianchi», «Ferraioli c. Amendola»: le parti di una causa sono cognomi (non enti, sigle o parole)
+    if "c/" in testo or "c." in testo:
+        for m in RE_PARTI_CAUSA.finditer(testo):
+            for k in ("a", "b"):
+                c = m.group(k)
+                ultimo = norm(c.split()[-1])
+                if (ultimo in dati.LUOGHI_IT and ultimo not in COGNOMI_BASE) or (
+                        ultimo not in COGNOMI and (_non_nome(c.split()[-1]) or not _cognome_sconosciuto(c, minuscole))):
+                    break  # «INPS c/ Comune», «Roma c/ Milano»: un ente o un luogo rende incerta la coppia
+            else:
+                for k in ("a", "b"):
+                    out.append(PersonaCandidata(m.start(k), m.end(k), [(m.start(k), m.end(k), m.group(k))], None, 0.85,
+                                                "iniziale", [("cognome", m.start(k), m.end(k), None)]))
     out += _persone_del_cf(testo)
     # «che Sabato Colombo, nato a Apiro»: le parole maiuscole subito prima di «, nato a/il» sono la persona, anche se
     # sono parole o nomi celebri (non i luoghi e le parole che non sono mai nomi: «Napoli, nata il» non è nessuno)
@@ -822,7 +870,54 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             aggiungi([(m.start(), m.end(), w)], "fuga", 0.5)
     # «Montefalcone di Val Fortore», «CAPRIATI A VOLTURNO»: le parole che con quelle vicine formano il nome di un comune
     # non sono una persona (ma solo per le regole deboli: dopo un titolo o un'etichetta la persona resta)
-    return [c for c in out if c.fonte not in ("dizionario", "fuga") or not _dentro_comune(testo, c.inizio, c.fine)]
+    out = [c for c in out if c.fonte not in ("dizionario", "fuga") or not _dentro_comune(testo, c.inizio, c.fine)]
+    return out + _quattro_parole(testo, out, minuscole)
+
+
+def _quattro_parole(testo: str, out: list, minuscole) -> list:
+    """«Maria Grazia Esposito Abate», «Anna Maria Russo Spena»: due persone del dizionario che hanno in comune una
+    parola sono una persona sola di quattro parole (due nomi e il doppio cognome). Le ultime due parole sono il
+    cognome se la penultima è un cognome dell'elenco curato."""
+    diz = sorted((c for c in out if c.fonte == "dizionario" and c.ruoli is None), key=lambda c: c.inizio)
+    nuove = []
+    for a in diz:  # «Maria Grazia Russo Spena»: il secondo cognome non sta negli elenchi
+        if len(a.parole) == 3 and norm(a.parole[2][2]) in COGNOMI_BASE and testo[a.fine:a.fine + 1] == " ":
+            m = PAROLA_NOME.match(testo, a.fine + 1)
+            if (m and " " not in m.group(0) and m.group(0).isupper() == a.parole[2][2].isupper()
+                    and norm(m.group(0)) not in NOMI and (norm(m.group(0)) in COGNOMI or _cognome_sconosciuto(m.group(0), minuscole))
+                    and not _non_nome(m.group(0))):
+                nuova = _persona_di_quattro(list(a.parole) + [(m.start(), m.end(), m.group(0))], a.genere)
+                if nuova:
+                    nuove.append(nuova)
+    if len(diz) < 2:
+        return nuove
+    per_inizio = {}
+    for c in diz:
+        per_inizio.setdefault(c.parole[0][:2], []).append(c)
+    for a in diz:
+        for i in range(1, len(a.parole)):
+            for b in per_inizio.get(a.parole[i][:2], ()):
+                comuni = len(a.parole) - i
+                if (b is a or len(b.parole) <= comuni or len(a.parole) + len(b.parole) - comuni != 4
+                        or [p[:2] for p in a.parole[i:]] != [p[:2] for p in b.parole[:comuni]]):
+                    continue
+                parole = list(a.parole) + list(b.parole[comuni:])
+                nuova = _persona_di_quattro(parole, a.genere)
+                if nuova:
+                    nuove.append(nuova)
+    return nuove
+
+
+def _persona_di_quattro(parole: list, genere):
+    if len({p[2].isupper() for p in parole}) > 1:
+        return None
+    ns = [norm(p[2]) for p in parole]
+    cognomi = 2 if ns[2] in COGNOMI_BASE and ns[3] not in NOMI_BASE else 1
+    if any(n not in NOMI for n in ns[:4 - cognomi]):
+        return None  # davanti al cognome vanno solo nomi di battesimo
+    r = [("nome", p[0], p[1], None) for p in parole[:4 - cognomi]]
+    r.append(("cognome", parole[4 - cognomi][0], parole[-1][1], None))
+    return PersonaCandidata(parole[0][0], parole[-1][1], parole, genere, 0.86, "dizionario", r)
 
 
 def _dentro_comune(testo: str, a: int, b: int) -> bool:
@@ -849,6 +944,8 @@ RE_INIZIALI_COGNOME = re.compile(rf"(?<![\w.])(?P<i>(?:[A-Z]\.[ \t]?){{1,3}})(?P
                                  rf"(?:Mc|Mac|O['’]|D['’]|Dell['’]|Dall['’])?[{_UP}][{_LO}'’]{{2,}}(?:-[{_UP}][{_LO}'’]+)?)(?![\w'’]|\.\w)")
 RE_COGNOME_INIZIALE = re.compile(rf"(?<![\w.'’])(?P<c>(?:(?:Lo|La|Li|De|Di|Del|Della|Dalla|LO|LA|LI|DE|DI|DEL|DELLA)[ \t])?"
                                  rf"(?:[{_UP}][{_LO}'’]{{2,}}|[{_UP}]{{3,}}))[ \t](?P<i>[A-Z]\.)(?![\w.])(?![ \t]?[A-Z]\.)")
+_COGNOME_PARTE = rf"(?:(?:De|Di|Del|Della|Lo|La|Li|Da)[ \t])?(?:D['’])?[{_UP}][{_LO}]+(?:['’][{_UP}][{_LO}]+)?"
+RE_PARTI_CAUSA = re.compile(rf"(?<![\w'’])(?P<a>{_COGNOME_PARTE})[ \t]+c(?:/[ \t]*|\.[ \t]+)(?P<b>{_COGNOME_PARTE})(?![\w'’])")
 RE_CUE_MINUSCOLO = re.compile(r"(?i:\b(?:ciao|grazie|ehi|hey|hi|hello|thanks|thx|cheers|dai|saluta(?:mi)?|auguri|bravo|brava|"
                               r"complimenti|zio|zia|nonno|nonna|cugino|cugina|uncle|aunt|auntie|nan|grandpa|grandma)\b)[ \t]*,?[ \t]+"
                               r"(?P<n>[a-zà-ÿ][a-zà-ÿ'’]{2,14})(?![\w'’])")
@@ -928,7 +1025,9 @@ def ruoli(parole: list, genere: str | None = None) -> list[tuple]:
         tipi = (["cognome"] * (len(parole) - 1) + ["nome"]) if tutte_maiuscole else (["nome"] + ["cognome"] * (len(parole) - 1))
     if all(t == "nome" for t in tipi) and len(parole) >= 2:
         # «Rossi Mario» con cognome che è anche un nome (es. «Martino Paolo»): l'ultima parola nota è il nome.
-        if parole[0][2].isupper():
+        # «Ricci Maria», «Esposito Maria»: la prima è un cognome dell'elenco curato e l'ultima no, quindi è il nome
+        if parole[0][2].isupper() or (len(parole) == 2 and norm(parole[0][2]) in COGNOMI_BASE
+                                      and norm(parole[1][2]) not in COGNOMI_BASE and norm(parole[1][2]) in NOMI_BASE):
             tipi[0] = "cognome"
         else:
             tipi[-1] = "cognome"

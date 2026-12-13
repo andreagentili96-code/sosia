@@ -6,6 +6,29 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- A surname that is also a town («Ferrara», «Messina») is replaced after a title («il sig. Ferrara», «l'avv.
+  Messina», «AVV. FERRARA») and before a first name («Ferrara Antonio», «FERRARA ROSA, nata a…»). Before, it stayed
+  real and only the first name changed. After «a», «di», «per» it is still the town.
+- Lists of recipients written «Surname, Name» («Destinatari: Rossi, Mario; Verdi, Anna») are replaced in full, also
+  when the surname is a common word. Before, «Verdi» stayed real next to a fake first name.
+- The parties of a case («causa Rossi c/ Bianchi», «Ferraioli c. Amendola») are replaced as surnames. Before, they
+  stayed real. Entities and accounting words around «c/» («INPS c/ Comune», «conto c/ corrente») are left alone.
+- Names of four words («Maria Grazia Esposito Abate», «Anna Maria Russo Spena») and a double surname before the first
+  name («Russo Spena Paolo») are replaced in full. Before, one word stayed real.
+- A capital letter with a dot at the start of the next line («Mario Rossi↵P. IVA …», «N. ordine», «S. Giorgio») is no
+  longer read as the initial of the surname at the end of the line above. Before, the label became «A. IVA». Lower
+  case letters («Ferraioli c. Amendola») are no longer initials either.
+- The surname «Gentile» is replaced after a title or a first name («il sig. Marco Gentile», «GENTILE ANNA, nata a…»)
+  and in its other mentions in the same text. The greeting («Gentile Mario,», «Gentile cliente») is left alone.
+- Surnames that are months («Agosto», «Gennaio», «Maggio») are replaced next to a first name or a title («il sig. Dino
+  Maggio», «AGOSTO ANTONIO, nato a…»), and alone with a capital letter in the same text («Agosto ha firmato»). Months
+  in dates («12 Agosto 2024», «a Maggio») stay as they are.
+- «Ricci Maria», «Esposito Maria» (a surname that is also a male first name, before a female first name) are read as
+  surname and first name. Before, Ricci became a male first name and Maria a surname in the whole session.
+- In lists of people («La sig.ra Anna Bianchi e il sig. Luigi Verdi») the title right before the name gives the
+  gender of the fake. Before, the man after «il sig.» got a female first name.
+- A surname with a space after the apostrophe («D' Angelo», «D' Amico») is replaced. Before, only the first name
+  changed.
 - IBANs, card numbers and VAT numbers with double spaces, tabs or non-breaking spaces between the groups («IT80  X030
   6909 …», «Carta:\t4532\t0151 …», «P.IVA 029  8765  4320») get a fake with the same spacing. Before, they stayed
   real, or became a placeholder ⟦S…⟧ with non-breaking spaces. Columns of amounts separated by tabs are left alone.

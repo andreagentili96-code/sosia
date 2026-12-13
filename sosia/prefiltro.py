@@ -47,6 +47,7 @@ LESSICO = {norm(w) for w in (_COMUNI_IT + " " + _COMUNI_EN).split()}
 _NOMI = {norm(x) for x in dati.NOMI_M + dati.NOMI_F}
 _COGNOMI = {norm(x) for x in dati.COGNOMI}
 _COMUNI = {norm(c[0]) for c in dati.COMUNI}
+_RE_TITOLO_PRIMA = re.compile(r"(?<![\w.])" + dati.TITOLI + r"[ \t]+$")
 NOTI = _NOMI | _COGNOMI | _COMUNI | dati.LUOGHI_IT  # nomi dei dizionari estesi: restano «ignoti», li guarda il modello
 
 RE_MAIUSCOLA = re.compile(r"(?<![\w'’])[" + dati.LETTERE_MAIUSCOLE + r"][\w'’-]{1,}")
@@ -140,7 +141,8 @@ def esamina(testo: str, unita_note: set | frozenset = frozenset(), minuscole: se
         w = m.group(0)
         n = norm(w).strip("-'’")
         if n in LESSICO or n in dati.NON_NOMI:
-            if n not in unita_note:
+            # «il sig. Gentile», «la sig.ra Agosto»: dopo un titolo un cognome che è anche una parola è la persona
+            if n not in unita_note and not (n in _COGNOMI and _RE_TITOLO_PRIMA.search(testo, max(0, m.start() - 14), m.start())):
                 continue
         if (n not in unita_note and n not in NOTI and (w.isupper() or RE_INIZIO_FRASE.search(testo[max(0, m.start() - 6):m.start()]))
                 and (n in PAROLE_COMUNI or (minuscole and w.lower() in minuscole))):

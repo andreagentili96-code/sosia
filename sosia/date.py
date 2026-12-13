@@ -137,7 +137,13 @@ def _data_lettera(riga: str) -> bool:
             varianti.append(v[:-1].rstrip())
     if not any(v.endswith(",") or _PAROLA_DATA.search(v[-50:]) for v in varianti):
         return False
-    return bool(RE_DATA_LETTERA.search(riga))
+    # Ogni ramo è lungo al più qualche decina di caratteri, a parte gli spazi: basta cercare nella coda della riga,
+    # allungata all'indietro sugli spazi. Con `pos` la «^» non vale all'inizio della coda, come nella ricerca intera.
+    # Su un verbale in una riga sola ogni data rileggeva tutta la riga che la precede.
+    pos = max(0, len(riga) - 400)
+    while pos > 0 and riga[pos - 1] in " \t":
+        pos -= 1
+    return bool(RE_DATA_LETTERA.search(riga, pos))
 
 
 # «arrives on the 14th»: giorno del mese della lettera

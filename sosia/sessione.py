@@ -3782,6 +3782,7 @@ class Sessione:
                 for m in re.finditer(rf"(?<![\w])(?:{alt}),?[ \t]((?-i:[A-Z]))\.(?![\w])", testo, re.I):  # «Bortolin, G.»
                     cg = re.match(rf"(?:{alt})", testo[m.start():], re.I).group(0)
                     self._iniziale_inversa(m, cg, cognomi_f, spans, incerti)
+        spans += self._pezzi_finti(testo, spans, incerti)
         # c) calcoli rispetto a oggi chiesti dal modello e annotazioni d'età da togliere
         spans += self._marcatori(testo, incerti)
         # d) date: spostamento inverso dentro la finestra della sessione
@@ -3823,6 +3824,63 @@ class Sessione:
             self._impronte.clear()
         log.info("ripristina sessione=%s ripristinati=%d incerti=%d", self.id, len(finali), len(incerti))
         return Esito("".join(out), sostituzioni, conteggi, [], incerti)
+
+    def _mappe_pezzi(self) -> tuple[dict, dict, set, set]:
+        """Parte locale finta delle e-mail -> parti locali vere; CAP finto -> CAP veri; CAP veri; parti locali vere.
+        Si rifanno solo quando la mappa cresce."""
+        chiave = (len(self.valori), len(self.cap))
+        c = getattr(self, "_cache_pezzi", None)
+        if c is None or c[0] != chiave:
+            locali: dict = {}
+            for k, v in self.valori.items():
+                if k.startswith("EMAIL|") and "@" in v["f"] and "@" in v["r"]:
+                    locali.setdefault(v["f"].rsplit("@", 1)[0].lower(), set()).add(v["r"].rsplit("@", 1)[0])
+            caps: dict = {}
+            for k, r in self.cap.items():
+                caps.setdefault(k.split("|", 1)[1], set()).add(r)
+            veri = {x.lower() for xs in locali.values() for x in xs}
+            c = self._cache_pezzi = (chiave, locali, caps, set(self.cap.values()), veri)
+        return c[1], c[2], c[3], c[4]
+
+    def _pezzi_finti(self, testo: str, spans: list, incerti: list) -> list:
+        """Pezzi di un dato finto riscritti dal modello: la parte locale di un'e-mail finta con un altro dominio
+        («fausto.ferrandi@libero.it», «fausto.ferrandi at gmail.com») torna intera; un CAP finto da solo torna vero
+        dopo la parola «CAP», altrimenti si segnala (prima tornava solo il nome dentro l'e-mail e il CAP restava finto,
+        senza avviso)."""
+        locali, caps, cap_veri, locali_veri = self._mappe_pezzi()
+        out: list = []
+        if not locali and not caps:
+            return out
+        occ, forti = Intervalli(), Intervalli()
+        for s in spans:
+            occ.aggiungi(s.inizio, s.fine)
+            if s.tipo in ("EMAIL", "URL", "CALCOLO"):
+                forti.aggiungi(s.inizio, s.fine)
+        if locali and (("@" in testo) or "." in testo or "_" in testo):
+            for m in re.finditer(r"(?<![\w.+\-@])\w[\w.+\-]*", testo):
+                w = m.group(0).rstrip(".+-")
+                a, b = m.start(), m.start() + len(w)
+                vere = locali.get(w.lower())
+                if not vere or len(vere) != 1 or not forti.libero(a, b):
+                    continue
+                dopo = testo[b:b + 4]
+                if not (re.search(r"[._\-+0-9]", w) or dopo.startswith("@") or re.match(r"\s(?:at|AT)\s", dopo)):
+                    continue
+                if w.lower() in locali_veri:  # la stessa parte locale è anche quella di un'e-mail vera
+                    continue
+                out.append(R.Span(a, b, "EMAIL", w, 1.0, {"nuovo": applica_caso(w, next(iter(vere)))}))
+        if caps:
+            for m in re.finditer(r"(?<![\w.,/\-])\d{5}(?!\w|[.,/\-]\d)", testo):
+                vere = caps.get(m.group(0))
+                if not vere or not occ.libero(m.start(), m.end()):
+                    continue
+                dopo_cap = re.search(r"(?i)(?<!\w)c\.?a\.?p\.?\s*(?:è\s+|:\s*|n\.\s*)?$", testo[max(0, m.start() - 12):m.start()])
+                if dopo_cap and len(vere) == 1 and m.group(0) not in cap_veri:
+                    out.append(R.Span(m.start(), m.end(), "CAP", m.group(0), 1.0, {"nuovo": next(iter(vere))}))
+                else:
+                    incerti.append({"testo": m.group(0), "inizio": m.start(), "fine": m.end(),
+                                    "motivo": "numero uguale a un CAP finto, senza la sua città: non ripristinato"})
+        return out
 
     def _marcatori(self, testo: str, incerti: list) -> list:
         oggi = dt.date.today()

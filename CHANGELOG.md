@@ -6,6 +6,11 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- The local part of a fake e-mail written by the model with another domain («fausto.ferrandi@libero.it»,
+  «fausto.ferrandi at gmail.com») is restored whole. Before, only the first name came back and the result was half real
+  and half fake. A fake postal code alone is restored after the word «CAP»; without it, it is reported in `incerti`.
+- Long texts in a single line (text taken from a PDF without line breaks) are no longer slow. Before, every date and
+  every upper case name read the whole line again, and 200 KB took about 30 seconds instead of 6.
 - Court names split by OCR («TRIBUN ALE DI SALERNO», «Tribu nale di Salerno», «Corte d'Ap pello di Napoli») are read
   as courts. Before, with `atti_pubblici=True` the town of the court was changed.
 - Upper case lines of bank statements («ESTRATTO CONTO AL 31 DICEMBRE 2024 SALDO CONTABILE», «IT 2024 DICHIARAZIONE

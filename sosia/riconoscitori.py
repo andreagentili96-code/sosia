@@ -116,12 +116,22 @@ def _cella_di_anagrafica(testo: str, i: int) -> bool:
     return bool(_RE_CODICE_ANAGRAFICA.search(testo, i, len(testo) if fine < 0 else fine))
 
 
+_RIGHE_MAIUSCOLE: tuple = (None, {})  # ultimo testo letto e, per riga (inizio, fine), la risposta
+
+
 def _riga_maiuscola(testo: str, i: int) -> bool:
+    global _RIGHE_MAIUSCOLE
     a = testo.rfind("\n", 0, i) + 1
     b = testo.find("\n", i)
-    riga = testo[a:b if b >= 0 else len(testo)]
-    lettere = [c for c in riga if c.isalpha()]
-    return len(lettere) > 8 and sum(c.isupper() for c in lettere) / len(lettere) > 0.8
+    b = b if b >= 0 else len(testo)
+    memo = _RIGHE_MAIUSCOLE  # una coppia sola, sostituita intera: un altro thread non mescola i testi
+    if memo[0] is not testo:  # su un testo in una riga sola ogni nome riesaminava tutta la riga
+        memo = _RIGHE_MAIUSCOLE = (testo, {})
+    noto = memo[1].get((a, b))
+    if noto is None:
+        lettere = [c for c in testo[a:b] if c.isalpha()]
+        noto = memo[1][(a, b)] = len(lettere) > 8 and sum(c.isupper() for c in lettere) / len(lettere) > 0.8
+    return noto
 
 
 def genere_nome(parola: str) -> str | None:

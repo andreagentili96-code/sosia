@@ -40,6 +40,10 @@ _ORD = r"(?:st|nd|rd|th)"
 RE_TESTUALE = re.compile(
     rf"(?<![\w])(?:(?P<sett>{_GIORNO_RE})(?P<sep0>,?\s+))?(?P<g>[0-3]?\d)(?P<ord>°|º)?(?P<sep1>\s+(?:del\s+mese\s+di\s+)?|\s*-\s*)"
     rf"(?P<m>{_MESE_RE})(?:(?P<sep2>,?\s+(?:dell['’]anno\s+|del\s+)?|\s*-\s*)(?P<a>(?:19|20)\d\d|['’]\d\d))?(?![\w])", re.I)
+# giorno, mese in lettere e anno fra barre o trattini uguali: «12/mar/2024», «3-Apr-24», «15/GIU/2024» (registri, banche)
+_MESI_BARRE = "|".join(sorted(set(MESI) | set(ABBR) | set(MONTHS) | set(MON_ABBR), key=len, reverse=True))
+RE_MESE_BARRE = re.compile(rf"(?<![\w/.\-:])(?P<g>[0-3]?\d)(?P<s>[/\-])(?P<m>(?i:{_MESI_BARRE}))(?P=s)(?P<a>(?:19|20)\d\d|\d\d)"
+                           rf"(?![\w/]|[.\-]\d)")
 # inglese: «March 4, 2025», «Mar. 4th», «Tuesday, March 4, 2025»
 RE_EN_MDY = re.compile(
     rf"(?<![\w])(?:(?P<sett>{_DAY_RE})(?P<sep0>,?\s+))?(?P<m>{_MONTH_RE})(?P<sep1>\s+)(?P<g>[0-3]?\d)(?P<ord>{_ORD})?(?![\d\w])"
@@ -227,7 +231,9 @@ def _seconda_data(testo: str, pos: int):
 
 
 # Data di nascita: la parola chiave vale per la prima data che la segue, senza altre date né fine di frase in mezzo.
-RE_CHIAVE_NASCITA = re.compile(r"(?i)(?<![\w.])(?:nat[oa0]|nascita|classe|born|birth|dob|d\.o\.b\.?|birthday|birthdate|"
+# («na-↵ta», «nat a», «n a t a»: «nata» spezzata dal trattino di fine riga o dagli spazi della scansione)
+_SPEZZA = r"(?:[ \t]|-[ \t]*\r?\n[ \t]*)?"
+RE_CHIAVE_NASCITA = re.compile(rf"(?i)(?<![\w.])(?:n{_SPEZZA}a{_SPEZZA}t{_SPEZZA}[oa0]|nascita|classe|born|birth|dob|d\.o\.b\.?|birthday|birthdate|"
                                r"d\.\s?n\.|n\.(?=[ \t]+(?:il|a|in)\b))(?![\w])")
 # un a capo stacca, salvo quando la riga dopo continua la frase («(RA)», «il», «in») o comincia con la data:
 # «nata a Ravenna↵(RA) il …», «nato a Roma↵il …», «nata a Eboli (SA) il↵24.07.1976» come li spezza la scansione
@@ -269,6 +275,8 @@ def nascita_prima(testo: str, inizio: int) -> bool:
         ultima = m
     if ultima is not None and inizio - ultima.end() <= 60:
         stacco = testo[ultima.end():inizio]
+        if "-" in stacco:  # «nata a Mi-↵lano il …»: il comune sillabato a fine riga
+            stacco = re.sub(r"(?<=[^\W\d_])-[ \t]*\r?\n[ \t]*(?=[^\W\d_])", "", stacco)
         if re.search(r"\n|[01]", stacco):  # la scansione: «nato a↵Milano (MI) il …», «(PT) l1 26/12/1964», «a R0vig0 (RO)»
             stacco = re.sub(r"(?<=[^\W\d_])[01]|[01](?=[^\W\d_])", "o", stacco)  # 0 e 1 attaccati a lettere: sono lettere
             stacco = re.sub(r"(?<![\w])(a|in|il|di|da|del|presso)[ \t]*\r?\n", r"\1 ", stacco, flags=re.I)
@@ -643,6 +651,12 @@ def trova_date(testo: str, anno_rif: int | None = None, anni_contesto: bool = Tr
             except ValueError:
                 continue
             aggiungi(DataTrovata(m.start(), m.end(), d, gran, _comp(m, ["sett", "g", "ord", "m", "a"])))
+    for m in RE_MESE_BARRE.finditer(testo):  # «12/mar/2024», «3/Apr/24», «[12/Mar/2024:10:22:01 +0100]»
+        try:
+            d = dt.date(_anno(m["a"], anno_rif)[0], _mese(m["m"]), int(m["g"]))
+        except (KeyError, ValueError):
+            continue
+        aggiungi(DataTrovata(m.start(), m.end(), d, "giorno", _comp(m, ["g", "m", "a"])))
     for m in RE_MESE_ANNO.finditer(testo):
         aggiungi(DataTrovata(m.start(), m.end(), dt.date(int(m["a"]), _mese(m["m"]), 15), "mese", _comp(m, ["m", "a"])))
     per_inizio_m = {d.inizio: d for d in trovate}

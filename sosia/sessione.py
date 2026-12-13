@@ -2328,6 +2328,9 @@ class Sessione:
                                for x in date)] if _RE_LETTERA_IN_CIFRE.search(testo) else []
             for d in ocr:
                 d.ferma = False
+            if ocr:  # «nata il 0l/05/1990»: la data, non un numero di pratica cambiato cifra per cifra («1l/81/1990»)
+                schemi = [s for s in schemi if not (s.tipo in ("PRATICA", "CODICE", "NUMERO")
+                                                    and any(d.inizio <= s.inizio and s.fine <= d.fine for d in ocr))]
             if ocr:  # «11 gennaio I943»: la data intera prende il posto di «11 gennaio»
                 date = sorted([x for x in date if not any(d.inizio <= x.inizio and x.fine <= d.fine for d in ocr)] + ocr,
                               key=lambda d: d.inizio)

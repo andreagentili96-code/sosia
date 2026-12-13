@@ -6,6 +6,15 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- A birth date misread by OCR with «/» or «-» («nata il 0l/05/1990», «nata il 12-O4-1968») becomes a valid fake date,
+  like the same date with dots. Before, it was changed digit by digit like a case number («1l/81/1990»): an impossible
+  month and the real year.
+- A town hyphenated at the end of a line after «nata a» («nata a Mi-\nlano il …») is replaced in full and the birth
+  date after it moves. «nata» split by a hyphen or by OCR spaces («na-\nta a», «nat a a») still introduces the birth
+  date. Before, half of the town and the birth date stayed real.
+- A date with the month in letters between slashes or hyphens («scadenza 12/mar/2024», «15/GIU/2024», «il 3/Apr/24»,
+  log lines «[12/Mar/2024:10:22:01 +0100]») is a date, not a case number. Before, it became an impossible date
+  («60/mar/2024»); now it stays as it is when only birth dates move, and moves like the other dates otherwise.
 - A name misread by OCR with «0», «1» or «l» («Sig. Mari0 Rossi», «MEMOLI SlMONA») is replaced in full the first time
   it appears. Before, it was only replaced if the person was already known with the clean spelling.
 - A first name or surname split by an OCR space («il sig. Gen naro Esposito», «dr. Fran cesco Neri») is replaced in

@@ -1469,6 +1469,9 @@ def _comune_intero(nome: str) -> bool:
     return n in COMUNI or n in dati.LUOGHI_IT or n in dati.COMUNI_UFF
 
 
+_SILLABA_COMUNE = re.compile(r"-[ \t]*\r?\n[ \t]*([^\W\d_]+)(?![\w'’])")
+
+
 def _allunga_comune(testo: str, a: int, fine: int) -> int:
     """«nato a San Giorgio| a Cremano», «residente a Fiorano|\\nCanavese»: il nome del comune continua con «a», «de'»
     o dopo un a capo, purché il nome intero sia un comune o un luogo degli elenchi."""
@@ -1706,6 +1709,10 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
                 continue
             fine = m.end() if m.group("prov") and c == m.group("citta") else m.start("citta") + len(c)
             fine = _allunga_comune(testo, m.start("citta"), fine)
+            sill = _SILLABA_COMUNE.match(testo, fine)  # «nata a Mi-\nlano»: il comune sillabato a fine riga
+            if sill and sill.group(1).islower() and _comune_intero(testo[m.start("citta"):fine] + sill.group(1)):
+                prov = re.match(r"[ \t]*\([A-Z]{2}\)", testo[sill.end():sill.end() + 8])
+                fine = sill.end() + (prov.end() if prov else 0)
             # il nome senza la sigla della provincia: «San Mango sul Calore (AV)»
             intero = norm(re.sub(r"\s+", " ", testo[m.start("citta"):max(fine, m.start("citta") + len(c))]
                                  if fine != m.end() or not m.group("prov") else c))
@@ -1770,6 +1777,11 @@ RE_NORMATIVA_EN = re.compile(r"(?i)(?:section|sec\.|§|u\.?s\.?c\.?|c\.?f\.?r\.?
 RE_ANNI = re.compile(r"(?:19|20)\d\d[\-/](?:(?:19|20)?\d\d)")
 
 
+_MESI_LETTERE = ("gen|genn|gennaio|feb|febb|febbraio|mar|marzo|apr|aprile|mag|maggio|giu|giugno|lug|luglio|ago|agosto|set|sett|"
+                 "settembre|ott|ottobre|nov|novembre|dic|dicembre|jan|may|jun|jul|aug|sep|sept|oct|dec")
+_RE_DATA_MESE_LETTERE = re.compile(rf"(?i)[0-3]?\d([/\-])(?:{_MESI_LETTERE})\1(?:(?:19|20)\d\d|\d\d)")
+
+
 def _codice_plausibile(v: str) -> bool:
     cifre = sum(c.isdigit() for c in v)
     lettere = sum(c.isalpha() for c in v)
@@ -1777,6 +1789,8 @@ def _codice_plausibile(v: str) -> bool:
     if (RE_ANNI.fullmatch(v) or re.fullmatch(r"\d{1,2}[/\-]\d{1,2}(?:[/\-]\d{2,4})?", v)
             or re.fullmatch(r"(?:19|20)\d\d[/\-]\d{1,2}[/\-]\d{1,2}", v)):
         return False  # «2019-2024», «2024/25», date
+    if _RE_DATA_MESE_LETTERE.fullmatch(v):
+        return False  # «12/mar/2024», «3-Apr-24», «15/GIU/2024»: una data col mese in lettere
     if lettere and not cifre >= 3:
         return False
     if lettere and re.fullmatch(r"[A-Za-z]{1,3}\d{1,2}|[A-Z]\d{3}", v):

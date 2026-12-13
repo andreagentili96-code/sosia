@@ -87,3 +87,14 @@ def test_campi_cognome_e_nome_di_un_modulo():
 def test_intestazione_cognome_nome_senza_valori_resta():
     t = "Cognome Nome Data di nascita Luogo di nascita"
     assert giro(sessione(), t) == t
+
+
+def test_campi_cognome_e_nome_con_due_nomi_di_battesimo():
+    """«COGNOME: OKAFOR\n  NOME: CHINEDU EMMANUEL»: i due campi letti insieme prendevano solo il primo nome e il
+    secondo («EMMANUEL») restava vero accanto al nome finto."""
+    for t, veri in (("Lavoratore\n  COGNOME: OKAFOR\n  NOME: CHINEDU EMMANUEL\n", ("OKAFOR", "CHINEDU", "EMMANUEL")),
+                    ("Cognome: Barbieri Nome: Lucia Maria\n", ("Barbieri", "Lucia", "Maria"))):
+        f = giro(sessione(), t)
+        for w in veri:
+            assert not parola(w, f), (w, f)
+        assert re.search(r"(?i)cognome", f) and re.search(r"(?i)(?<![\w])nome", f), f

@@ -202,3 +202,13 @@ def test_prefissi_stradali_abbreviati():
     f = giro(s, "abita in V.lo Sbarra 14, Salerno")
     g = giro(s, "abita in Via Sbarra 14, Salerno")
     assert f.split(", ")[-1] == g.split(", ")[-1], (f, g)  # la stessa città finta che con «Via»
+
+
+def test_mittenti_di_una_chat_con_i_due_punti_restano_persone():
+    """«[21/10/2026, 07:50] Paolo Treccani: …»: i due punti dopo il mittente erano presi per l'etichetta della cella
+    dopo, il cognome restava vero (anche «Hoxha Elira:» e poi «benvenuta Elira!»)."""
+    t = ("[21/10/2026, 07:50] Paolo Treccani: l'ascensore e' guasto\n[22/10/2026, 12:10] Hoxha Elira: buongiorno\n"
+         "[22/10/2026, 12:11] Franco: benvenuta Elira!\n[23/10/2026, 21:30] Gigi Mombelli: rumori\n")
+    f = giro(sessione(), t)
+    for w in ("Treccani", "Elira", "Mombelli", "Hoxha"):
+        assert not parola(w, f), (w, f)

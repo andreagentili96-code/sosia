@@ -96,6 +96,7 @@ _VAL_CAMPO = rf"[{_UP}][{_LO}]+(?:['’][{_UP}][{_LO}]+)?|[{_UP}]{{2,}}(?:['’]
 RE_CAMPI_COGNOME_NOME = re.compile(
     rf"(?<![\w])(?P<e1>(?i:cognome|nome)){_DOPO_CAMPO}(?P<v1>{_VAL_CAMPO})(?:[ \t]*[,;|]?[ \t]*|[ \t]*\n[ \t]*)"
     rf"(?P<e2>(?i:cognome|nome)){_DOPO_CAMPO}(?P<v2>{_VAL_CAMPO})(?![\w'’])")
+_RE_ALTRO_NOME_CAMPO = re.compile(rf"[ \t]+({_VAL_CAMPO})(?![\w'’:])")  # «NOME: CHINEDU EMMANUEL»: il secondo nome
 
 
 # cella tutta maiuscola di due-quattro parole, fra TAB o colonne di spazi (scadenzari, libri soci, elenchi stampati)
@@ -234,8 +235,11 @@ def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = Tru
         w = m.group(0)
         if _GIU.abbreviazione_col_punto(testo, m.end(), w):
             break  # «Anna Brafumardu Pres. Rel.»: «Pres.» è il presidente, non un pezzo del cognome
-        if (parole or dopo_nome) and testo[m.end():m.end() + 1] == ":" and " " not in w and norm(w) not in COGNOMI:
-            break  # «Nominativo: Galdi Anna Qualifica: impiegata»: la parola con i due punti è l'etichetta dopo
+        if ((parole or dopo_nome) and testo[m.end():m.end() + 1] == ":" and " " not in w and norm(w) not in COGNOMI
+                and re.search(rf"[{_UP}{_LO}][ \t]*:", testo[testo.rfind("\n", 0, pos) + 1:pos])):
+            # «Nominativo: Galdi Anna Qualifica: impiegata»: la parola con i due punti è l'etichetta dopo, se la persona
+            # viene già da un'etichetta sulla stessa riga (non il mittente di una chat, «[…, 07:50] Paolo Treccani: …»)
+            break
         if " " in w and norm(w) not in COGNOMI and norm(w.split()[-1]) in dati.LESSICO_NON_NOMI:
             break  # «ESTREMI DEL VERSAMENTO» letto «ESTR EMI DEL VERSAMENTO»: «DEL VERSAMENTO» non è un cognome
         secondo_nome = dopo_nome and not parole and norm(w) in NOMI_BASE and norm(w) not in dati.NOMI_PAROLA  # «Paolo Maria»
@@ -629,10 +633,18 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         if e1 == e2 or any(n in ("nome", "cognome") or n in dati.LESSICO_NON_NOMI or n in dati.NON_NOMI
                            or (n in _PAROLE_COMUNI and n not in NOMI and n not in COGNOMI) for n in ns):
             continue
+        etichette = [e1, e2]
+        if e2 == "nome":  # «NOME: CHINEDU EMMANUEL»: gli altri nomi di battesimo sulla stessa riga sono della persona
+            while len(parole) < 4:
+                x = _RE_ALTRO_NOME_CAMPO.match(testo, parole[-1][1])
+                if not x or norm(x.group(1)) not in NOMI or x.group(1).isupper() != m.group("v2").isupper():
+                    break
+                parole.append((x.start(1), x.end(1), x.group(1)))
+                etichette.append("nome")
         prima = len(out)
         aggiungi(parole, "etichetta", 0.95)
         if len(out) > prima:
-            out[-1].ruoli = [(e, a, b, None) for e, (a, b, _) in zip((e1, e2), parole)]
+            out[-1].ruoli = [(e, a, b, None) for e, (a, b, _) in zip(etichette, parole)]
     # Dizionario: un nome di battesimo vicino a una parola maiuscola.
     for m in map(_dopo_causale, PAROLA_NOME.finditer(testo)):
         w = m.group(0)

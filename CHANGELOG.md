@@ -5,6 +5,19 @@ All notable changes to this project are documented here. Format based on
 
 ## [Unreleased]
 
+### Added
+- `sosia map clean --session NAME [--dry-run]` (`sosia mappa pulisci --sessione NOME [--prova]`) removes from the map of
+  a session the entries that are not personal data: Italian or legal dictionary words (also plural or upper case),
+  protected words, pieces of less than 3 letters and pure numbers. Surnames that are also words («Rossi», «Ferro»,
+  «Conte») stay if they were seen next to a first name or after a title. `--dry-run` prints only how many entries would
+  go, by category. Without it, an encrypted copy of the previous map is saved next to the session (and deleted with it).
+- `sosia redo --session NAME FOLDER` (`sosia rifai`) rewrites the fake texts already produced, without reading the
+  documents again: each file goes back to the real values in memory only (previous map), is pseudonymised again with the
+  clean map and the current rules, and is replaced atomically. The real text is never written to disk; files already
+  redone are skipped, so an interrupted run can be started again. Only numbers are printed.
+- `sosia verify` also counts dictionary words replaced, protected names with more than one fake name and people with
+  more than one fake name for variants of the same writing (numbers only).
+
 ### Fixed
 - The local part of a fake e-mail written by the model with another domain («fausto.ferrandi@libero.it»,
   «fausto.ferrandi at gmail.com») is restored whole. Before, only the first name came back and the result was half real

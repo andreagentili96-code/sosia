@@ -199,6 +199,28 @@ sosia sessions --purge                                         # delete expired 
 sosia verify --session case-42 output/                         # leak check: counts only, map opened read-only
 ```
 
+`sosia verify` also counts dictionary words replaced by a fake, protected names (`intoccabili`, courts, health
+authorities, regions and towns with their place) written with more than one fake name, and people with more than one
+fake name for variants of the same writing («Rossi», «Ross i», «R0ssi»). Only numbers are printed.
+
+**Old sessions.** A long-lived session created by older versions can hold entries that are not personal data (common
+words, legal words, word pieces, numbers). Two commands clean it up without reading the documents again:
+
+```bash
+sosia map clean --session case-42 --dry-run    # how many entries would go, by category (nothing changes)
+sosia map clean --session case-42              # remove them; an encrypted copy of the previous map is kept
+sosia redo --session case-42 output/           # rewrite the fake texts already produced with the clean map
+```
+
+`map clean` removes the entries whose real value is an Italian or legal dictionary word (also plural or upper case), a
+protected word, a piece of less than 3 letters or a pure number. A surname that is also a word («Rossi», «Ferro»,
+«Conte») stays if the session saw it next to a first name or after a title (Sig., Avv., Dott.). The copy of the previous
+map is encrypted like the vault and is deleted with the session. `redo` brings every text file of the folder back to
+the real values **in memory only**, with the previous map, and pseudonymises it again with the clean map and the current
+rules: the real text is never written to disk. Each file is replaced atomically (a temporary file with the fake text,
+then a rename), the map is saved before the file, and files already redone are skipped: an interrupted run can simply be
+started again. It prints only numbers (files redone, replacements removed, new replacements).
+
 ### Optional local NER (GLiNER)
 
 The model is not in this repository and Sosia never downloads anything at run time. Fetch it once, on purpose:

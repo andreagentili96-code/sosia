@@ -449,6 +449,14 @@ class Esito:
     dettagli: list = field(default_factory=list, repr=False)
 
 
+def _titolo_prima(testo: str, a: int) -> bool:
+    """Un titolo («avv.», «Sig.ra», «Dott.») subito prima della posizione `a`, o all'inizio del nome stesso."""
+    if R.RE_TITOLO.match(testo, a):
+        return True
+    finestra = testo[max(0, a - 20):a]
+    return any(m.end() == len(finestra) for m in R.RE_TITOLO.finditer(finestra))
+
+
 def _caso_parola(campione: str, parola: str) -> str:
     lettere = [c for c in campione if c.isalpha()]
     if len(lettere) > 1 and all(c.isupper() for c in lettere):
@@ -1191,6 +1199,7 @@ class Sessione:
         self._rx_schemi_intoccabili = [re.compile(x) for x in self.config.schemi_intoccabili]
         self._deboli: dict = {}            # vedi _debole (solo in memoria)
         self.cause_nostre: set = set()     # numeri delle nostre cause («812/2023»): una citazione che li contiene non si congela
+        self.rifatti: set = set()          # impronte (SHA-256) dei file finti già riscritti da «sosia rifai» con questa mappa
         self._zone_giu = (None, [])        # ultimo testo e sue zone giuridiche (solo in memoria)
         self._celle = (None, [], [])       # ultimo testo e sue celle numeriche e di data (testi tabellari, solo in memoria)
         self.zone_viste: set = set()       # impronte delle citazioni e leggi lette negli originali (non il testo)
@@ -2482,6 +2491,11 @@ class Sessione:
                         origine = _lingua_frase(testo, p.parole[0][0]) or "en"
                     self._pool_en = origine == "en"
                 self.registra_persona(" ".join(nomi) or None, cognome, p.genere, vietati)
+                if _titolo_prima(testo, p.inizio):  # «avv. Conte»: la voce è una persona («sosia mappa pulisci» la tiene)
+                    for w in nomi + ([cognome] if cognome else []):
+                        voce = self.unita.get(re.sub(r"\s+", " ", norm(w.strip())))
+                        if voce is not None and not voce.get("t"):
+                            voce["t"] = 1
                 if p.fonte == "minuscolo":  # le occorrenze in minuscolo di questo nome vanno sostituite e ripristinate
                     for w in nomi:
                         if norm(w) in self.unita and not self.unita[norm(w)].get("min"):
@@ -4134,7 +4148,7 @@ class Sessione:
                 "date_sup": self.date_sup, "date_fidate": sorted(self.date_fidate), "finte_note": sorted(self.finte_note), "segnaposti": self.segnaposti, "iniziali": self.iniziali, "convenzione": self.convenzione, "inglese": self.inglese, "lingua": self._lingua,
                 "cause_nostre": sorted(self.cause_nostre), "zone_viste": sorted(self.zone_viste),
                 "date_vere": sorted(self.date_vere), "nascite": self.nascite,
-                "ragioni": self.ragioni, "piva_ferme": sorted(self.piva_ferme)}
+                "ragioni": self.ragioni, "piva_ferme": sorted(self.piva_ferme), "rifatti": sorted(self.rifatti)}
 
     @classmethod
     def da_dizionario(cls, d: dict, ner=None) -> "Sessione":
@@ -4163,6 +4177,7 @@ class Sessione:
         s.nascite = dict(d.get("nascite", {}))
         s.ragioni = {k: dict(v) for k, v in d.get("ragioni", {}).items()}
         s.piva_ferme = set(d.get("piva_ferme", []))
+        s.rifatti = set(d.get("rifatti", []))
         s.unita_finte = {norm(u["f"]): n for n, u in s.unita.items()}
         s.valori_finti = {f"{k.split('|', 1)[0]}|{canon(k.split('|', 1)[0], v['f'])}": k for k, v in s.valori.items()}
         s._toccata()
@@ -4204,7 +4219,7 @@ class Sessione:
                     conflitti.append({"campo": campo, "chiave": k})
         out.setdefault("persone", [])
         out["persone"] += [p for p in mio["persone"] if p not in out["persone"]]
-        for campo in ("date_ferme", "date_fidate", "finte_note", "cause_nostre", "zone_viste", "date_vere"):
+        for campo in ("date_ferme", "date_fidate", "finte_note", "cause_nostre", "zone_viste", "date_vere", "rifatti"):
             out[campo] = sorted(set(out.get(campo, [])) | set(mio[campo]))
         estremi = list(out.get("date_finte") or []) + list(mio["date_finte"])
         out["date_finte"] = [min(estremi), max(estremi)] if estremi else []
@@ -4216,11 +4231,15 @@ class Sessione:
             else:
                 ragioni[k] = {**ragioni[k], "p": sorted(set(ragioni[k].get("p", [])) | set(v.get("p", [])))}
         out["piva_ferme"] = sorted(set(out.get("piva_ferme", [])) | set(mio["piva_ferme"]))
-        nuova = type(self).da_dizionario(out, self.ner)
+        self._adotta(type(self).da_dizionario(out, self.ner))
+        return conflitti
+
+    def _adotta(self, nuova: "Sessione"):
+        """Prende la mappa di `nuova` (stessa sessione) e rifà le cache in memoria."""
         for k in ("creata", "scadenza", "delta", "unita", "unita_finte", "persone", "valori", "valori_finti", "civici",
                   "cap", "date_ferme", "date_finte", "date_sup", "date_fidate", "finte_note", "segnaposti", "iniziali",
                   "convenzione", "inglese", "_lingua", "cause_nostre", "zone_viste", "date_vere", "nascite",
-                  "ragioni", "piva_ferme"):
+                  "ragioni", "piva_ferme", "rifatti"):
             setattr(self, k, getattr(nuova, k))
         self._indice_ragioni = None
         self._n_segnaposto = max(self._n_segnaposto, nuova._n_segnaposto)
@@ -4228,7 +4247,29 @@ class Sessione:
         self._impronte, self._cache_stessa_data, self._inversi, self._deboli, self._cache_esiti = {}, {}, {}, {}, {}
         self._esauriti = set()
         self._toccata()
-        return conflitti
+
+    def togli_unita(self, chiavi) -> int:
+        """Toglie dalla mappa i nomi e i cognomi `chiavi` (chiavi di `unita`), con le persone e le iniziali che li
+        usano («sosia mappa pulisci»). Le impronte dei file rifatti si azzerano: con un'altra mappa vanno rifatti."""
+        chiavi = set(chiavi) & set(self.unita)
+        if not chiavi:
+            return 0
+        d = self.a_dizionario()
+        d["unita"] = {k: v for k, v in self.unita.items() if k not in chiavi}
+        persone, viste = [], set()
+        for p in self.persone:
+            nomi = [n for n in p.get("nomi") or [] if n not in chiavi]
+            cg = p.get("cognome") if p.get("cognome") not in chiavi else None
+            if (nomi or cg) and (tuple(nomi), cg) not in viste:
+                viste.add((tuple(nomi), cg))
+                persone.append({**p, "nomi": nomi, "cognome": cg})
+        d["persone"] = persone
+        d["iniziali"] = {k: v for k, v in self.iniziali.items() if k.rsplit("|", 1)[0] not in chiavi}
+        d["rifatti"] = []
+        self._adotta(type(self).da_dizionario(d, self.ner))
+        self._persone_ind = None
+        self._cache_cf, self._cache_minuscolo = _Crescente(), _Crescente()
+        return len(chiavi)
 
     def riepilogo(self) -> dict:
         """Solo conteggi: si può registrare senza rivelare nulla."""

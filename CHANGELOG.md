@@ -6,6 +6,16 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- A name misread by OCR with «0», «1» or «l» («Sig. Mari0 Rossi», «MEMOLI SlMONA») is replaced in full the first time
+  it appears. Before, it was only replaced if the person was already known with the clean spelling.
+- A first name or surname split by an OCR space («il sig. Gen naro Esposito», «dr. Fran cesco Neri») is replaced in
+  full. Before, only the first piece changed and the rest of the name stayed real.
+- A name hyphenated at the end of a line («la sig.ra Lu-\ncia Barbieri», «Lucia Bar-\nbieri») is replaced in full,
+  keeping the hyphen and the line break. Before, the name stayed real or became a mix of real and fake pieces.
+- A name written with spaced letters in a PDF («S I M O N A   M E M O L I», «M E M O L I  Simona») is replaced with
+  a fake written with the same spacing. Before, it stayed real.
+- Form fields «Cognome» and «Nome» rendered as text («Cognome Barbieri Nome Lucia», «Nome: Gennaro Cognome:
+  Pappalardo», one label per line) replace both the surname and the first name. Before, the surname stayed real.
 - E-mails, chats and notes: Romanian names with comma-below letters («Ștefănescu», «Bianca Țurcanu») are recognised;
   a phone number with «0039» or with the area code in brackets («(081) 5551234») gets the same fake as the bare number;
   the same e-mail address in upper and lower case gets one fake; addresses written as «mario punto rossi chiocciola

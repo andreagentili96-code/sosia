@@ -89,6 +89,14 @@ RE_CAMPO_MODELLO = re.compile(
     rf"(?<![\w])(?i:cognome)(?:,[ \t]*(?i:denominazione[ \t]+o[ \t]+ragione[ \t]+sociale))?[ \t]+(?P<v1>{_VAL_MODELLO}){_FINE_CAMPO}"
     rf"|(?<![\w])(?i:nome)[ \t]+(?P<v2>{_VAL_MODELLO}){_FINE_CAMPO}")
 
+# le due etichette di un modulo reso testo, in un ordine o nell'altro, con o senza i due punti, sulla stessa riga o una
+# per riga: «Cognome Barbieri Nome Lucia», «Nome: Gennaro Cognome: Pappalardo», «COGNOME\nBARBIERI\nNOME\nLUCIA»
+_DOPO_CAMPO = r"(?:[ \t]*:[ \t]*(?:\n[ \t]*)?|[ \t]*\n[ \t]*|[ \t]+)"
+_VAL_CAMPO = rf"[{_UP}][{_LO}]+(?:['’][{_UP}][{_LO}]+)?|[{_UP}]{{2,}}(?:['’][{_UP}]+)?"
+RE_CAMPI_COGNOME_NOME = re.compile(
+    rf"(?<![\w])(?P<e1>(?i:cognome|nome)){_DOPO_CAMPO}(?P<v1>{_VAL_CAMPO})(?:[ \t]*[,;|]?[ \t]*|[ \t]*\n[ \t]*)"
+    rf"(?P<e2>(?i:cognome|nome)){_DOPO_CAMPO}(?P<v2>{_VAL_CAMPO})(?![\w'’])")
+
 
 # cella tutta maiuscola di due-quattro parole, fra TAB o colonne di spazi (scadenzari, libri soci, elenchi stampati)
 RE_CELLA_MAIUSCOLA = re.compile(r"(?:^|(?<=\t)|(?<=  ))[ ]?([A-ZÀ-Ý][A-ZÀ-Ý'’]+(?: [A-ZÀ-Ý][A-ZÀ-Ý'’]+){1,3})(?=\t|  |[ ]?$)", re.M)
@@ -566,6 +574,17 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
         if not any(norm(p[2]) in dati.LESSICO_NON_NOMI or norm(p[2]) in dati.NON_NOMI and norm(p[2]) not in _PARTICELLE_COGNOME
                    for p in parole):
             aggiungi(parole, "etichetta", 0.9)
+    for m in RE_CAMPI_COGNOME_NOME.finditer(testo):  # «Cognome Barbieri Nome Lucia»: le etichette dicono i ruoli
+        e1, e2 = m.group("e1").lower(), m.group("e2").lower()
+        parole = [(m.start(k), m.end(k), m.group(k)) for k in ("v1", "v2")]
+        ns = [norm(p[2]) for p in parole]
+        if e1 == e2 or any(n in ("nome", "cognome") or n in dati.LESSICO_NON_NOMI or n in dati.NON_NOMI
+                           or (n in _PAROLE_COMUNI and n not in NOMI and n not in COGNOMI) for n in ns):
+            continue
+        prima = len(out)
+        aggiungi(parole, "etichetta", 0.95)
+        if len(out) > prima:
+            out[-1].ruoli = [(e, a, b, None) for e, (a, b, _) in zip((e1, e2), parole)]
     # Dizionario: un nome di battesimo vicino a una parola maiuscola.
     for m in map(_dopo_causale, PAROLA_NOME.finditer(testo)):
         w = m.group(0)

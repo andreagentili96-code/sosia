@@ -212,6 +212,23 @@ _RE_OCR_SPEZZATA = re.compile(rf"(?<![\w])(?=([{dati.LETTERE_MAIUSCOLE}][{dati.L
                               rf"([{dati.LETTERE_MINUSCOLE}]{{2,}})(?![\w])|([{dati.LETTERE_MAIUSCOLE}]+) "
                               rf"([{dati.LETTERE_MAIUSCOLE}]{{2,}})(?![\w]))")
 _GEMELLE_OCR = {"0": "o", "1": "il", "l": "i"}
+# «Lu-\ncia», «BAR-\nBIERI»: una parola sillabata a fine riga (il trattino e l'a capo restano nel finto)
+_RE_OCR_SILLABATA = re.compile(rf"(?<![\w-])([{dati.LETTERE_MAIUSCOLE}][{_L_OCR}]*)-[ \t]*\r?\n[ \t]*"
+                               rf"([{dati.LETTERE_MINUSCOLE}]+|[{dati.LETTERE_MAIUSCOLE}]+)(?![\w])")
+# «S I M O N A   M E M O L I»: lettere spaziate dei PDF, almeno tre, la prima maiuscola
+_RE_OCR_SPAZIATA = re.compile(rf"(?<![\w])[{dati.LETTERE_MAIUSCOLE}](?: [{_L_OCR}]){{2,}}(?![\w])")
+_RE_SPAZI_FRA = re.compile(r"[ \t]{2,}")
+
+
+def _testo_ricomposto(testo: str, a: int, b: int, sost: list) -> str:
+    """testo[a:b] con i pezzi ricomposti (`sost`: [(inizio, fine, forma pulita)], ordinati) al loro posto."""
+    out, cur = [], a
+    for x, y, p in sost:
+        if a <= x and y <= b:
+            out += [testo[cur:x], p]
+            cur = y
+    out.append(testo[cur:b])
+    return "".join(out)
 _PREPOSIZIONI_LUOGO = {"a", "ad", "da", "per", "in", "verso", "di", "presso", "tra", "fra"}
 RE_ANNOTAZIONE_ETA = re.compile(r" ?\[(?:età \d{1,3} ann[oi]|age \d{1,3})\]")
 
@@ -1315,7 +1332,15 @@ class Sessione:
         cls = classe_caso(pulita)
         f = voce_p["f"]
         finto = f.upper() if cls == "upper" else f.lower() if cls == "lower" else applica_caso(pulita, f, True)
-        if " " in w and " " not in pulita:  # «Esp osito» → «Zan ardi»
+        sep = re.search(r"-[ \t]*\r?\n[ \t]*", w)
+        if re.fullmatch(r"\S(?: \S){2,}", w) and w.replace(" ", "") == pulita:  # «M E M O L I» → «Z A N A R D I»
+            if " " in finto:
+                return None
+            rotto = " ".join(finto)
+        elif sep and "\n" not in pulita:  # «Bar-\nbieri» → «Zan-\nardi»
+            k = min(max(1, sep.start()), len(finto) - 1)
+            rotto = finto[:k] + sep.group(0) + finto[k:]
+        elif " " in w and " " not in pulita:  # «Esp osito» → «Zan ardi»
             k = min(max(1, w.index(" ")), len(finto) - 1)
             rotto = finto[:k] + " " + finto[k:]
         elif len(w) == len(pulita) and " " not in finto:
@@ -1369,7 +1394,118 @@ class Sessione:
                 fine = m.start() + len(w)
                 out.append(R.Span(m.start(), fine, "NOME" if voce["ruolo"] == "nome" else "COGNOME", w, 1.0,
                                   {"nuovo": self._forma_finta(voce, w, voce["f"], False)}))
+        # parole sillabate a fine riga e lettere spaziate di persone note: «Bar-\nbieri», «M E M O L I»
+        for a, b, pulita, tipo in self._ricomposte_ocr(testo, lambda p: re.sub(r"\s+", " ", norm(p)) in self.unita,
+                                                       ("sillabata", "spaziata")):
+            w = testo[a:b]
+            voce = self.unita.get(re.sub(r"\s+", " ", norm(w))) or self._variante_ocr(w, pulita)
+            if voce is not None and re.sub(r"[\s-]", "", voce.get("r", "")).lower() == norm(pulita):
+                out.append(R.Span(a, b, "NOME" if voce["ruolo"] == "nome" else "COGNOME", w, 1.0,
+                                  {"nuovo": self._forma_finta(voce, w, voce["f"], False)}))
         return out
+
+    def _ricomposte_ocr(self, testo: str, buona, tipi=("cifra", "spezzata", "sillabata", "spaziata"),
+                        spaziate_tutte: bool = False) -> list:
+        """Parole di nome rovinate dalla lettura: [(inizio, fine, forma pulita, tipo)], disgiunte. `buona(pulita)` dice
+        se la forma pulita va presa (un nome degli elenchi, una persona nota). Tipi: «cifra» («Mari0», «SlMONA»),
+        «spezzata» («Gen naro»), «sillabata» («Lu-\\ncia»), «spaziata» («S I M O N A»; con `spaziate_tutte` presa
+        sempre: decide chi legge le persone)."""
+        out = []
+        if "cifra" in tipi:
+            for rx in (_RE_OCR_CIFRA, _RE_OCR_ELLE):
+                for m in rx.finditer(testo):
+                    w = m.group(0)
+                    if len(w) < 4 or not w[:1].isupper():
+                        continue
+                    p = next((p for p in self._pulite_ocr(w) if buona(p)), None)
+                    if p is not None:
+                        out.append((m.start(), m.end(), p, "cifra"))
+        if "spezzata" in tipi:
+            for m in _RE_OCR_SPEZZATA.finditer(testo):
+                a, b = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+                na, nb = norm(a), norm(b)
+                # «Per la» (Perla), «Ma rio», «Anna maria»: pezzi che sono già parole o nomi restano come sono
+                if (len(a) + len(b) < 5 or len(a) < 2 or na in PF.PAROLE_COMUNI or na in dati._GREZZE_IT or na in R.NOMI_BASE
+                        or na in R.COGNOMI_BASE or nb in R.NOMI or (a.isupper() and nb in PF.PAROLE_COMUNI)
+                        or not buona(a + b)):
+                    continue
+                out.append((m.start(), m.start() + len(a) + 1 + len(b), a + b, "spezzata"))
+        if "sillabata" in tipi and "-" in testo:
+            for m in _RE_OCR_SILLABATA.finditer(testo):
+                a, b = m.group(1), m.group(2)
+                if not ((a[1:].islower() or len(a) == 1) and b.islower() or len(a) > 1 and a.isupper() and b.isupper()):
+                    continue
+                p = a + b
+                if len(p) >= 4 and buona(p):
+                    out.append((m.start(), m.end(), p, "sillabata"))
+        if "spaziata" in tipi:
+            for m in _RE_OCR_SPAZIATA.finditer(testo):
+                p = m.group(0).replace(" ", "")
+                if spaziate_tutte or buona(p):
+                    out.append((m.start(), m.end(), p, "spaziata"))
+        out.sort()
+        disgiunte = []
+        for x in out:
+            if not disgiunte or x[0] >= disgiunte[-1][1]:
+                disgiunte.append(x)
+        return disgiunte
+
+    def _persone_ocr(self, testo: str, persone: list, modo: str) -> list:
+        """Persone mai viste con una parola del nome rovinata dalla lettura («Sig. Mari0 Rossi», «il sig. Gen naro
+        Esposito», «Lu-\\ncia Barbieri», «S I M O N A   M E M O L I»): si cercano sul testo con le parole ricomposte e
+        si registrano con la forma pulita; le occorrenze rovinate prendono poi lo stesso alias con lo stesso difetto
+        (_noti_ocr). Serve un nome di battesimo degli elenchi fra le parole: le parole ricomposte da sole non bastano.
+        Rende le persone, con quelle nuove al posto dei pezzi letti male."""
+        def buona(p: str) -> bool:
+            n = norm(p)
+            return (n in R.NOMI or n in R.COGNOMI) and n not in PF.PAROLE_COMUNI
+
+        rico = self._ricomposte_ocr(testo, buona, spaziate_tutte=True)
+        if not rico:
+            return persone
+        sost = [(a, b, p) for a, b, p, _ in rico]
+        spaziate = [(a, b) for a, b, _, t in rico if t == "spaziata"]
+        for (a1, b1), (a2, b2) in zip(spaziate, spaziate[1:]):  # «S I M O N A   M E M O L I»: un solo spazio fra le due
+            if _RE_SPAZI_FRA.fullmatch(testo, b1, a2):
+                sost.append((b1, a2, " "))
+        for a, b in spaziate:  # «M E M O L I  Simona»
+            m = _RE_SPAZI_FRA.match(testo, b)
+            if m and not any(x == b for x, _, _ in sost) and re.match(r"[^\W\d_]", testo[m.end():m.end() + 1]):
+                sost.append((b, m.end(), " "))
+            m = re.search(r"[^\W\d_]([ \t]{2,})$", testo[max(0, a - 40):a])
+            if m and not any(y == a for _, y, _ in sost):
+                sost.append((a - len(m.group(1)), a, " "))
+        sost.sort()
+        pezzi, inizi, fini, cur, zone = [], [], [], 0, []
+        for a, b, p in sost:
+            pezzi.append(testo[cur:a])
+            inizi.extend(range(cur, a))
+            fini.extend(range(cur + 1, a + 1))
+            if p.strip():
+                zone.append((len(inizi), len(inizi) + len(p)))
+            pezzi.append(p)
+            inizi.extend([a] * len(p))
+            fini.extend([b] * len(p))
+            cur = b
+        pezzi.append(testo[cur:])
+        inizi.extend(range(cur, len(testo)))
+        fini.extend(range(cur + 1, len(testo) + 1))
+        pulito = "".join(pezzi)
+        nuove = []
+        for c in R.candidati_persone(pulito, modo, self._minuscole_doc if modo == "fuga" else None):
+            if not any(x < y2 and x2 < y for x, y, _ in c.parole for x2, y2 in zone):
+                continue
+            if not any(norm(w) in R.NOMI for _, _, w in c.parole):
+                continue
+            parole = [(inizi[x], fini[y - 1], w) for x, y, w in c.parole]
+            nuove.append(R.PersonaCandidata(parole[0][0], parole[-1][1], parole, c.genere, c.confidenza, c.fonte,
+                                            [(r, inizi[x], fini[y - 1], None) for r, x, y, _ in
+                                             (c.ruoli or R.ruoli(c.parole, c.genere))]))
+            for r, x, y, _ in nuove[-1].ruoli:
+                self._parole_ocr[(x, y)] = _testo_ricomposto(testo, x, y, sost)
+        if not nuove:
+            return persone
+        return [p for p in persone if not any(p.inizio < q.fine and q.inizio < p.fine for q in nuove)] + nuove
 
     def registra_persona(self, nome: str | None, cognome: str | None, genere: str | None = None,
                          vietati: set | None = None) -> dict:
@@ -2063,6 +2199,8 @@ class Sessione:
         if not cfg.citta:
             schemi = [s for s in schemi if s.tipo not in ("CITTA", "CAP_CITTA")]
         persone = R.candidati_persone(testo, modo, self._minuscole_doc if modo == "fuga" else None)
+        self._parole_ocr = {}  # parole di nome rovinate dalla lettura -> forma pulita con cui si registrano
+        persone = self._persone_ocr(testo, persone, modo)
         # «nato a Nocera Inferiore», «Tribunale di Salerno»: una parola presa per cognome solo perché maiuscola o perché
         # è anche un cognome, dentro un luogo riconosciuto come tale, è un pezzo del luogo
         luoghi = [(x.inizio, x.fine) for x in schemi if x.tipo in ("CITTA", "CAP_CITTA", "UFFICIO") and x.confidenza >= 0.75]
@@ -2242,9 +2380,9 @@ class Sessione:
                 ruoli = p.ruoli or (EN.ruoli_en(p.parole) if en and (lingua != "it" or not noti) else R.ruoli(p.parole, p.genere))
                 for ruolo, a, b, _ in ruoli:
                     if ruolo == "nome":
-                        nomi.append(testo[a:b])
+                        nomi.append(self._parole_ocr.get((a, b)) or testo[a:b])
                     else:
-                        cognome = testo[a:b]
+                        cognome = self._parole_ocr.get((a, b)) or testo[a:b]
                 # «Di», «DEL», «Dl» da soli non sono mai un nome né un cognome
                 nomi = [x for x in nomi if norm(x) not in GIU.PAROLE_FUNZIONE
                         or (norm(x) in _NOMI_FUNZIONE and x[:1].isupper() and cognome)]  # «Nello Tripodi», «MELIS NELLO»

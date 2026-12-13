@@ -47,11 +47,16 @@ LESSICO = {norm(w) for w in (_COMUNI_IT + " " + _COMUNI_EN).split()}
 _NOMI = {norm(x) for x in dati.NOMI_M + dati.NOMI_F}
 _COGNOMI = {norm(x) for x in dati.COGNOMI}
 _COMUNI = {norm(c[0]) for c in dati.COMUNI}
+_RE_TITOLO_PRIMA = re.compile(r"(?<![\w.])" + dati.TITOLI + r"[ \t]+$")
 NOTI = _NOMI | _COGNOMI | _COMUNI | dati.LUOGHI_IT  # nomi dei dizionari estesi: restano «ignoti», li guarda il modello
 
 RE_MAIUSCOLA = re.compile(r"(?<![\w'’])[" + dati.LETTERE_MAIUSCOLE + r"][\w'’-]{1,}")
 RE_SCHEMA = re.compile(r"\d[\d\s./-]{3,}\d|@|[(\[] ?at ?[)\]]|https?://|\b[A-Z]{2}\d{2}[A-Z0-9]{4}|\b[A-Za-z]{6}\d{2}[A-Za-z]\d{2}|\d{2}[A-Za-z]\d{2}|\b\d{5}\b|\b[A-Z]{2}\s?\d{3}\s?[A-Z]{2}\b"
-                       r"|\b(?:[A-Za-z0-9]\.[ ]?){10,}[A-Za-z0-9]")  # «C.F. B.L.L.M.R.C.7.0.A…»: un codice a lettere puntate
+                       r"|\b(?:[A-Za-z0-9]\.[ ]?){10,}[A-Za-z0-9]"  # «C.F. B.L.L.M.R.C.7.0.A…»: un codice a lettere puntate
+                       r"|(?<!\w)[A-Z](?: [A-Za-z]){2,}(?!\w)"  # «S I M O N A»: un nome a lettere spaziate (PDF)
+                       r"|[0-9A-Fa-f]::|(?:[0-9A-Fa-f]{1,4}[:-]){4}[0-9A-Fa-f]"  # IPv6 e MAC in minuscolo («fe80::1ff:…»)
+                       r"|(?i:\b(?:user(?:name|[ ]?id)?|login|utenza|utente|account|nickname|skype|telegram|instagram))"
+                       r"(?:[ \t]*[:=][ \t]*[a-z][\w.\-]{2,40}|[ \t]*[:=]?[ \t]*[A-Za-z][\w.\-]{0,40}(?:\d|[._][A-Za-z]))")  # «Username: lferrari82»
 # email scritta a parole: «mario punto rossi chiocciola gmail punto com», «m rossi at libero dot it»
 RE_EMAIL_PAROLE = re.compile(r"[ \t](?:chiocciola|at)[ \t][\w-]+[ \t](?:punto|dot)[ \t]", re.I)
 RE_TARGA = re.compile(r"\btarg(?:a|he|at[oaie])\b|\btg\.")  # sul testo in minuscolo: targhe di moto e in minuscolo
@@ -60,6 +65,11 @@ RE_DATE_MINUSCOLE = re.compile(r"(?i)\b(?:gennaio|febbraio|marzo|aprile|maggio|g
                                r"dicembre|january|february|march|april|june|july|august|september|october|november|december|"
                                r"u\.\s?s\.|corr\.|corrente|c\.\s?m\.|p\.\s?v\.|q[1-4]|trimestre|quarter|(?:19|20)\d\d|\d{1,2}/\d{1,2})\b")
 RE_INDIRIZZO = re.compile(r"(?i)\b(?:via|viale|piazza|corso|largo|vicolo|località|strada)\s+[A-ZÀ-Ý0-9]")
+# prefissi abbreviati («V.lo San Mandato 4», «Lgo Sbarra 14»): la ricerca solo se il testo in minuscolo ne contiene uno
+_ABBREVIATI = ("v.lo", "vic.", "trav.", "fraz.", "p.le", "p.tta", "l.go", "lgo", "vle", "pza", "pzza", "str.", "v.le",
+               "p.zza", "c.so", "c.da", "loc.")
+RE_INDIRIZZO_ABBREVIATO = re.compile(r"(?i)(?<![\w.])(?:" + "|".join(re.escape(a) for a in _ABBREVIATI)
+                                     + r")(?![\w])\s+[A-ZÀ-Ý0-9]")
 RE_FRASE = re.compile(r"[^.!?\n]+[.!?\n]?")
 
 
@@ -124,13 +134,15 @@ def esamina(testo: str, unita_note: set | frozenset = frozenset(), minuscole: se
     basso = testo.lower()
     schemi = (bool(RE_SCHEMA.search(testo)) or (("punto" in basso or " dot " in basso) and bool(RE_EMAIL_PAROLE.search(testo)))
               or bool(RE_INDIRIZZO.search(testo)) or bool(RE_DATE_MINUSCOLE.search(testo))
+              or (any(a in basso for a in _ABBREVIATI) and bool(RE_INDIRIZZO_ABBREVIATO.search(testo)))
               or _nomi_in_minuscolo(testo, unita_note, note_min))
     maiuscole, ignote = [], []
     for m in RE_MAIUSCOLA.finditer(testo):
         w = m.group(0)
         n = norm(w).strip("-'’")
         if n in LESSICO or n in dati.NON_NOMI:
-            if n not in unita_note:
+            # «il sig. Gentile», «la sig.ra Agosto»: dopo un titolo un cognome che è anche una parola è la persona
+            if n not in unita_note and not (n in _COGNOMI and _RE_TITOLO_PRIMA.search(testo, max(0, m.start() - 14), m.start())):
                 continue
         if (n not in unita_note and n not in NOTI and (w.isupper() or RE_INIZIO_FRASE.search(testo[max(0, m.start() - 6):m.start()]))
                 and (n in PAROLE_COMUNI or (minuscole and w.lower() in minuscole))):

@@ -6,6 +6,114 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- The local part of a fake e-mail written by the model with another domain («fausto.ferrandi@libero.it»,
+  «fausto.ferrandi at gmail.com») is restored whole. Before, only the first name came back and the result was half real
+  and half fake. A fake postal code alone is restored after the word «CAP»; without it, it is reported in `incerti`.
+- Long texts in a single line (text taken from a PDF without line breaks) are no longer slow. Before, every date and
+  every upper case name read the whole line again, and 200 KB took about 30 seconds instead of 6.
+- Court names split by OCR («TRIBUN ALE DI SALERNO», «Tribu nale di Salerno», «Corte d'Ap pello di Napoli») are read
+  as courts. Before, with `atti_pubblici=True` the town of the court was changed.
+- Upper case lines of bank statements («ESTRATTO CONTO AL 31 DICEMBRE 2024 SALDO CONTABILE», «IT 2024 DICHIARAZIONE
+  ANNUALE») are no longer read as an IBAN. An IBAN with a wrong check digit and a whole word inside is not an IBAN.
+- European case law identifiers («ECLI:IT:CASS:2021:12345CIV») stay as they are. Before, the end of the code became a
+  postal code with a town or a fake code.
+- «Riga» followed by a number («Riga 12 del quadro RW») is no longer the capital of Latvia. «a Riga», «nato a Riga» are
+  still the town.
+- Two common words next to each other in lower case («il vino rosa costa poco») no longer take the fake of a known
+  person («Rosa Costa»). «mare», «vino», «neve» and a few other words that are also surnames stay words in lower case.
+- A first name followed by a Roman numeral («Università Federico II», «Papa Giovanni Paolo II», «Carlo III») is no
+  longer a person. After a surname («Marco Bellini III») the person is replaced and the numeral stays.
+- A place word before a first name («Teatro Massimo», «Ponte Vittorio», «Aeroporto Leonardo», «Stadio Diego», «Costa
+  Azzurra») is no longer read as «Surname Name». Common surnames before a name («Costa Mario», «Villa Marco») are still
+  replaced.
+- A surname that is also a town («Ferrara», «Messina») is replaced after a title («il sig. Ferrara», «l'avv.
+  Messina», «AVV. FERRARA») and before a first name («Ferrara Antonio», «FERRARA ROSA, nata a…»). Before, it stayed
+  real and only the first name changed. After «a», «di», «per» it is still the town.
+- Lists of recipients written «Surname, Name» («Destinatari: Rossi, Mario; Verdi, Anna») are replaced in full, also
+  when the surname is a common word. Before, «Verdi» stayed real next to a fake first name.
+- The parties of a case («causa Rossi c/ Bianchi», «Ferraioli c. Amendola») are replaced as surnames. Before, they
+  stayed real. Entities and accounting words around «c/» («INPS c/ Comune», «conto c/ corrente») are left alone.
+- Names of four words («Maria Grazia Esposito Abate», «Anna Maria Russo Spena») and a double surname before the first
+  name («Russo Spena Paolo») are replaced in full. Before, one word stayed real.
+- A capital letter with a dot at the start of the next line («Mario Rossi↵P. IVA …», «N. ordine», «S. Giorgio») is no
+  longer read as the initial of the surname at the end of the line above. Before, the label became «A. IVA». Lower
+  case letters («Ferraioli c. Amendola») are no longer initials either.
+- The surname «Gentile» is replaced after a title or a first name («il sig. Marco Gentile», «GENTILE ANNA, nata a…»)
+  and in its other mentions in the same text. The greeting («Gentile Mario,», «Gentile cliente») is left alone.
+- Surnames that are months («Agosto», «Gennaio», «Maggio») are replaced next to a first name or a title («il sig. Dino
+  Maggio», «AGOSTO ANTONIO, nato a…»), and alone with a capital letter in the same text («Agosto ha firmato»). Months
+  in dates («12 Agosto 2024», «a Maggio») stay as they are.
+- «Ricci Maria», «Esposito Maria» (a surname that is also a male first name, before a female first name) are read as
+  surname and first name. Before, Ricci became a male first name and Maria a surname in the whole session.
+- In lists of people («La sig.ra Anna Bianchi e il sig. Luigi Verdi») the title right before the name gives the
+  gender of the fake. Before, the man after «il sig.» got a female first name.
+- A surname with a space after the apostrophe («D' Angelo», «D' Amico») is replaced. Before, only the first name
+  changed.
+- IBANs, card numbers and VAT numbers with double spaces, tabs or non-breaking spaces between the groups («IT80  X030
+  6909 …», «Carta:\t4532\t0151 …», «P.IVA 029  8765  4320») get a fake with the same spacing. Before, they stayed
+  real, or became a placeholder ⟦S…⟧ with non-breaking spaces. Columns of amounts separated by tabs are left alone.
+- A phone number after «Tel.» with an OCR «O» in the area code («Tel. O89 223344», «Tel. O89.22.33.44») is replaced
+  in full. Before, it stayed real or became «O⟦S1⟧».
+- E-mail addresses with mixed case («Mario.Rossi@gmail.com», «mario.rossi@tiscaIi.it» with the OCR «I») get a fake
+  with capitals in the same places and come back exactly. Before, they always became a placeholder ⟦S…⟧.
+- A tax code split into groups and misread by OCR at the same time («BRBLCU90E41 F2O5G») is replaced in full. Before,
+  the last group (the town of birth) stayed real.
+- Foreign phone numbers written in groups («+41 79 555 12 34», «+33 1 42 68 53 00», «+40 721 234 567») get a fake
+  with the same country code and groups. Before, they stayed real or became a placeholder ⟦S…⟧.
+- Usernames and social handles after their label («username gbertolini75», «l'utenza giovanni.bertolini», «Login:
+  gbertolini», «Telegram @gbertolini») are replaced, and a known surname inside them gets its fake. Before, they
+  stayed real or only the first name changed. Common words after «login» or «utente» are left alone.
+- Tax codes, e-mail addresses and IP addresses inside a URL («…/pratica?cf=BRTGNN75M12F839I», «?email=…»,
+  «http://93.41.207.18:8080/admin») get the same fake they get outside it, and the whole URL comes back exactly.
+  Before, the URL stayed real, or became a placeholder ⟦S…⟧ when a name in it changed.
+- A health card number written in groups («80380 00000 12345 67890») and an electronic identity card as printed
+  («CIE n° CA 12345 AB») are replaced in full. Before, only the first group changed or nothing did.
+- MAC addresses («00:1A:2B:3C:4D:5E») and IPv6 addresses, full or shortened («fe80::1ff:fe23:4567:890a»), get a fake
+  of the same shape. Before, they stayed real, «Indirizzo MAC 00» became a fake street, or one group was garbled.
+- A birth date misread by OCR with «/» or «-» («nata il 0l/05/1990», «nata il 12-O4-1968») becomes a valid fake date,
+  like the same date with dots. Before, it was changed digit by digit like a case number («1l/81/1990»): an impossible
+  month and the real year.
+- A town hyphenated at the end of a line after «nata a» («nata a Mi-\nlano il …») is replaced in full and the birth
+  date after it moves. «nata» split by a hyphen or by OCR spaces («na-\nta a», «nat a a») still introduces the birth
+  date. Before, half of the town and the birth date stayed real.
+- A date with the month in letters between slashes or hyphens («scadenza 12/mar/2024», «15/GIU/2024», «il 3/Apr/24»,
+  log lines «[12/Mar/2024:10:22:01 +0100]») is a date, not a case number. Before, it became an impossible date
+  («60/mar/2024»); now it stays as it is when only birth dates move, and moves like the other dates otherwise.
+- A name misread by OCR with «0», «1» or «l» («Sig. Mari0 Rossi», «MEMOLI SlMONA») is replaced in full the first time
+  it appears. Before, it was only replaced if the person was already known with the clean spelling.
+- In a CSV with commas, an e-mail address after other cells («Esposito,carmela.esposito@pec.it») gets a fake and the
+  cells before it stay as they are. Before, the cells were taken as part of the address and the whole row became a
+  placeholder ⟦S…⟧.
+- A tab after a street or a postcode is a cell boundary: «Via Mazzini<TAB>102» and «80121<TAB>Napoli» get a fake
+  street or town and keep their columns, and the header «Via<TAB>Civico» stays as it is. Before, the street became a
+  placeholder ⟦S…⟧, or swallowed the next column («Via Mazzini<TAB>Eboli» gave «Via del Gelso»). A postcode alone in
+  its own table cell still stays as it is, like the other number cells.
+- Address books of a few hundred rows no longer take minutes when many rows need a placeholder: the return check
+  compares altered blocks row by row instead of character by character.
+- Tables with two columns separated by «;» or «,» («Cognome;Nome», «Nome,Cognome») and tables with «|» but no leading
+  border («Nome | Cognome | Tel») replace the first names and surnames in their rows. Before, they stayed real.
+- The address-book form «Rossi, Mario» («Partecipanti: Rossi, Mario; Bianchi, Anna», «"Bianchi, Anna" <…>») replaces
+  the surname too. Before, only the first name changed. A town or a word before the comma («Grazie, Anna») is left
+  alone.
+- A label after a name on the same line («Nominativo: Galdi Anna Qualifica: impiegata») is no longer read as part of
+  the name. Before, the label became the fake surname and the real surname stayed.
+- Names in CSV cells separated by «;», «,» or «|», also between quotes («STANZIONE FELICE;8;6», «| STANZIONE FELICE
+  | 8 |», «Bertolini;Giovanni;333…», «"Rossi","Mario",…»), are replaced like names in cells separated by tabs.
+  Before, they stayed real. Prose with semicolons is left alone.
+- Abbreviated street prefixes («V.lo San Mandato 4», «Lgo», «L.go», «Vle», «Pza», «Pzza», «P.le», «P.tta», «Trav.»,
+  «Vic.», «Fraz.», «Str.») are recognised, and the town after the comma moves with the street. Before, the address
+  stayed real or the prefix was swallowed («Indirizzo: Lgo Sbarra 14» gave «Indirizzo: del Gelso 42»).
+- A document number with the year after the slash («Fattura 0815512/2023», «Pratica n. 3331234/2024») is no longer
+  taken for a phone number: it is handled like other references with the year, and the year stays. Before, the year
+  became a meaningless number («0701815/9083»).
+- A first name or surname split by an OCR space («il sig. Gen naro Esposito», «dr. Fran cesco Neri») is replaced in
+  full. Before, only the first piece changed and the rest of the name stayed real.
+- A name hyphenated at the end of a line («la sig.ra Lu-\ncia Barbieri», «Lucia Bar-\nbieri») is replaced in full,
+  keeping the hyphen and the line break. Before, the name stayed real or became a mix of real and fake pieces.
+- A name written with spaced letters in a PDF («S I M O N A   M E M O L I», «M E M O L I  Simona») is replaced with
+  a fake written with the same spacing. Before, it stayed real.
+- Form fields «Cognome» and «Nome» rendered as text («Cognome Barbieri Nome Lucia», «Nome: Gennaro Cognome:
+  Pappalardo», one label per line) replace both the surname and the first name. Before, the surname stayed real.
 - E-mails, chats and notes: Romanian names with comma-below letters («Ștefănescu», «Bianca Țurcanu») are recognised;
   a phone number with «0039» or with the area code in brackets («(081) 5551234») gets the same fake as the bare number;
   the same e-mail address in upper and lower case gets one fake; addresses written as «mario punto rossi chiocciola

@@ -94,6 +94,20 @@ def finto_ip(rng) -> str:
     return ".".join(str(rng.randint(11, 223)) for _ in range(4))
 
 
+def finto_esadecimale(rng, reale: str) -> str:
+    """IPv6 o indirizzo MAC finto con la stessa forma: ogni cifra esadecimale cambia (maiuscole e minuscole restano),
+    i separatori restano."""
+    out = []
+    maiuscolo = any(c.isupper() for c in reale) and not any(c.islower() for c in reale)
+    for c in reale:
+        if c in "0123456789abcdefABCDEF":
+            x = rng.choice("0123456789abcdef")
+            out.append(x.upper() if maiuscolo else x)
+        else:
+            out.append(c)
+    return "".join(out)
+
+
 def finta_pratica(rng, reale: str, delta_anni: int) -> str:
     """Cifre casuali, lettere invariate; un anno (19xx/20xx) delimitato si sposta come le date."""
     # anche l'anno letto male dall'OCR («2O19», «I998»): con delta 0 resta com'è
@@ -109,7 +123,7 @@ def finta_pratica(rng, reale: str, delta_anni: int) -> str:
 
 def finto_documento(rng, reale: str) -> str:
     s = reale
-    if re.fullmatch(r"80380\d{15}", s):
+    if re.fullmatch(r"80380\d{15}", re.sub(r"\s", "", s)):  # tessera sanitaria, anche a gruppi
         return "80380" + cifre_casuali(rng, 15)
     return come_classi(rng, s, conserva=1 if s[:1].isalpha() else 0)
 

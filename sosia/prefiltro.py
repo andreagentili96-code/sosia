@@ -52,7 +52,10 @@ NOTI = _NOMI | _COGNOMI | _COMUNI | dati.LUOGHI_IT  # nomi dei dizionari estesi:
 RE_MAIUSCOLA = re.compile(r"(?<![\w'’])[" + dati.LETTERE_MAIUSCOLE + r"][\w'’-]{1,}")
 RE_SCHEMA = re.compile(r"\d[\d\s./-]{3,}\d|@|[(\[] ?at ?[)\]]|https?://|\b[A-Z]{2}\d{2}[A-Z0-9]{4}|\b[A-Za-z]{6}\d{2}[A-Za-z]\d{2}|\d{2}[A-Za-z]\d{2}|\b\d{5}\b|\b[A-Z]{2}\s?\d{3}\s?[A-Z]{2}\b"
                        r"|\b(?:[A-Za-z0-9]\.[ ]?){10,}[A-Za-z0-9]"  # «C.F. B.L.L.M.R.C.7.0.A…»: un codice a lettere puntate
-                       r"|(?<!\w)[A-Z](?: [A-Za-z]){2,}(?!\w)")  # «S I M O N A»: un nome a lettere spaziate (PDF)
+                       r"|(?<!\w)[A-Z](?: [A-Za-z]){2,}(?!\w)"  # «S I M O N A»: un nome a lettere spaziate (PDF)
+                       r"|[0-9A-Fa-f]::|(?:[0-9A-Fa-f]{1,4}[:-]){4}[0-9A-Fa-f]"  # IPv6 e MAC in minuscolo («fe80::1ff:…»)
+                       r"|(?i:\b(?:user(?:name|[ ]?id)?|login|utenza|utente|account|nickname|skype|telegram|instagram))"
+                       r"(?:[ \t]*[:=][ \t]*[a-z][\w.\-]{2,40}|[ \t]*[:=]?[ \t]*[A-Za-z][\w.\-]{0,40}(?:\d|[._][A-Za-z]))")  # «Username: lferrari82»
 # email scritta a parole: «mario punto rossi chiocciola gmail punto com», «m rossi at libero dot it»
 RE_EMAIL_PAROLE = re.compile(r"[ \t](?:chiocciola|at)[ \t][\w-]+[ \t](?:punto|dot)[ \t]", re.I)
 RE_TARGA = re.compile(r"\btarg(?:a|he|at[oaie])\b|\btg\.")  # sul testo in minuscolo: targhe di moto e in minuscolo

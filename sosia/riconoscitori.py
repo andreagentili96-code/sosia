@@ -13,7 +13,7 @@ dati.NON_NOMI.update(_DE.TITOLI_EN)
 from .prefiltro import LESSICO as _LESSICO_PRE  # noqa: E402
 from .prefiltro import PAROLE_COMUNI as _PAROLE_COMUNI  # noqa: E402
 
-PRIORITA = {"FERMO": 13, "UFFICIO": 7, "CALCOLO": 12, "CODICE": 5, "CAP": 6, "EMAIL": 10, "IBAN": 10, "CF": 10, "URL": 10, "CARTA": 9, "PIVA": 9, "IP": 9, "DOCUMENTO": 8,
+PRIORITA = {"FERMO": 13, "UFFICIO": 7, "CALCOLO": 12, "CODICE": 5, "CAP": 6, "EMAIL": 10, "IBAN": 10, "CF": 10, "URL": 10, "CARTA": 9, "PIVA": 9, "IP": 9, "UTENTE": 9, "DOCUMENTO": 8,
             "TELEFONO": 8, "TARGA": 7, "PRATICA": 7, "DATA": 6, "INDIRIZZO": 6, "CAP_CITTA": 6, "AZIENDA": 5,
             "NOME": 4, "COGNOME": 4, "INIZIALE": 4, "PERSONA": 4, "CITTA": 3, "SANITARIO": 2, "NUMERO": 1,
             "SSN": 9, "ITIN": 9, "NINO": 9, "NHS": 9, "ROUTING": 9, "SORTCODE": 8, "CONTO": 8, "PASSAPORTO": 8,
@@ -1016,7 +1016,11 @@ RE_EMAIL_DOMINIO_SPEZZATO = re.compile(
 RE_PEZZO_LOCALE = re.compile(r"(?<![\w.@/:-])[A-Za-z0-9]+(?:[._][A-Za-z0-9]+)+(?<!\.it)(?<!\.com)(?<!\.org)(?<!\.net)"
                              r"(?<!\.eu)(?<!\.gov)(?<!\.info)(?:[ \t]|\r?\n)$")
 RE_URL = re.compile(r"\bhttps?://[^\s<>\"')\]]+", re.I)
-RE_IBAN = re.compile(r"(?<![A-Z0-9])[A-Z]{2}[ ]?\d{2}(?:[ \-]?[A-Z0-9]){11,32}")
+# tra i gruppi anche spazi doppi, tabulazioni e spazi unificatori (testo dai PDF, dai fogli di calcolo, da Word); con
+# questi separatori si prende solo un codice che passa il controllo (vedi trova_schemi)
+_SEP_GRUPPI = "[ \t    ]"
+_RE_SEP_STRANO = re.compile("[\t    ]|  ")
+RE_IBAN = re.compile(rf"(?<![A-Z0-9])[A-Z]{{2}}[    ]?\d{{2}}(?:(?:{_SEP_GRUPPI}{{1,3}}|-)?[A-Z0-9]){{11,32}}")
 RE_IBAN_MINUSCOLO = re.compile(r"(?<![A-Za-z0-9])[a-z]{2}[ ]?\d{2}(?:[ \-]?[a-z0-9]){11,32}")
 _DC = "[0-9LMNPQRSTUVlmnpqrstuv]"
 RE_CF_GRUPPI = re.compile(rf"(?<![A-Za-z0-9])[A-Za-z]{{3}}[ ]?[A-Za-z]{{3}}[ ]?{_DC}{{2}}[A-EHLMPR-Ta-ehlmpr-t]{_DC}{{2}}[ ]?"
@@ -1030,6 +1034,9 @@ _LO_CF = "[A-Za-z0158]"
 RE_CF_CASELLE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z0-9] ){15}[A-Z0-9](?![A-Za-z0-9])")
 RE_CF_FILE = re.compile(r"(?<![A-Za-z0-9])IT(?P<cf>[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z])(?=_[A-Za-z0-9]{1,5}(?![A-Za-z0-9]))")
 RE_CF_OCR = re.compile(rf"(?<![A-Za-z0-9]){_LO_CF}{{6}}{_DO}{{2}}[A-EHLMPR-Ta-ehlmpr-t]{_DO}{{2}}{_LO_CF}{_DO}{{3}}{_LO_CF}(?![A-Za-z0-9])")
+# «BRBLCU90E41 F2O5G»: spezzato in gruppi e letto male insieme (vale solo con la cifra di controllo giusta)
+RE_CF_OCR_GRUPPI = re.compile(rf"(?<![A-Za-z0-9]){_LO_CF}{{3}}[ ]?{_LO_CF}{{3}}[ ]?{_DO}{{2}}[A-EHLMPR-Ta-ehlmpr-t]{_DO}{{2}}[ ]?"
+                              rf"{_LO_CF}{_DO}{{3}}{_LO_CF}(?![A-Za-z0-9])")
 # «C.F.», «CF», «cod. fisc.», «codice fiscale»: dopo l'etichetta il codice si legge anche spezzato da spazi, punti o a capo
 RE_ETICHETTA_CF = re.compile(r"(?i)(?<![\w])(?:c\.\s?f\.|c\.?f\b|cod(?:ice)?\.?\s*fisc(?:ale\b|\.))")
 
@@ -1060,8 +1067,13 @@ RE_PIVA_OCR = re.compile(r"(?<![\w])(?=[\dOIl]*[OIl])[\dOIl]{11}(?![\w])")
 _CIFRE_OCR_PIVA = str.maketrans("OIl", "011")
 # dopo l'etichetta anche a gruppi: «P.IVA 128 153 304 64», «Partita I.V.A. n. 128.153.304.64» (prima restavano vere)
 RE_PIVA_CTX = re.compile(r"(?:p\.?\s?i\.?v\.?a\.?|partita\s+i\.?v\.?a\.?|c\.?f\.?\s*/\s*p\.?\s?iva|vat|codice\s+fiscale)\s*(?:n\.?|n°|:)?\s*"
-                         r"(?P<v>(?:IT\s?)?\d(?:(?:[ .]|[ \t]*\n[ \t]*)?\d){10})(?!\d)", re.I)  # anche spezzata a capo
+                         rf"(?P<v>(?:IT\s?)?\d(?:(?:{_SEP_GRUPPI}{{1,3}}|[ .]|[ \t]*\n[ \t]*)?\d){{10}})(?!\d)", re.I)  # anche spezzata a capo
 RE_CARTA = re.compile(r"(?<![\d\w])[3-6]\d{3}(?:[ \-_]?\d){9,15}(?!\d)")
+RE_CARTA_SPAZI = re.compile(rf"(?<![\d\w])[3-6]\d{{3}}(?:{_SEP_GRUPPI}{{1,3}}\d{{4}}){{2,3}}(?:{_SEP_GRUPPI}{{1,3}}\d{{1,3}})?(?!\d)")
+# con spazi doppi o tabulazioni (colonne di un foglio) una carta solo a gruppi di quattro e dopo la sua etichetta;
+# con gli spazi unificatori basta il gruppo di quattro
+_RE_CARTA_A_QUATTRO = re.compile(r"\d{4}(?:(\s{1,3})\d{4}){2,3}(?:\1\d{1,3})?")
+_RE_ETICHETTA_CARTA = re.compile(r"(?i)(?:carta|card|visa|mastercard|amex|maestro|postepay|pan)(?![\w])[^\n\d]{0,20}$")
 RE_TEL_INT = re.compile(r"(?<![\w+])(?:\+|00)\s?39[\s.\-/]?\(?(?:3\d{2}|0\d{1,3})\)?(?:[\s.\-/]?\d){5,8}(?!\d)")
 # «(081) 7819402»: anche il prefisso tra parentesi fa parte del numero (prima restava vero e il resto era un codice)
 RE_TEL_NAZ = re.compile(r"(?<![\w+/.,\-])(?<!\d[ ])(?:\(0\d{1,3}\)[ \t]?|(?:3[1-9]\d|0\d{1,3})(?:[ \t]?/[ \t]?|[\s.\-/])?)"
@@ -1072,10 +1084,19 @@ RE_TEL_DOPPIO = re.compile(r"(?<![\w+/.,\-])(?P<a>0\d{1,3}[./]\d{5,8})(?:[ \t]+-
 # virgola e non finisce prima di «,7» (sarebbero decimali); qui la virgola segue una cella che non è un numero
 RE_TEL_CELLA_CSV = re.compile(r"(?:(?<=^)|(?<=,))[ \t]*\"?(?P<v>(?:\+39[ .]?)?(?:3[1-9]\d|0\d{1,3})"
                               r"[ .\-/]?\d(?:[ .\-]?\d){5,7})[ \t]*(?=\"?,|\"?[ \t]*\r?$)", re.M)
+# numeri esteri con il prefisso del paese e le cifre a gruppi («+41 79 555 12 34», «+33 1 42 68 53 00»); +39 è di
+# RE_TEL_INT, +1 e +44 dei telefoni inglesi (inglese.trova_telefoni_esteri)
+RE_TEL_ESTERO = re.compile(r"(?<![\w+])\+(?!39|44|1[ .\-(])[1-9]\d{0,2}(?:[ .\-]\d{1,4}){2,6}(?![\d\w]|[.,]\d)")
 RE_TEL_VERDE = re.compile(r"(?<![\w+/.,\-])(?:800|803|199|840|848|892|895|899)(?:[ .]?|[ \t]?/[ \t]?)\d{3}[ .]?\d{3,4}(?![\d])")
-RE_TEL_CTX = re.compile(r"(?:tel(?:efono)?|cell(?:ulare)?|fax|mob(?:ile)?|whatsapp|recapito)\.?\s*(?:n\.?|:)?\s*(?P<v>\+?\d(?:[ .\-/]?(?-i:[\dOIl])){5,15})(?![\w])", re.I)
+RE_TEL_CTX = re.compile(r"(?:tel(?:efono)?|cell(?:ulare)?|fax|mob(?:ile)?|whatsapp|recapito)\.?\s*(?:n\.?|:)?\s*(?P<v>\+?(?:\d|(?-i:O)(?=\d))(?:[ .\-/]?(?-i:[\dOIl])){5,15})(?![\w])", re.I)
 # dopo «tel.» anche le cifre lette male dall'OCR («366 6I23413», «0894l13229»): O, I e l al posto di 0 e 1
 RE_IP = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]|\.\d)")
+# IPv6 intero («2001:0db8:…:8329», otto gruppi) o abbreviato con «::» («fe80::1ff:fe23:4567:890a»), e indirizzi MAC
+# («00:1A:2B:3C:4D:5E», «3c-a9-f4-12-7b-e0»): prima restavano veri o se ne rovinava a caso un gruppo
+_HEX4 = "[0-9A-Fa-f]{1,4}"
+RE_IPV6 = re.compile(rf"(?<![\w:.])(?:(?:{_HEX4}:){{7}}{_HEX4}|(?:{_HEX4}:){{1,6}}:(?:{_HEX4}:){{0,5}}{_HEX4}|"
+                     rf"(?:{_HEX4}:){{1,7}}:|::(?:{_HEX4}:){{0,6}}{_HEX4})(?![\w:]|\.\d)")
+RE_MAC = re.compile(r"(?<![\w:.\-])[0-9A-Fa-f]{2}([:\-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}(?![\w:.\-])")
 _LT = "A-HJ-NPR-TV-Z"
 RE_TARGA = re.compile(rf"(?<![A-Z0-9])[{_LT}]{{2}}\s?\d{{3}}\s?[{_LT}]{{2}}(?![A-Z0-9])")
 # dopo «targa», «targato», «tg.»: anche moto (AB 12345), ciclomotori (X2B4CD), targhe con la provincia (MI 5A1234),
@@ -1083,11 +1104,13 @@ RE_TARGA = re.compile(rf"(?<![A-Z0-9])[{_LT}]{{2}}\s?\d{{3}}\s?[{_LT}]{{2}}(?![A
 RE_TARGA_CTX = re.compile(
     r"(?i:(?<![\w])(?:targ(?:a|he|at[oaie])|tg\.))[ \t]*(?:(?i:n)(?:\.|°|r\.?)?[ \t]*)?[:\-]?[ \t]*"
     r"(?P<v>(?i:[a-z]{2}[ \-]?\d{3}[ \-]?[a-z]{2}|[a-z]{2}[ \-]?[0-9a-z]{4,6}|[a-z0-9]{5,8}))(?![\w])")
-RE_DOC_FORMA = re.compile(r"(?<![A-Z0-9])(?:C[A-Z]\d{5}[A-Z]{2}|A[A-Z]\s?\d{7}|[A-Z]{2}\d{7}|U1[A-Z0-9]{7}[A-Z]|80380\d{15})(?![A-Z0-9])")
+RE_DOC_FORMA = re.compile(r"(?<![A-Z0-9])(?:C[A-Z]\d{5}[A-Z]{2}|A[A-Z]\s?\d{7}|[A-Z]{2}\d{7}|U1[A-Z0-9]{7}[A-Z]|8[ ]?0[ ]?3[ ]?8[ ]?0(?:[ ]?\d){15})(?![A-Z0-9])")
+# la tessera sanitaria anche a gruppi («80380 00000 12345 67890»); dopo l'etichetta anche la carta d'identità
+# elettronica come è stampata («CIE n° CA 12345 AB»)
 RE_DOC_CTX = re.compile(
     r"(?:carta\s+d['’]identit[aà](?:\s+elettronica)?|\bC\.?\s?I\.?E?\.?|documento(?:\s+di\s+(?:riconoscimento|identit[aà]))?|"
     r"passaporto|patente(?:\s+di\s+guida)?|tessera\s+sanitaria|permesso\s+di\s+soggiorno|codice\s+(?:utente|cliente|paziente)|"
-    r"badge|matricola|tessera)\s*[:\-]?\s*(?:[A-E][12]?[ \t]+)?(?:n(?:\.|°|umero|r\.?)?\s*)?[:\-]?\s*(?=(?P<v>[A-Z0-9][A-Z0-9]{4,20})(?![A-Za-z0-9]|[.,]\d))", re.I)
+    r"badge|matricola|tessera)\s*[:\-]?\s*(?:[A-E][12]?[ \t]+)?(?:n(?:\.|°|umero|r\.?)?\s*)?[:\-]?\s*(?=(?P<v>C[A-Z][ ]\d{5}[ ]?[A-Z]{2}|[A-Z0-9][A-Z0-9]{4,20})(?![A-Za-z0-9]|[.,]\d))", re.I)
 RE_PRATICA_CTX = re.compile(
     r"(?:pratica|fascicolo|protocollo|prot\.|n\.\s?r\.\s?g\.|r\.\s?g\.(?:\s?n\.\s?r\.)?|rgnr|sinistro|polizza|"
     r"contratto|ordine|fattura|cartella(?:\s+clinica)?|nosologico|ricovero|posizione|ricorso|procedimento|causa|"
@@ -1508,6 +1531,59 @@ def _cifre(s: str) -> str:
     return re.sub(r"\D", "", s)
 
 
+# nomi utente e profili social dopo la loro etichetta: «username gbertolini75», «l'utenza giovanni.bertolini»,
+# «Login: gbertolini», «Telegram @gbertolini», «account Instagram @giovanni.bertolini75»
+_SOCIAL = r"instagram|telegram|twitter|tiktok|facebook|skype|github|linkedin|threads|spid"
+RE_ETICHETTA_UTENTE = re.compile(rf"(?<![\w@])(?i:user(?:name|[ \t]?id)?|nome[ \t]+utente|login|utenza|utente|account|"
+                                 rf"handle|nickname|{_SOCIAL})(?![\w])")
+RE_VALORE_UTENTE = re.compile(rf"(?:[ \t]+(?i:{_SOCIAL}))?(?P<sep>[ \t]*[:=][ \t]*|[ \t]+)"
+                              r"(?P<v>@?[A-Za-z0-9][A-Za-z0-9._\-]{1,40}[A-Za-z0-9])(?![\w@\-/]|\.\w)")
+
+
+def _nome_in_utente(v: str) -> bool:
+    """«gbertolini», «lferrari»: un cognome noto, anche dopo l'iniziale del nome."""
+    for p in re.split(r"[._\-0-9]+", v.lower()):
+        if len(p) >= 4 and (p in COGNOMI or p in NOMI or (len(p) >= 5 and p[1:] in COGNOMI)) and p not in _PAROLE_COMUNI:
+            return True
+    return False
+
+
+def utenti(testo: str) -> list[Span]:
+    """Nomi utente: con una cifra, un punto o un trattino basso («gbertolini75», «giovanni.bertolini»), con la
+    chiocciola dopo un social («@gbertolini»), o dopo «:» con un cognome noto dentro («Login: gbertolini»). Parole
+    comuni, date e numeri dopo l'etichetta restano («Login: effettuato», «account 2024»)."""
+    out = []
+    for m in RE_ETICHETTA_UTENTE.finditer(testo):
+        x = RE_VALORE_UTENTE.match(testo, m.end())
+        if not x:
+            continue
+        v = x.group("v")
+        nudo = v.lstrip("@")
+        if sum(c.isalpha() for c in nudo) < 2 or nudo.lower() in _PAROLE_COMUNI or norm(nudo) in _LESSICO_PRE:
+            continue
+        if not (re.search(r"[0-9._]", nudo) or v.startswith("@") or (":" in x.group("sep") and _nome_in_utente(nudo))):
+            continue
+        if re.fullmatch(r"[\d.]+|v?\d+(?:\.\d+)+", nudo):  # «5.0», «v2.1»: versioni, non utenti
+            continue
+        out.append(Span(x.start("v"), x.end("v"), "UTENTE", v, 0.9))
+    return out
+
+
+def carte_spaziate(testo: str):
+    """Carte di pagamento a gruppi di quattro separati da spazi doppi, tabulazioni o spazi unificatori: rende
+    (corrispondenza, tra celle). Spazi doppi e tabulazioni sono anche le colonne di un foglio di importi: lì la carta
+    conta solo dopo la sua etichetta («Carta:\\t4532\\t0151…»)."""
+    for m in RE_CARTA_SPAZI.finditer(testo):
+        v = m.group(0)
+        if not _RE_SEP_STRANO.search(v) or not _RE_CARTA_A_QUATTRO.fullmatch(v):
+            continue
+        celle = bool(re.search(r"\t|  ", v))
+        if celle and not _RE_ETICHETTA_CARTA.search(testo, max(0, m.start() - 40), m.start()):
+            continue
+        if V.luhn_valido(v) and 13 <= len(_cifre(v)) <= 19:
+            yield m, celle
+
+
 def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True, solo_ritorno: bool = False) -> list[Span]:
     """`solo_ritorno`: si saltano i riconoscitori dei tipi che il ripristino scarta (URL, EMAIL, UFFICIO, IP,
     CAP_CITTA, CITTA, CAP, luoghi, INDIRIZZO, AZIENDA, SANITARIO). Gli altri girano come sempre e nello stesso ordine:
@@ -1560,6 +1636,8 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
         if n < lung:
             continue
         val = testo[m.start():fine]
+        if _RE_SEP_STRANO.search(val) and not V.iban_valido(re.sub(r"\s", "", val).upper()):
+            continue  # «IT80  X030  6909 …» dai PDF: con spazi doppi o tabulazioni solo un IBAN valido
         if minuscolo and not V.iban_valido(val.upper()):
             continue  # in minuscolo solo un IBAN valido (non parole e numeri qualunque)
         conf = 1.0 if V.iban_valido(val.upper()) else 0.8
@@ -1587,6 +1665,13 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             continue
         if V.cf_da_ocr(val):
             add(Span(m.start(), m.end(), "CF", val, 0.95, {"ocr": True}))
+    for m in RE_CF_OCR_GRUPPI.finditer(testo):  # «BRBLCU90E41 F2O5G»: gli spazi e la «O» insieme
+        val = m.group(0)
+        compatto = val.replace(" ", "")
+        if " " not in val or RE_CF.fullmatch(compatto) or sum(c.islower() for c in compatto) > 3:
+            continue  # i gruppi puliti li prende RE_CF_GRUPPI
+        if V.cf_da_ocr(compatto):
+            add(Span(m.start(), m.end(), "CF", val, 0.95, {"ocr": True}))
     for m in RE_ETICHETTA_CF.finditer(testo):  # «C.F. B.L.L.M.R.C…», «C.F.:\nBLLMRC70A01\nH703I», «C.F. BLLMRC7OA01…»
         pos = _cf_dopo_etichetta(testo, m.end())
         if pos and V.cf_da_ocr(testo[pos[0]:pos[1]], valido=False):
@@ -1608,6 +1693,8 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
     for m in RE_CARTA.finditer(testo):
         if V.luhn_valido(m.group(0)) and 13 <= len(_cifre(m.group(0))) <= 19:
             add(Span(m.start(), m.end(), "CARTA", m.group(0), 0.9))
+    for m, celle in carte_spaziate(testo):  # «4532\t0151\t1283\t0366», «4532  0151 …», con gli spazi unificatori
+        add(Span(m.start(), m.end(), "CARTA", m.group(0), 0.9, {"etichetta": True} if celle else {}))
     for rx in (RE_TEL_INT, RE_TEL_NAZ):
         for m in rx.finditer(testo):
             c = _cifre(m.group(0))
@@ -1622,8 +1709,15 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             # la cella prima non è un numero puro: «1234,333 1234567» sarebbe un importo con i decimali
             if 9 <= len(c) <= 12 and not (len(prima) > 1 and re.fullmatch(r"[ \t\"]*[\d .]*\d[ \t\"]*", prima[-2])):
                 add(Span(m.start("v"), m.end("v"), "TELEFONO", m.group("v"), 0.9))
+    if "+" in testo:
+        for m in RE_TEL_ESTERO.finditer(testo):
+            v = m.group(0)
+            # «+150 000 000»: migliaia, non un telefono
+            if 9 <= len(_cifre(v)) <= 15 and not re.search(r"[ .]000(?!\d)", v):
+                add(Span(m.start(), m.end(), "TELEFONO", v, 0.95, {"estero": True}))
     for m in RE_TEL_VERDE.finditer(testo):
         add(Span(m.start(), m.end(), "TELEFONO", m.group(0), 0.85))
+    tel_con_o = {}  # «Tel. O89.22.33.44»: dopo la «O» dell'OCR le cifre sono il telefono, non un indirizzo IP
     for m in RE_TEL_CTX.finditer(testo):
         v = m.group("v")
         taglio = re.search(r"[ \t]+(?=0\d)", v)  # «Tel. 089.2345671 089.2345672»: sono due numeri, non uno solo
@@ -1631,6 +1725,8 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             v = v[:taglio.start()]
         if 6 <= len(_cifre(v)) <= 13:
             add(Span(m.start("v"), m.start("v") + len(v), "TELEFONO", v, 0.95))
+            if v[0] == "O":
+                tel_con_o[m.start("v") + 1] = m.start("v") + len(v)
     if "0" in testo:
         # intestazioni degli studi: «Tel, 089.234567 234568», «84100 089.234567 - 234568», «089.2345671 089.2345672»:
         # due numeri di fila, il secondo anche solo con le cifre finali (stesso prefisso)
@@ -1641,7 +1737,20 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             add(Span(m.start("a"), m.end("a"), "TELEFONO", a, 0.95))
             add(Span(m.start("b"), m.end("b"), "TELEFONO", b, 0.95, {} if b.startswith("0") else {"gruppo": True}))
     for m in (RE_IP.finditer(testo) if not solo_ritorno else ()):
+        if tel_con_o.get(m.start(), -1) >= m.end():
+            continue
         add(Span(m.start(), m.end(), "IP", m.group(0)))
+    if not solo_ritorno and ":" in testo:
+        for m in RE_IPV6.finditer(testo):  # una cifra e almeno due gruppi: non «std::cout», non «a::b»
+            v = m.group(0)
+            if any(c.isdigit() for c in v) and len([g for g in v.split(":") if g]) >= 2:
+                add(Span(m.start(), m.end(), "IP", v))
+    for m in (RE_MAC.finditer(testo) if not solo_ritorno else ()):
+        v = m.group(0)
+        if ":" in v or any(c.isalpha() for c in v):  # col trattino solo con una lettera (non un codice di sole cifre)
+            add(Span(m.start(), m.end(), "IP", v, 1.0, {"mac": True}))
+    if not solo_ritorno:
+        spans.extend(utenti(testo))
     for m in RE_TARGA.finditer(testo):
         add(Span(m.start(), m.end(), "TARGA", m.group(0), 0.8))
     for m in RE_TARGA_CTX.finditer(testo):  # «targa AB 12345» (moto), «targato ab123cd», «targa X2B4CD» (ciclomotore)

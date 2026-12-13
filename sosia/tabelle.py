@@ -147,6 +147,10 @@ def celle_ferme(testo: str) -> tuple[list, list]:
                 m = _CODICE_CONTO.match(s)  # «20.05.001 Fornitori Italia»: il codice del conto davanti alla voce
                 if m:
                     ferme.append((a, a + m.end()))
+    if ferme and "\t" in testo:  # «Carta:\t4532\t0151\t1283\t0366»: i gruppi della carta dopo l'etichetta non sono importi
+        carte = [m.span() for m, celle in R.carte_spaziate(testo) if celle]
+        if carte:
+            ferme = [(a, b) for a, b in ferme if not any(x <= a and b <= y for x, y in carte)]
     ferme.sort()
     unite = []  # ordinati e disgiunti (serve alla ricerca per bisezione)
     for a, b in ferme:

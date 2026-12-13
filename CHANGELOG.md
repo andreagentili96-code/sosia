@@ -6,6 +6,27 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- IBANs, card numbers and VAT numbers with double spaces, tabs or non-breaking spaces between the groups («IT80  X030
+  6909 …», «Carta:\t4532\t0151 …», «P.IVA 029  8765  4320») get a fake with the same spacing. Before, they stayed
+  real, or became a placeholder ⟦S…⟧ with non-breaking spaces. Columns of amounts separated by tabs are left alone.
+- A phone number after «Tel.» with an OCR «O» in the area code («Tel. O89 223344», «Tel. O89.22.33.44») is replaced
+  in full. Before, it stayed real or became «O⟦S1⟧».
+- E-mail addresses with mixed case («Mario.Rossi@gmail.com», «mario.rossi@tiscaIi.it» with the OCR «I») get a fake
+  with capitals in the same places and come back exactly. Before, they always became a placeholder ⟦S…⟧.
+- A tax code split into groups and misread by OCR at the same time («BRBLCU90E41 F2O5G») is replaced in full. Before,
+  the last group (the town of birth) stayed real.
+- Foreign phone numbers written in groups («+41 79 555 12 34», «+33 1 42 68 53 00», «+40 721 234 567») get a fake
+  with the same country code and groups. Before, they stayed real or became a placeholder ⟦S…⟧.
+- Usernames and social handles after their label («username gbertolini75», «l'utenza giovanni.bertolini», «Login:
+  gbertolini», «Telegram @gbertolini») are replaced, and a known surname inside them gets its fake. Before, they
+  stayed real or only the first name changed. Common words after «login» or «utente» are left alone.
+- Tax codes, e-mail addresses and IP addresses inside a URL («…/pratica?cf=BRTGNN75M12F839I», «?email=…»,
+  «http://93.41.207.18:8080/admin») get the same fake they get outside it, and the whole URL comes back exactly.
+  Before, the URL stayed real, or became a placeholder ⟦S…⟧ when a name in it changed.
+- A health card number written in groups («80380 00000 12345 67890») and an electronic identity card as printed
+  («CIE n° CA 12345 AB») are replaced in full. Before, only the first group changed or nothing did.
+- MAC addresses («00:1A:2B:3C:4D:5E») and IPv6 addresses, full or shortened («fe80::1ff:fe23:4567:890a»), get a fake
+  of the same shape. Before, they stayed real, «Indirizzo MAC 00» became a fake street, or one group was garbled.
 - A birth date misread by OCR with «/» or «-» («nata il 0l/05/1990», «nata il 12-O4-1968») becomes a valid fake date,
   like the same date with dots. Before, it was changed digit by digit like a case number («1l/81/1990»): an impossible
   month and the real year.

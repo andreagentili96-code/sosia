@@ -509,6 +509,29 @@ def classe_caso(s: str) -> str:
 _CIFRE_OCR = str.maketrans("OIl", "011")
 
 
+def _caso_email(reale: str, finto: str) -> str:
+    """Maiuscole di un'email vera con maiuscole miste portate sul finto, pezzo per pezzo (pezzi tra «.», «@», «_», «-»,
+    «+»): «Mario.Rossi@gmail.com» → «Fausto.Ferrandi@gmail.com». Un pezzo misto dentro («marioRossi», «tiscaIi») ha
+    le maiuscole negli stessi punti. Il finto ha sempre almeno una maiuscola e una minuscola, come il vero."""
+    def pezzo(r: str, f: str) -> str:
+        if r.isupper():
+            return f.upper()
+        if r.islower() or not any(c.isalpha() for c in r):
+            return f.lower()
+        if r[:1].isupper() and (r[1:].islower() or not any(c.isalpha() for c in r[1:])):
+            return f[:1].upper() + f[1:].lower()
+        return "".join(c.upper() if i < len(r) and r[i].isupper() else c.lower() for i, c in enumerate(f))
+    sep = r"([._@+\-]+)"
+    pr, pf = re.split(sep, reale), re.split(sep, finto)
+    out = "".join(pezzo(a, b) if i % 2 == 0 else b for i, (a, b) in enumerate(zip(pr, pf))) if len(pr) == len(pf) \
+        else pezzo(reale, finto)
+    if out == out.lower() or out == out.upper():  # la maiuscola è caduta su una cifra: la prima lettera
+        i = next((k for k, c in enumerate(out) if c.isalpha()), None)
+        if i is not None:
+            out = out[:i] + (out[i].lower() if out == out.upper() else out[i].upper()) + out[i + 1:]
+    return out
+
+
 def canon(tipo: str, s: str) -> str:
     if tipo in ("CF", "IBAN", "TARGA", "DOCUMENTO", "CODICE", "NINO", "PASSAPORTO", "PATENTE", "VIN", "CATASTO", "CONTO"):
         return re.sub(r"[\s\-./]", "", s).upper()
@@ -782,7 +805,7 @@ class _Indice:
 
 
 _TIPI_NOTI = frozenset(("CITTA", "VIA", "AZIENDA", "PRATICA", "DOCUMENTO", "CODICE", "EMAIL", "NUMERO", "TARGA", "SANITARIO", "CAP") + TIPI_EN)
-_TIPI_FINTI = frozenset(("CITTA", "VIA", "AZIENDA", "EMAIL", "DOMINIO", "PRATICA", "SANITARIO", "NUMERO", "IP", "CAP", "DOCUMENTO", "CODICE", "TARGA") + TIPI_EN)
+_TIPI_FINTI = frozenset(("CITTA", "VIA", "AZIENDA", "EMAIL", "DOMINIO", "URL", "UTENTE", "PRATICA", "SANITARIO", "NUMERO", "IP", "CAP", "DOCUMENTO", "CODICE", "TARGA") + TIPI_EN)
 _TIPI_CORTI = frozenset(TIPI_EN + ("CODICE",))
 _TIPI_VERIFICA = ("IBAN", "CF", "PIVA", "EMAIL", "TELEFONO", "INDIRIZZO")   # verifica_uscita
 _CLASSI_VERIFICA = ("finto", "vero_rimasto", "sconosciuto")
@@ -1862,12 +1885,25 @@ class Sessione:
                     G.come_classi(self._rng, p).lower() if p and p.lower() in vecchi and len(p) >= 3
                     and (norm(p) in R.NOMI or norm(p) in R.COGNOMI) else p for p in pezzi)
             return f"{nuovo_locale}@{self._finto_dominio(dominio)}"
-        f = self._valore("EMAIL", reale, crea)["f"]
+        voce = self._valore("EMAIL", reale, crea)
+        f = voce["f"]
         # la stessa email in maiuscolo e in minuscolo ha una sola voce: il finto prende le maiuscole del testo (prima un
         # «…@GMAIL.COM» visto per primo usciva così anche per «…@gmail.com», non tornava e diventava un segnaposto)
         if reale == reale.lower():
             return f.lower()
-        return f.upper() if reale == reale.upper() else f
+        if reale == reale.upper():
+            return f.upper()
+        # «Mario.Rossi@gmail.com», «mario.rossi@tiscaIi.it» (la «I» dell'OCR): il finto ha le maiuscole negli stessi
+        # pezzi e si ricorda quale forma vera torna da quella finta (prima: il finto in minuscolo non tornava identico
+        # e diventava un segnaposto)
+        cased = _caso_email(reale, f)
+        forme = voce.setdefault("forme", {})
+        if forme.get(cased, reale) != reale:
+            return f  # un'altra forma della stessa email ha già questo finto: decide il controllo del ritorno
+        if cased not in forme:
+            forme[cased] = reale
+            self._toccata()
+        return cased
 
     def _finto_dominio(self, dominio: str) -> str:
         d = dominio.lower()
@@ -2189,7 +2225,8 @@ class Sessione:
         modo = getattr(self, "_modo", cfg.modalita)
         schemi = R.trova_schemi(testo, modo, sanitari=cfg.sanitari != "lascia")
         if TAB.tabellare(testo):  # testo tabellare: un numero non attraversa due celle («00\t23704.45» non è un telefono)
-            schemi = [s for s in schemi if not (s.tipo in _TIPI_CELLA and ("\t" in s.testo or "\n" in s.testo))]
+            schemi = [s for s in schemi if not (s.tipo in _TIPI_CELLA and ("\t" in s.testo or "\n" in s.testo)
+                                                and not s.meta.get("etichetta"))]  # «Carta:\t4532\t0151…»
         aziende_testo = R.trova_aziende(testo) if _RE_FORMA.search(testo) else []
         tutte_aziende = bool(cfg.aziende) and cfg.aziende != "persone"
         if tutte_aziende:
@@ -2808,6 +2845,12 @@ class Sessione:
             if f_en is not None:
                 f = self._valore("TELEFONO", v, lambda: EN.finto_tel_en(rng, v), elenco="en")["f"]
                 return G.stampo(v, f)
+        if t == "TELEFONO" and self._lingua == "it" and R.RE_TEL_ESTERO.fullmatch(v.strip()):
+            # «+41 79 555 12 34»: il prefisso del paese resta, le altre cifre cambiano e i gruppi restano (prima il
+            # finto italiano non aveva la stessa forma, non tornava e diventava un segnaposto)
+            c = re.sub(r"\D", "", v)
+            pref = re.match(r"\s*\+(\d+)", v).group(1)
+            return G.stampo(v, self._valore("TELEFONO", v, lambda: pref + G.cifre_casuali(rng, len(c) - len(pref), True))["f"])
         if t == "TELEFONO" and R.RE_TEL_VERDE.fullmatch(v):  # numero verde: il prefisso resta (800, 199…)
             c = re.sub(r"\D", "", v)
             return G.stampo(v, self._valore("TELEFONO", v, lambda: c[:3] + G.cifre_casuali(rng, len(c) - 3))["f"])
@@ -2829,8 +2872,33 @@ class Sessione:
                 pezzi += [testo[cur:a], self._forma_finta(cv, testo[a:b], cv["f"], False)]
                 cur = b
             return "".join(pezzi) + testo[cur:s.fine]
+        if t == "UTENTE":  # «gbertolini75» → «ggualtieri75»: il cognome noto prende il suo finto, il resto cambia
+            def crea_utente():
+                chi = "@" if v.startswith("@") else ""
+                nudo = v[len(chi):]
+                nuovo = self._sostituisci_in_minuscolo(nudo)
+                vecchi = set(re.split(r"[._\-0-9]+", nudo.lower()))
+                pezzi = re.split(r"([._\-0-9]+)", nuovo)
+                nuovo = "".join(G.come_classi(rng, p) if p and (nuovo == nudo or p.lower() in vecchi and R._nome_in_utente(p))
+                                else p for p in pezzi)
+                return chi + nuovo
+            return self._valore("UTENTE", v, crea_utente)["f"]
         if t == "URL":
-            return self._finto_url(v)
+            gia = self.valori.get(f"URL|{canon('URL', v)}")
+            if gia is not None and gia["r"] == v:
+                return gia["f"]
+            f = self._finto_url(v)
+            if f != v and gia is None and f"URL|{canon('URL', f)}" not in self.valori_finti:
+                # l'URL finto si ricorda intero: torna identico (cifre casuali e pezzi finti compresi); prima un URL
+                # con un dato cambiato non tornava e diventava un segnaposto
+                self.valori[f"URL|{canon('URL', v)}"] = {"f": f, "r": v}
+                self.valori_finti[f"URL|{canon('URL', f)}"] = f"URL|{canon('URL', v)}"
+                self._registrazioni.append((self._versione + 1, v.lower()))
+                self._toccata()
+            return f
+        if t == "IP" and ":" in v or s.meta.get("mac"):  # IPv6 e indirizzi MAC: la stessa forma, cifre esadecimali nuove
+            f = self._valore("IP", v, lambda: G.finto_esadecimale(rng, v))["f"]
+            return f.upper() if v == v.upper() else f.lower() if v == v.lower() else f
         if t == "IP":
             return self._valore("IP", v, lambda: G.finto_ip(rng))["f"]
         if t == "TARGA":
@@ -2963,7 +3031,15 @@ class Sessione:
         if chiave_dom in self.valori or self.config.modalita == "fuga" or self._sostituisci_in_minuscolo(host) != host:
             if host.lower() not in dati.DOMINI_PUBBLICI and not re.search(r"(?:^|\.)(?:google|linkedin|facebook|instagram|youtube|wikipedia|gov|europa|agenziaentrate|inps)\.", host.lower()):
                 nuovo_host = self._finto_dominio(host)
-        resto = self._sostituisci_in_minuscolo(m.group(3))
+        if R.RE_IP.fullmatch(host):  # «http://93.41.207.18:8080/admin»: l'indirizzo IP al posto del nome del sito
+            nuovo_host = self._valore("IP", host, lambda: G.finto_ip(self._rng))["f"]
+        resto = m.group(3)
+        # codici fiscali ed email nei parametri («?cf=BRTGNN75M12F839I», «?email=lucia.ferrari@gmail.com»): lo stesso
+        # finto che avrebbero fuori dall'URL (prima restavano veri)
+        resto = R.RE_EMAIL.sub(lambda x: self._finto_email(x.group(0)), resto)
+        resto = R.RE_CF.sub(lambda x: G.stampo(x.group(0), self._finto_cf(x.group(0)))
+                            if x.group(0).isupper() or V.cf_valido(x.group(0)) else x.group(0), resto)
+        resto = self._sostituisci_in_minuscolo(resto)
         resto = re.sub(r"\d{5,}", lambda x: G.cifre_casuali(self._rng, len(x.group(0))), resto)
         return m.group(1) + nuovo_host + resto
 
@@ -3626,7 +3702,7 @@ class Sessione:
                     spans.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": G.stampo(w, reale)}))
                 else:
                     r = self.valori[k]["r"]
-                    nuovo = applica_caso(w, r)
+                    nuovo = self.valori[k].get("forme", {}).get(w) or applica_caso(w, r)  # «Fausto.Ferrandi@…»
                     if (tipo in _TIPI_A_CARATTERI and re.search(r"\s", w) and not re.search(r"\s", r)
                             and re.sub(r"[^\W_]", "", r) == re.sub(r"[^\W_]|\s", "", w)
                             and len(re.sub(r"[\W_]", "", r)) == len(re.sub(r"[\W_]", "", w))):

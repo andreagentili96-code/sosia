@@ -6,6 +6,21 @@ All notable changes to this project are documented here. Format based on
 ## [Unreleased]
 
 ### Fixed
+- Court names split by OCR («TRIBUN ALE DI SALERNO», «Tribu nale di Salerno», «Corte d'Ap pello di Napoli») are read
+  as courts. Before, with `atti_pubblici=True` the town of the court was changed.
+- Upper case lines of bank statements («ESTRATTO CONTO AL 31 DICEMBRE 2024 SALDO CONTABILE», «IT 2024 DICHIARAZIONE
+  ANNUALE») are no longer read as an IBAN. An IBAN with a wrong check digit and a whole word inside is not an IBAN.
+- European case law identifiers («ECLI:IT:CASS:2021:12345CIV») stay as they are. Before, the end of the code became a
+  postal code with a town or a fake code.
+- «Riga» followed by a number («Riga 12 del quadro RW») is no longer the capital of Latvia. «a Riga», «nato a Riga» are
+  still the town.
+- Two common words next to each other in lower case («il vino rosa costa poco») no longer take the fake of a known
+  person («Rosa Costa»). «mare», «vino», «neve» and a few other words that are also surnames stay words in lower case.
+- A first name followed by a Roman numeral («Università Federico II», «Papa Giovanni Paolo II», «Carlo III») is no
+  longer a person. After a surname («Marco Bellini III») the person is replaced and the numeral stays.
+- A place word before a first name («Teatro Massimo», «Ponte Vittorio», «Aeroporto Leonardo», «Stadio Diego», «Costa
+  Azzurra») is no longer read as «Surname Name». Common surnames before a name («Costa Mario», «Villa Marco») are still
+  replaced.
 - A surname that is also a town («Ferrara», «Messina») is replaced after a title («il sig. Ferrara», «l'avv.
   Messina», «AVV. FERRARA») and before a first name («Ferrara Antonio», «FERRARA ROSA, nata a…»). Before, it stayed
   real and only the first name changed. After «a», «di», «per» it is still the town.

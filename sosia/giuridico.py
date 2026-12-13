@@ -273,7 +273,12 @@ def _zone(testo: str, nostri: set | frozenset = frozenset()) -> list[tuple[int, 
     out += [(m.start(), m.end()) for m in RE_ARTICOLO.finditer(testo)]
     out += [(m.start(), m.end()) for m in RE_ABBR.finditer(testo)]
     out += [(m.start(), m.end()) for m in RE_REPERTORIO.finditer(testo)]
+    out += [(m.start(), m.end()) for m in RE_ECLI.finditer(testo)]
     return out
+
+
+# Identificativo europeo della giurisprudenza («ECLI:IT:CASS:2021:12345CIV»): un riferimento pubblico, sempre vero.
+RE_ECLI = re.compile(r"(?<![\w])ECLI:[A-Z]{2}:[A-Z0-9.]{1,7}:\d{4}:[A-Z0-9.]{1,25}(?![\w])")
 
 
 # Repertorio e raccolta di un atto (notarile o di cancelleria): numeri di un registro pubblico, identici in ogni grafia

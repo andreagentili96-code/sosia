@@ -62,6 +62,8 @@ _CELLULARE_IT = re.compile(r"(?:(?:\+|00)39[ \t]?)?3[1-9]\d(?:[ \t/]?\d{3}[ \t]?
 # inizio di una riga di chat esportata, subito prima del mittente: «[08/10/24, 13:42] », «08/10/2024, 13:42 - »
 _MITTENTE_CHAT = re.compile(r"(?:^|\n)\[?\d{1,2}[/.]\d{1,2}[/.]\d{2,4},?[ \t]+\d{1,2}:\d{2}(?::\d{2})?\]?[ \t]*(?:-[ \t]*)?$")
 _PAROLE_MINUSCOLE = None  # parole italiane e inglesi, anche quelle che sono nomi («rosa», «sara», «mark»): vedi _min_sicuro
+# parole comuni che sono anche cognomi e mancano dall'elenco delle parole: in minuscolo («il mare è calmo») restano parole
+_COMUNI_COGNOMI = frozenset("mare vino neve monte pietra vento olio latte oro legno sasso colle orto corvo".split())
 
 
 def _parole_minuscole() -> frozenset:
@@ -69,7 +71,7 @@ def _parole_minuscole() -> frozenset:
     if _PAROLE_MINUSCOLE is None:
         righe = dati._righe_diz("parole_comuni_it.txt") + dati._righe_diz("parole_comuni_en.txt")
         _PAROLE_MINUSCOLE = (frozenset(norm(r) for r in righe) | PF.LESSICO | PF.AMBIGUI | DE.COMMON_WORDS
-                             | dati.NON_NOMI | dati.LUOGHI_IT | GIU.PAROLE_FUNZIONE)
+                             | dati.NON_NOMI | dati.LUOGHI_IT | GIU.PAROLE_FUNZIONE | _COMUNI_COGNOMI)
     return _PAROLE_MINUSCOLE
 _EN_COGNOMI = _EN_COGNOMI_BASE | DE.COGNOMI_UFF
 
@@ -3335,6 +3337,8 @@ class Sessione:
                 n2 = norm(x.group(1))
                 u2 = self.unita.get(self.unita_finte.get(n2, "")) if finti else self.unita.get(n2)
                 if u2 and u2.get("ruolo") and u2.get("ruolo") != ruolo:
+                    if not finti and k in _parole_minuscole() and n2 in _parole_minuscole():
+                        continue  # «il vino rosa costa poco»: due parole della lingua, non la sig.ra Rosa Costa
                     return True
         return False
 

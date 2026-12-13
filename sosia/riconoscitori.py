@@ -499,6 +499,11 @@ def _nome_davanti(testo: str, i: int, parola: str) -> bool:
     return bool(m and norm(m.group(1)) in NOMI_BASE and m.group(1).isupper() == parola.isupper())
 
 
+_COSTE = {"costa azzurra", "costa smeralda", "costa brava", "costa rica"}  # tratti di costa col nome di una donna
+_RE_ROMANO = re.compile(r"[IVX]{2,5}")
+_RE_ROMANO_DOPO = re.compile(r"[ \t]+[IVX]{2,5}(?![\w'’.])")
+
+
 def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set | frozenset | None = None) -> list[PersonaCandidata]:
     """`minuscole`: parole scritte in minuscolo nel documento intero (se il testo ne è un pezzo); servono a non
     scambiare per nome una parola comune in maiuscolo o a inizio frase."""
@@ -522,6 +527,19 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
             return
         if fonte != "titolo" and _dopo_struttura(testo, parole[0][0]):
             return
+        if fonte == "dizionario" and len(parole) >= 2 and (
+                (norm(parole[0][2]) in _LUOGHI_INTITOLATI and norm(parole[0][2]) not in COGNOMI_BASE)
+                or norm(" ".join(p[2] for p in parole[:2])) in _COSTE):
+            return  # «Teatro Massimo», «Ponte Vittorio», «Aeroporto Leonardo», «Costa Azzurra»: un luogo, non «Cognome Nome»
+        romano = next((i for i, p in enumerate(parole) if _RE_ROMANO.fullmatch(p[2])), None)
+        if romano is None and _RE_ROMANO_DOPO.match(testo, parole[-1][1]):
+            romano = len(parole)
+        if romano is not None and fonte != "titolo":
+            if all(norm(p[2]) in NOMI_BASE for p in parole[:romano]):
+                return  # «Federico II», «Giovanni Paolo II», «Carlo III»: solo nomi e il numero romano, un sovrano o un papa
+            parole = parole[:romano]  # «Mario Rossi III»: il numero romano non è un pezzo del cognome
+            if not parole:
+                return
         if RE_FORMA_DOPO.match(testo, parole[-1][1]):
             return
         g = genere or _genere_contesto(testo, parole[0][0])
@@ -1271,9 +1289,17 @@ RE_CITTA_PRIMA_VIA = re.compile(rf"(?P<citta>{_LUOGO_CORTO})[ \t]*,[ \t]*(?=(?i:
 # Uffici giudiziari ed enti pubblici: il nome dell'ufficio non è un dato personale e resta com'è; la città dopo il
 # nome si sostituisce come città (mai come cognome), con lo stesso finto in ogni forma: «Tribunale di X», «TRIBUNALE
 # DI X», «Trib. X», «Corte d'Appello di X», «Corte di Appello di X», «C.d.A. X», «T.A.R. Regione - X».
-_UFFICI = (r"tr[il1]bunale(?:[ \t]+(?:civile|penale|ordinario|amministrativo[ \t]+regionale|per[ \t]+i[ \t]+minorenni|dei[ \t]+minorenni|"
+
+
+def _spezzata_ocr(*pezzi: str) -> str:
+    """La parola intera o con un solo spazio dentro, come la spezza l'OCR («TRIBUN ALE», «Ap pello»)."""
+    return "(?:" + "|".join(["".join(pezzi)] + ["".join(pezzi[:i]) + " " + "".join(pezzi[i:]) for i in range(2, len(pezzi) - 1)]) + ")"
+
+
+_UFFICI = (_spezzata_ocr("t", "r", "[il1]", "b", "u", "n", "a", "l", "e") +
+           r"(?:[ \t]+(?:civile|penale|ordinario|amministrativo[ \t]+regionale|per[ \t]+i[ \t]+minorenni|dei[ \t]+minorenni|"
            r"di[ \t]+sorveglianza|del[ \t]+riesame|del[ \t]+lavoro|fallimentare))*|trib\.|"
-           r"corte[ \t]+(?:d['’][ \t]?|di[ \t]+)(?:appello|app\.|assise(?:[ \t]+(?:d['’][ \t]?|di[ \t]+)appello)?)|c\.[ \t]?d\.[ \t]?a\.|cda|"
+           r"corte[ \t]+(?:d['’][ \t]?|di[ \t]+)(?:" + _spezzata_ocr(*"appello") + r"|app\.|assise(?:[ \t]+(?:d['’][ \t]?|di[ \t]+)appello)?)|c\.[ \t]?d\.[ \t]?a\.|cda|"
            r"(?:ufficio[ \t]+del[ \t]+)?giudice[ \t]+di[ \t]+pace|g\.[ \t]?d\.[ \t]?p\.|gdp|"
            r"procura(?:[ \t]+generale)?(?:[ \t]+della[ \t]+repubblica)?|questura|prefettura|"
            r"t\.[ \t]?a\.[ \t]?r\.|tar|commissione[ \t]+tributaria(?:[ \t]+(?:provinciale|regionale))?|"
@@ -1767,6 +1793,8 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
         if minuscolo and not V.iban_valido(val.upper()):
             continue  # in minuscolo solo un IBAN valido (non parole e numeri qualunque)
         conf = 1.0 if V.iban_valido(val.upper()) else 0.8
+        if conf < 1.0 and re.search(r"[A-Z]{5}", val):
+            continue  # «AL 31 DICEMBRE 2024 SALDO …»: parole maiuscole, non un IBAN (senza controllo giusto)
         add(Span(m.start(), fine, "IBAN", val, conf))
     for m in RE_CF_GRUPPI.finditer(testo):
         val = m.group(0)

@@ -2341,7 +2341,9 @@ class Sessione:
         # Un numero d'atto (anche solo dopo «n.») cede a un codice personale riconosciuto con sicurezza: «tel. n. 333
         # 1234567», «tessera n. 8038000123», «patente n. U1234567» restano dati da sostituire.
         numeri = self._ultime_zone_atti[2] if getattr(self, "_ultime_zone_atti", (None,))[0] == testo else set()
-        personali = [(x.inizio, x.fine) for x in schemi if x.tipo in _TIPI_PERSONALI and x.confidenza >= 0.85]
+        # (non «04/11/2022» dentro la data sporca «04/11/2022/2022»: la forma di una data non è un telefono)
+        personali = [(x.inizio, x.fine) for x in schemi if x.tipo in _TIPI_PERSONALI and x.confidenza >= 0.85
+                     and not (x.tipo == "TELEFONO" and re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", x.testo))]
         if numeri and personali:
             fermi = [(a, b) for a, b in fermi
                      if (a, b) not in numeri or not any(x < b and a < y for x, y in personali)]

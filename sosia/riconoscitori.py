@@ -1755,6 +1755,10 @@ RE_SIGLA_PRIMA = re.compile(r"(?<![\w.])[A-Z]{1,4}[ \t]?$")
 RE_ETICHETTA_SIGLA = re.compile(r"(?<![\w.])(?:RG|RGNR|RNG|NRG|RGL|RGE|RGAC|DGR|DGRC|DCA|N|NR)[ \t]?$")
 RE_DATA_DOPO = re.compile(r"(?:[.\-][ \t]?\d|[ \t]+(?i:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)[a-z]*\.?[ \t]+\d)")
 _CIFRE_OCR = str.maketrans("OIl", "011")
+# «competenza 7/2025», «del 3/2024»: mese e anno di una data, non il numero di un atto
+RE_PRIMA_MESE = re.compile(r"(?i)(?<![\w])(?:il|del|dal|al|nel|a|da|entro|fino|data|mese|competenza|periodo|scadenza|"
+                           r"mensilit[aà]|rata|cedolino|busta|stipendio|retribuzione|dal|tra|e)[ 	:]*$")
+RE_DATA_SPORCA = re.compile(r"(?<![\w/])\d{1,2}/\d{1,2}/(?:19|20)\d\d/(?:19|20)\d\d(?![\w/])")
 # un numero isolato (anche con «O», «I», «l» dell'OCR) o un numero con la barra: per la coerenza nel documento
 RE_NUCLEO = re.compile(r"(?<![\w/.,\-])(?:[0-9OIl]{1,7}[ \t]?/[ \t]?[0-9]{2,8}|(?=[0-9OIl]*\d)[0-9OIl]{3,7})(?![\w/]|[.,]\d)")
 
@@ -1796,11 +1800,12 @@ def numeri_atti(testo: str) -> list[tuple[int, int]]:
         if (m.start("n"), m.end("n")) in gia:
             continue
         prima = testo[max(0, m.start() - 40):m.start()]
-        if prima.rstrip(" 	").endswith(("/", ".", "-")):
+        if re.search(r"\d[ \t]*[/.\-][ \t]*$", prima):
             continue  # «12 / 03 / 2025», «12. 03/2025»: la coda di una data
         primo = m.group("n").split("/")[0].strip()
         spezzato = re.search(r"\d[ 	]$", prima)  # «ruolo n. 33 10/2014»: l'OCR ha spezzato «3310/2014»
-        if len(primo) <= 2 and not spezzato and (1 <= int(primo) <= 12 or RE_PRIMA_NASCITA.search(prima)):
+        mese = 1 <= int(primo) <= 12 and (primo.startswith("0") or RE_PRIMA_MESE.search(prima))
+        if len(primo) <= 2 and not spezzato and (mese or RE_PRIMA_NASCITA.search(prima)):
             continue  # «competenza 07/2025», «nato nel 05/1980»: mese e anno, una data
         if RE_SIGLA_PRIMA.search(prima) and not RE_ETICHETTA_SIGLA.search(prima):
             continue  # «AB 123 / 2020»: un codice di pratica
@@ -1810,22 +1815,30 @@ def numeri_atti(testo: str) -> list[tuple[int, int]]:
     nuclei = set()
     for a, b in out:
         v = re.sub(r"\s", "", testo[a:b])
-        nuclei.add(v.translate(_CIFRE_OCR))
+        nuclei.add(_nucleo(v))
         primo = v.split("/")[0]
         if "/" in v and re.fullmatch(r"[0-9OIl]{3,7}", primo) and not re.fullmatch(r"(?:19|20)\d\d", primo):
-            nuclei.add(primo.translate(_CIFRE_OCR))
+            nuclei.add(_nucleo(primo))
         anno = re.fullmatch(r"([0-9OIl]{1,7})/(?:19|20)(\d\d)", v)
         if anno:  # «812/2023» e poi «812/23»
-            nuclei.add(f"{anno.group(1)}/{anno.group(2)}".translate(_CIFRE_OCR))
+            nuclei.add(_nucleo(f"{anno.group(1)}/{anno.group(2)}"))
     if nuclei:
         visti = set(out)
         for m in RE_NUCLEO.finditer(testo):
-            if ((m.start(), m.end()) not in visti and re.sub(r"\s", "", m.group(0)).translate(_CIFRE_OCR) in nuclei
+            if ((m.start(), m.end()) not in visti and _nucleo(re.sub(r"\s", "", m.group(0))) in nuclei
                     and not civico_a(m.start()) and not personale(m.start())
                     and not (RE_SIGLA_PRIMA.search(testo[max(0, m.start() - 6):m.start()])
                              and not RE_ETICHETTA_SIGLA.search(testo[max(0, m.start() - 6):m.start()]))):
                 out.append((m.start(), m.end()))
+    # «04/11/2022/2022»: una data letta male dall'OCR, con l'anno ripetuto; resta com'è
+    out += [(m.start(), m.end()) for m in RE_DATA_SPORCA.finditer(testo)]
     return sorted(set(out))
+
+
+def _nucleo(v: str) -> str:
+    """Chiave di coerenza: cifre lette pulite, senza gli zeri davanti («00618/2024» e «618/2024» sono lo stesso)."""
+    v = v.translate(_CIFRE_OCR)
+    return re.sub(r"^0+(?=\d)", "", v)
 
 
 _SEGUITO_COMUNE = re.compile(rf"(?:[ \t]+|[ \t]*\n[ \t]*)((?i:a|di|de['’]|del|in|sul|al|e)[ \t]+)?([{_UP}][\w'’]+)")

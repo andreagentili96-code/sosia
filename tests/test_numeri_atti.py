@@ -26,6 +26,22 @@ Numeri con lettera: n. 512/2020-A, R.G. 7001/2021/B. Repertorio n. 1500, Cron. n
 """
 
 
+# forme trovate nei documenti veri, con numeri inventati: registro dei ricorsi del TAR con gli zeri davanti, lo stesso
+# numero senza zeri, protocolli, sigle puntate, parole corte davanti, numeri lunghi, date OCR sporche
+TAR = """===/N. 00731/2023 REG.RIC.
+N. 00731/2023 REG.PROV.COLL.
+N.
+00731/2023 REG.RIC.
+sul ricorso numero di registro generale 731 del 2023, proposto da Ermenegildo Pastorelli
+(ricorso n. 731/2023), ric. n. 731/2023, R.G. 731/2023, n. 00731.
+Con prot. n. 8162/2023, n. prot. 14975/2023, prot.n.8163/2023 e Prot.N. 8164/2023.
+Visto il D.D.G. 452/2023, il R.G.N. 452/2023, il D.D. 453/2023 e la D.G.R.C. n. 454/2023.
+(dec. 8/2024), (DCA 9/2024), ord 9113/2022, vd 9114/2022, Ns 9115/2022.
+Il sig. Pastorelli, ru 924571/2019, rif 924572/2019.
+Notificato il 04/11/2022/2022 e il 31/11/2019 al sig. Pastorelli.
+"""
+
+
 def _s(atti_pubblici=False, seme=5):
     return Sessione(Configurazione(seme=seme, date="nascita", fuga_sensibili=True, aziende=False,
                                    atti_pubblici=atti_pubblici, scadenza_ore=24 * 365))
@@ -106,3 +122,29 @@ def test_verifica_conta_i_numeri_di_atti_cambiati(tmp_path, monkeypatch, capsys)
     principale(["--cassaforte", str(tmp_path / "cassa"), "verifica", "--sessione", "cervellone", str(cartella)])
     out = capsys.readouterr().out
     assert re.search(r"Numeri di atti cambiati: 1\b", out), out
+
+
+@pytest.mark.parametrize("atti_pubblici", [False, True])
+@pytest.mark.parametrize("seme", [3, 7])
+def test_forme_del_tar_protocolli_e_sigle_restano_vere(atti_pubblici, seme):
+    s = _s(atti_pubblici, seme)
+    e = s.pseudonimizza(TAR, usa_ner=False)
+    assert "Pastorelli" not in e.testo
+    assert _numeri(e.testo) == _numeri(TAR), e.testo
+    assert s.ripristina(e.testo).testo == TAR
+
+
+def test_zeri_davanti_e_senza_zeri_restano_veri_anche_con_la_mappa_vecchia():
+    """Una sessione delle versioni vecchie con questi numeri già in mappa: restano veri lo stesso."""
+    s = _s()
+    for i, v in enumerate(("00731/2023", "731/2023", "8/2024", "14975/2023", "924571/2019")):
+        s._valore("PRATICA", v, lambda i=i: f"{6100 + i}/2001")
+    e = s.pseudonimizza(TAR, usa_ner=False)
+    assert _numeri(e.testo) == _numeri(TAR), e.testo
+    assert "⟦" not in e.testo
+
+
+def test_mese_e_anno_dopo_una_parola_di_data_restano_date():
+    assert R.numeri_atti("Competenza del 7/2025 e del 07/2025.") == []
+    t = "Visto il dec. 7/2025 del dirigente."
+    assert [t[a:b] for a, b in R.numeri_atti(t)] == ["7/2025"]

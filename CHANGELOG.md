@@ -19,6 +19,12 @@ All notable changes to this project are documented here. Format based on
   more than one fake name for variants of the same writing (numbers only).
 
 ### Fixed
+- A known surname with the initial attached («M.Rossi», «M.ROSSI», «M.Rossi.pdf») gets the same fake name as «M.
+  Rossi» («F.Ferrandi»). Before, only the initial became fake, the real surname stayed in clear and the piece ended in a
+  placeholder. A known surname with its last letter split by OCR («Ross i Mario», «ROSS I MARIO») gets the same fake
+  surname with the same split («Ferrand i Fausto»); before, «Ross» became a new first name and the «i» stayed.
+  Variants that differ only by an accent («Niccolò» and «Niccolo», «Bertè» and «BERTE'») still go to a placeholder: the
+  map key has no accents, and one fake name could not give each variant back its own accent.
 - Public bodies and `intoccabili` names misread by OCR are recognised and left as they are: 1/l/I and 0/O swapped,
   «rn» for «m», single spaces inside a word and, on long words only, one or two different letters («Tribunaie di Roma»,
   «Tribunalc di Roma», «Corte d'Appel1o di Roma», «Azienda Sanitarla Locale Roma 2», «Cornune di Roma», «Vi1la dei

@@ -213,6 +213,9 @@ _RE_OCR_ELLE = re.compile(r"(?<![\w])[A-Z]+l[A-Zl]*(?![\w])")
 _RE_OCR_SPEZZATA = re.compile(rf"(?<![\w])(?=([{dati.LETTERE_MAIUSCOLE}][{dati.LETTERE_MINUSCOLE}]*) "
                               rf"([{dati.LETTERE_MINUSCOLE}]{{2,}})(?![\w])|([{dati.LETTERE_MAIUSCOLE}]+) "
                               rf"([{dati.LETTERE_MAIUSCOLE}]{{2,}})(?![\w]))")
+# «Ross i», «ROSS I»: l'ultima lettera staccata dal resto della parola (vale solo per una persona già nota)
+_RE_OCR_CODA = re.compile(rf"(?<![\w])([{dati.LETTERE_MAIUSCOLE}][{dati.LETTERE_MINUSCOLE}]{{3,}}) ([{dati.LETTERE_MINUSCOLE}])"
+                          rf"(?![\w'’])|(?<![\w])([{dati.LETTERE_MAIUSCOLE}]{{4,}}) ([{dati.LETTERE_MAIUSCOLE}])(?![\w'’.])")
 _GEMELLE_OCR = {"0": "o", "1": "il", "l": "i"}
 # «Lu-\ncia», «BAR-\nBIERI»: una parola sillabata a fine riga (il trattino e l'a capo restano nel finto)
 _RE_OCR_SILLABATA = re.compile(rf"(?<![\w-])([{dati.LETTERE_MAIUSCOLE}][{_L_OCR}]*)-[ \t]*\r?\n[ \t]*"
@@ -1416,8 +1419,8 @@ class Sessione:
         elif sep and "\n" not in pulita:  # «Bar-\nbieri» → «Zan-\nardi»
             k = min(max(1, sep.start()), len(finto) - 1)
             rotto = finto[:k] + sep.group(0) + finto[k:]
-        elif " " in w and " " not in pulita:  # «Esp osito» → «Zan ardi»
-            k = min(max(1, w.index(" ")), len(finto) - 1)
+        elif " " in w and " " not in pulita:  # «Esp osito» → «Zan ardi»; «Ross i» → «Ferrand i»
+            k = min(max(1, w.index(" ") if w.index(" ") < len(w) - 2 else len(finto) - 1), len(finto) - 1)
             rotto = finto[:k] + " " + finto[k:]
         elif len(w) == len(pulita) and " " not in finto:
             out, prese = list(finto), set()
@@ -1458,7 +1461,7 @@ class Sessione:
                 if voce is not None:
                     out.append(R.Span(m.start(), m.end(), "NOME" if voce["ruolo"] == "nome" else "COGNOME", w, 1.0,
                                       {"nuovo": voce["f"]}))
-        for m in _RE_OCR_SPEZZATA.finditer(testo):
+        for m in (*_RE_OCR_SPEZZATA.finditer(testo), *_RE_OCR_CODA.finditer(testo)):
             a, b = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
             unita = norm(a + b)
             if len(a) + len(b) < 5 or unita not in self.unita or (
@@ -3119,8 +3122,10 @@ class Sessione:
             indice[f"g{i}"] = (tipo, k)
         if not parti:
             return None, indice, candidate
-        # «_» separa le parole nei nomi di file («Zampetti_Elvio_referto.pdf»)
-        rx = re.compile(r"(?<![^\W_])(?<![@.])(?:" + _alternanza(parti, ind.rango_noti) + r")(?![^\W_])", re.I)
+        # «_» separa le parole nei nomi di file («Zampetti_Elvio_referto.pdf»); dopo un punto solo l'iniziale attaccata
+        # al cognome («M.Rossi»: vedi _occorrenze_note), non un dominio o un indirizzo
+        rx = re.compile(r"(?<![^\W_])(?:(?<![@.])|(?<=(?<![\w.])(?-i:[A-Z])\.))(?:" + _alternanza(parti, ind.rango_noti)
+                        + r")(?![^\W_])", re.I)
         return rx, indice, candidate
 
     def _piva_ferme(self, testo: str, schemi: list, aziende: list) -> list:
@@ -3371,6 +3376,9 @@ class Sessione:
             w = m.group(0)
             if fermi.tocca(m.start(), m.end()):
                 continue
+            if testo[m.start() - 1:m.start()] == "." and m.start() > 0 and (
+                    tipo != "COGNOME" or testo[m.end():m.end() + 1] == "@"):
+                continue  # «M.Rossi» (anche «M.Rossi.pdf») è l'iniziale attaccata al cognome noto; «M.Roma», «M.Rossi@…» no
             if tipo == "COGNOME" and " " in w and _preposizione_davanti(w):
                 # noto il notaio «Da Desiderio», ma in «bonifico da DESIDERIO NICOLA» «da» è la preposizione: vale
                 # solo quel che segue, se è noto anche da solo

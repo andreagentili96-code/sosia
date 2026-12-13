@@ -346,40 +346,81 @@ class Cassaforte:
                         raise ConflittoSessione(f"Con il nome «{nome}» è già salvata un'altra sessione: non la sovrascrivo "
                                                 "(caricarla, oppure eliminarla prima)")
                     conflitti = sessione.unisci(disco)
-            chiaro = json.dumps(sessione.a_dizionario(), ensure_ascii=False).encode("utf-8", "surrogatepass")
-            testa = {"versione": 1, "id": sessione.id, "scadenza": sessione.scadenza, "metodo": self.metodo}
-            if self.metodo == "dpapi":
-                chiave = secrets.token_bytes(32)
-                testa["chiave"] = base64.b64encode(_dpapi(chiave, True)).decode()
-            else:
-                sale = secrets.token_bytes(16)
-                testa["sale"] = base64.b64encode(sale).decode()
-                chiave = _scrypt(self.parola, sale)
-            aad = json.dumps(testa, sort_keys=True).encode()
-            nonce = secrets.token_bytes(12)
-            cifrato = AESGCM(chiave).encrypt(nonce, chiaro, aad)
-            nuovo = json.dumps({"testa": testa, "nonce": base64.b64encode(nonce).decode(),
-                                "dati": base64.b64encode(cifrato).decode()}).encode("utf-8")
-            tmp = f.with_name(f"{f.name}.{secrets.token_hex(6)}.tmp")  # nome unico: due scrittori non si pestano
-            try:
-                tmp.write_bytes(nuovo)
-                for i in range(100):
-                    try:
-                        os.replace(tmp, f)
-                        break
-                    except PermissionError:  # Windows: qualcuno sta leggendo il file proprio adesso
-                        if i == 99:
-                            raise
-                        time.sleep(0.05)
-            finally:
-                if tmp.exists():
-                    tmp.unlink()
+            nuovo = self._cifra(sessione)
+            self._scrivi(f, nuovo)
             self._annota(sessione, f, nuovo)
         if conflitti:
             raise ConflittoSessione(f"La sessione «{nome}» è stata cambiata anche da un altro processo e {len(conflitti)} voci "
                                     "non concordano: vale la versione già salvata. I testi pseudonimizzati da questa copia "
                                     "dopo il caricamento vanno rifatti.", conflitti)
         return f
+
+    def _cifra(self, sessione: Sessione) -> bytes:
+        chiaro = json.dumps(sessione.a_dizionario(), ensure_ascii=False).encode("utf-8", "surrogatepass")
+        testa = {"versione": 1, "id": sessione.id, "scadenza": sessione.scadenza, "metodo": self.metodo}
+        if self.metodo == "dpapi":
+            chiave = secrets.token_bytes(32)
+            testa["chiave"] = base64.b64encode(_dpapi(chiave, True)).decode()
+        else:
+            sale = secrets.token_bytes(16)
+            testa["sale"] = base64.b64encode(sale).decode()
+            chiave = _scrypt(self.parola, sale)
+        aad = json.dumps(testa, sort_keys=True).encode()
+        nonce = secrets.token_bytes(12)
+        cifrato = AESGCM(chiave).encrypt(nonce, chiaro, aad)
+        return json.dumps({"testa": testa, "nonce": base64.b64encode(nonce).decode(),
+                           "dati": base64.b64encode(cifrato).decode()}).encode("utf-8")
+
+    @staticmethod
+    def _scrivi(f: Path, nuovo: bytes):
+        """Scrittura atomica: file temporaneo e sostituzione (un'interruzione lascia il file di prima, intero)."""
+        tmp = f.with_name(f"{f.name}.{secrets.token_hex(6)}.tmp")  # nome unico: due scrittori non si pestano
+        try:
+            tmp.write_bytes(nuovo)
+            for i in range(100):
+                try:
+                    os.replace(tmp, f)
+                    break
+                except PermissionError:  # Windows: qualcuno sta leggendo il file proprio adesso
+                    if i == 99:
+                        raise
+                    time.sleep(0.05)
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+
+    # ------------------------------------------------------------------ copia della mappa prima della pulizia
+    def _file_precedente(self, nome: str) -> Path:
+        """Copia della mappa com'era prima di «sosia mappa pulisci»: cifrata come la sessione, accanto a lei, con
+        un'estensione che l'elenco delle sessioni non legge."""
+        f = self._file(nome)
+        return f.with_name(f.name + ".prima")
+
+    def salva_precedente(self, prima: Sessione, nome: str) -> Path:
+        """Salva (cifrata) la mappa `prima` della pulizia. Se una copia c'è già (una pulizia precedente) le due si
+        uniscono: restano anche le voci tolte allora, così «sosia rifai» riporta ai valori veri anche i testi più vecchi.
+        Sulle voci in disaccordo vale `prima`, la più recente."""
+        f = self._file_precedente(nome)
+        with self._blocco(self._file(nome)):
+            vecchia = self.leggi_precedente(nome)
+            if vecchia is not None and vecchia.id == prima.id:
+                vecchia.unisci(prima.a_dizionario())
+                prima = vecchia
+            self.cartella.mkdir(parents=True, exist_ok=True)
+            self._scrivi(f, self._cifra(prima))
+        return f
+
+    def leggi_precedente(self, nome: str, ner=None) -> Sessione | None:
+        """La mappa salvata prima della pulizia (sola lettura, anche se scaduta), oppure None se non c'è."""
+        f = self._file_precedente(nome)
+        if not f.exists():
+            return None
+        d, _ = self._decifra(self._leggi(f), nome, f)
+        try:
+            return Sessione.da_dizionario(d, ner)
+        except Exception as e:
+            raise CassaforteIllegibile(f"La copia della mappa precedente di «{nome}» ({f.name}) ha un contenuto non "
+                                       f"valido ({type(e).__name__}). Il file non è stato modificato.") from e
 
     def carica(self, nome: str, ner=None) -> Sessione:
         f = self._file(nome)
@@ -388,6 +429,7 @@ class Cassaforte:
             d, testa = self._decifra(dati, nome, f)
             if dt.datetime.now(dt.timezone.utc) > dt.datetime.fromisoformat(testa["scadenza"]):
                 self._elimina_file(f)  # solo dopo la decifratura: la scadenza è quella autentica della sessione
+                self._elimina_file(self._file_precedente(nome))
                 raise SessioneScaduta(f"Sessione «{nome}» scaduta: file eliminato")
             try:
                 s = Sessione.da_dizionario(d, ner)
@@ -441,6 +483,7 @@ class Cassaforte:
         if not f.exists():
             return False
         with self._blocco(f):
+            self._elimina_file(self._file_precedente(nome))  # la copia di prima della pulizia se ne va con la sessione
             return self._elimina_file(f)
 
     @staticmethod

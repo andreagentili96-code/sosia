@@ -5,7 +5,44 @@ All notable changes to this project are documented here. Format based on
 
 ## [Unreleased]
 
+### Added
+- `sosia map clean --session NAME [--dry-run]` (`sosia mappa pulisci --sessione NOME [--prova]`) removes from the map of
+  a session the entries that are not personal data: Italian or legal dictionary words (also plural or upper case),
+  protected words, pieces of less than 3 letters and pure numbers. Surnames that are also words («Rossi», «Ferro»,
+  «Conte») stay if they were seen next to a first name or after a title. `--dry-run` prints only how many entries would
+  go, by category. Without it, an encrypted copy of the previous map is saved next to the session (and deleted with it).
+- `sosia redo --session NAME FOLDER` (`sosia rifai`) rewrites the fake texts already produced, without reading the
+  documents again: each file goes back to the real values in memory only (previous map), is pseudonymised again with the
+  clean map and the current rules, and is replaced atomically. The real text is never written to disk; files already
+  redone are skipped, so an interrupted run can be started again. Only numbers are printed.
+- `sosia verify` also counts dictionary words replaced, protected names with more than one fake name and people with
+  more than one fake name for variants of the same writing (numbers only).
+
 ### Fixed
+- Years, amounts and register numbers never change with `date="nascita"`, also when OCR glues them to a word: a common
+  word followed by a year, a year range or a number with the year («anno2003», «nel2003», «Bilancio2003»,
+  «marzo2003», «anni2003-2004», «Dichiarazione730/2003», «prot2003/45») is no longer a code with a fake value. Names
+  followed by a year («rossi1985») still change. With `atti_pubblici=True` the numbers after «registro», «Registro
+  generale», «Reg. gen.» stay as they are, like those of «R.G.». Amounts with a leading zero («057.265,04») were
+  already left unchanged and are now covered by tests.
+- A word that is not in the lists of first names and surnames and is one letter (two on long words) away from an
+  Italian or legal word is OCR noise, not a surname («Mario Ricorrcnte», «Anna Sentenxa»): only the first name
+  changes. A word just as close to a known surname («Rossl», «Esposlto») still counts as a surname, and surnames of
+  the lists that look like words («Rossi», «Ferro», «Conte») are unchanged. «Gentile» after a first name («Luca
+  Gentile») and «Gentile Luca» after another word on the same line («Presente Gentile Luca,») are the surname; before,
+  the real surname stayed. «Gentile Luca,» at the start of a letter is still the greeting.
+- A known surname with the initial attached («M.Rossi», «M.ROSSI», «M.Rossi.pdf») gets the same fake name as «M.
+  Rossi» («F.Ferrandi»). Before, only the initial became fake, the real surname stayed in clear and the piece ended in a
+  placeholder. A known surname with its last letter split by OCR («Ross i Mario», «ROSS I MARIO») gets the same fake
+  surname with the same split («Ferrand i Fausto»); before, «Ross» became a new first name and the «i» stayed.
+  Variants that differ only by an accent («Niccolò» and «Niccolo», «Bertè» and «BERTE'») still go to a placeholder: the
+  map key has no accents, and one fake name could not give each variant back its own accent.
+- Public bodies and `intoccabili` names misread by OCR are recognised and left as they are: 1/l/I and 0/O swapped,
+  «rn» for «m», single spaces inside a word and, on long words only, one or two different letters («Tribunaie di Roma»,
+  «Tribunalc di Roma», «Corte d'Appel1o di Roma», «Azienda Sanitarla Locale Roma 2», «Cornune di Roma», «Vi1la dei
+  Fiori», «VILLA DEI FI0RI», «Villa dei Fio ri»). Before, with `atti_pubblici=True` the town of the body was changed,
+  and the pieces of a protected name that are also known surnames became fake surnames («Zucche1li dei Fiori»). The
+  tolerance applies only inside the name of a body or of a protected name, never to surnames.
 - The local part of a fake e-mail written by the model with another domain («fausto.ferrandi@libero.it»,
   «fausto.ferrandi at gmail.com») is restored whole. Before, only the first name came back and the result was half real
   and half fake. A fake postal code alone is restored after the word «CAP»; without it, it is reported in `incerti`.

@@ -17,6 +17,17 @@ All notable changes to this project are documented here. Format based on
   redone are skipped, so an interrupted run can be started again. Only numbers are printed.
 - `sosia verify` also counts dictionary words replaced, protected names with more than one fake name and people with
   more than one fake name for variants of the same writing (numbers only).
+- `sosia verify` also counts the file numbers changed: a case, judgment, invoice or protocol number in the output that
+  is the fake value of a number in the map.
+
+### Changed
+- File numbers are never changed, also without `atti_pubblici`: numbers after a case or document label (RG, R.G.,
+  R.N.G., RGNR, ruolo, sentenza, decreto, ordinanza, fattura, protocollo, delibera, determina, repertorio, ...), after
+  «n.», «N.», «nr.», «numero», and every number in the form number/year («4003/2016», «2018/197348»), also as OCR
+  reads them («RG n, 4003», «r. 449/2019», «4OO3/2016», «33 10/2014»). The same number keeps the same fate in the whole
+  document: next to «4003/2016» a bare «4003» stays too. Personal codes recognised with confidence (codice fiscale,
+  IBAN, phone, health card, ID documents, bank account after «c/c») still change, and so do street numbers, dates of
+  birth («n. 18 dicembre 1982») and month/year dates («competenza 07/2025»).
 
 ### Fixed
 - Years, amounts and register numbers never change with `date="nascita"`, also when OCR glues them to a word: a common

@@ -49,10 +49,11 @@ def test_numero_di_legge_con_data_non_sostituito():
         assert s.ripristina(e.testo).testo == t
 
 
-def test_numero_di_pratica_dopo_una_data_resta_sostituito():
+def test_numero_dopo_n_dopo_una_data_resta_vero():
     t = "Con lettera del 10 dicembre 2025 n. 4812 la banca ha risposto al sig. Mario Rossi."
     s = Sessione(Configurazione(seme=7))
-    assert "4812" not in s.pseudonimizza(t, usa_ner=False).testo
+    u = s.pseudonimizza(t, usa_ner=False).testo
+    assert "n. 4812" in u and "Rossi" not in u  # il numero di un atto dopo «n.» resta vero
 
 
 def _citta_finta(testo, nome):

@@ -854,6 +854,9 @@ _TIPI_FINTI = frozenset(("CITTA", "VIA", "AZIENDA", "EMAIL", "DOMINIO", "URL", "
 _TIPI_CORTI = frozenset(TIPI_EN + ("CODICE",))
 _TIPI_VERIFICA = ("IBAN", "CF", "PIVA", "EMAIL", "TELEFONO", "INDIRIZZO")   # verifica_uscita
 _CLASSI_VERIFICA = ("finto", "vero_rimasto", "sconosciuto")
+# codici personali: vincono sul numero di un atto che li tocca
+_TIPI_PERSONALI = frozenset(("CF", "IBAN", "TELEFONO", "DOCUMENTO", "CARTA", "EMAIL", "UTENTE", "PASSAPORTO", "PATENTE",
+                             "SSN", "NINO", "NHS", "CONTO", "PIVA"))
 _TIPI_NUMERICI = ("TELEFONO", "PIVA", "CODICE", "NUMERO", "PRATICA", "DOCUMENTO", "CARTA", "IBAN", "CF")
 
 
@@ -2335,6 +2338,13 @@ class Sessione:
         if codici and fermi:
             codici = _Codici(codici)
             fermi = [(a, b) for a, b in fermi if not _dentro_un_codice(a, b, codici)]
+        # Un numero d'atto (anche solo dopo «n.») cede a un codice personale riconosciuto con sicurezza: «tel. n. 333
+        # 1234567», «tessera n. 8038000123», «patente n. U1234567» restano dati da sostituire.
+        numeri = self._ultime_zone_atti[2] if getattr(self, "_ultime_zone_atti", (None,))[0] == testo else set()
+        personali = [(x.inizio, x.fine) for x in schemi if x.tipo in _TIPI_PERSONALI and x.confidenza >= 0.85]
+        if numeri and personali:
+            fermi = [(a, b) for a, b in fermi
+                     if (a, b) not in numeri or not any(x < b and a < y for x, y in personali)]
         atti = self._zone_atti(testo)  # enti e numeri degli atti (atti_pubblici): anche brevi («ASL SA/1», «812/2023»)
         # eponimi e farmaci lasciati veri («frattura di Galeazzi»): al ritorno restano anche se sono l'alias di qualcuno
         atti = atti + [(a, b) for a, b in self._zone_mediche(testo) if re.search(r"[^\W\d_]{3}", testo[a:b])]
@@ -3271,13 +3281,15 @@ class Sessione:
         return self._celle[1], self._celle[2]
 
     def _zone_atti(self, testo: str) -> list:
-        """atti_pubblici: enti con il loro luogo e numeri degli atti, da lasciare veri (l'ultimo testo resta in memoria)."""
-        if not self.config.atti_pubblici:
-            return []
-        t, valore = getattr(self, "_ultime_zone_atti", (None, []))
+        """Numeri degli atti (sempre) e, con atti_pubblici, enti con il loro luogo: da lasciare veri (l'ultimo testo
+        resta in memoria)."""
+        t, valore, _ = getattr(self, "_ultime_zone_atti", (None, [], set()))
         if t != testo:
-            valore = R.enti_pubblici(testo) + R.numeri_atti(testo) + R.strutture_sanitarie(testo)
-            self._ultime_zone_atti = (testo, valore)
+            numeri = R.numeri_atti(testo)
+            valore = numeri
+            if self.config.atti_pubblici:
+                valore = R.enti_pubblici(testo) + numeri + R.strutture_sanitarie(testo)
+            self._ultime_zone_atti = (testo, valore, set(numeri))
         return valore
 
     def _debole(self, k: str) -> int:

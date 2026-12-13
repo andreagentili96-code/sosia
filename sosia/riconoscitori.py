@@ -2,6 +2,7 @@
 indirizzi) e dizionari (nomi, cognomi, comuni). Restituiscono intervalli; non sostituiscono nulla."""
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass, field
 
@@ -177,6 +178,74 @@ def _solo_inglese(parola: str) -> bool:
             and n not in COMUNI and n not in dati.LUOGHI_IT)
 
 
+_INDICE_VICINE = None
+
+
+def _lev_entro(a: str, b: str, k: int) -> int:
+    """Distanza di Levenshtein fra a e b se è al più k, altrimenti k + 1: solo la fascia |i - j| <= k della tabella, e
+    si ferma appena la distanza supera k."""
+    if abs(len(a) - len(b)) > k:
+        return k + 1
+    fuori = k + 1
+    riga = [j if j <= k else fuori for j in range(len(b) + 1)]
+    for i, ca in enumerate(a, 1):
+        da, a_ = max(1, i - k), min(len(b), i + k)
+        nuova = [fuori] * (len(b) + 1)
+        nuova[0] = i if i <= k else fuori
+        for j in range(da, a_ + 1):
+            nuova[j] = min(riga[j] + 1, nuova[j - 1] + 1, riga[j - 1] + (ca != b[j - 1]), fuori)
+        if min(nuova[max(0, da - 1):a_ + 1]) > k:
+            return fuori
+        riga = nuova
+    return min(riga[-1], fuori)
+
+
+def _indice_vicine():
+    """Parole italiane e legali (non nomi né cognomi degli elenchi) e nomi e cognomi degli elenchi, raccolti per
+    inizio e per fine: le parole a una o due lettere di distanza stanno quasi sempre in uno dei due gruppi."""
+    global _INDICE_VICINE
+    if _INDICE_VICINE is None:
+        def indice(parole):
+            per = {}
+            for p in parole:
+                if len(p) >= 4 and p.isalpha():
+                    per.setdefault(("i", p[:2], len(p)), []).append(p)
+                    per.setdefault(("f", p[-3:], len(p)), []).append(p)
+            return per
+        persone = NOMI | COGNOMI
+        lingua = ({norm(r) for r in dati._righe_diz("parole_comuni_it.txt")} | dati.LESSICO_NON_NOMI) - persone
+        _INDICE_VICINE = (indice(lingua), indice(persone))
+    return _INDICE_VICINE
+
+
+def _distanza_minima(n: str, per: dict, k: int, basta: int) -> int:
+    """La distanza più piccola (al più k, altrimenti k + 1) fra n e le parole dell'indice; si ferma appena trova una
+    parola a distanza <= basta. Prima le parole lunghe uguali (l'OCR sbaglia soprattutto una lettera per un'altra)."""
+    meglio = k + 1
+    for lung in sorted(range(len(n) - k, len(n) + k + 1), key=lambda x: abs(x - len(n))):
+        for chiave in (("i", n[:2], lung), ("f", n[-3:], lung)):
+            for p in per.get(chiave, ()):
+                meglio = min(meglio, _lev_entro(n, p, min(k, meglio)))
+                if meglio <= basta:
+                    return meglio
+    return meglio
+
+
+@functools.lru_cache(maxsize=4096)
+def vicina_a_parola(parola: str) -> bool:
+    """«Ricorrcnte», «Sentenxa», «Motivazlone»: una parola che non è negli elenchi dei nomi e dei cognomi e dista una
+    lettera (due se lunga) da una parola italiana o legale è quella parola storpiata dall'OCR, non un cognome. Se è
+    altrettanto vicina a un nome o a un cognome degli elenchi («Rossl»), nel dubbio resta un possibile cognome."""
+    n = norm(parola)
+    if (len(n) < 5 or not n.isalpha() or n in NOMI or n in COGNOMI or n in _PAROLE_COMUNI
+            or n in _DE.COMMON_WORDS):
+        return False  # le parole esatte («Rigetto», «Blessing») le regolano le altre regole
+    k = 2 if len(n) >= 8 else 1
+    lingua, persone = _indice_vicine()
+    d = _distanza_minima(n, lingua, k, 1)
+    return 1 <= d <= k and _distanza_minima(n, persone, d, d) > d
+
+
 def _non_nome(parola: str) -> bool:
     n = norm(parola)
     return (n in _GIU.PAROLE_FUNZIONE or n in dati.NON_NOMI or n.rstrip(".") in dati.NON_NOMI or n in COMUNI or n in _DE.COMMON_WORDS
@@ -211,7 +280,8 @@ def _cognome_parola(w: str, nome: str, titolo: bool) -> bool:
             or (n in dati.LUOGHI_IT and n not in COGNOMI_BASE) or (n in COMUNI and n not in COGNOMI) or n in dati.LESSICO_NON_NOMI or n in _DE.COMMON_WORDS):
         return False
     if n in dati.NON_NOMI or n.rstrip(".") in dati.NON_NOMI:
-        return titolo and n in _COGNOMI_NON_NOMI
+        # «Luca Gentile»: dopo un nome di battesimo «Gentile» è il cognome anche senza titolo (il saluto sta davanti)
+        return n in _COGNOMI_NON_NOMI and (titolo or n == "gentile")
     return titolo or n in COGNOMI_BASE or n in dati.COGNOMI_EXTRA or n in dati.COGNOMI_UFF
 
 
@@ -254,6 +324,8 @@ def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = Tru
             elif titolo and not parole and _cognome_citta(w):
                 parole.append((m.start(), m.end(), w))  # «il sig. Ferrara», «l'avv. Messina»: dopo un titolo è il cognome
             break  # «Pasquale Ferrara»: dopo un nome, un comune che è anche cognome è il cognome
+        if " " not in w and not secondo_nome and not inglese_nome and vicina_a_parola(w):
+            break  # «Mario Ricorrcnte»: una parola storpiata dall'OCR, non il cognome
         parole.append((m.start(), m.end(), w))
         j = m.end()
         sp = re.match(r"[ \t]{1,2}" if stesso_rigo else r"\s{1,2}", testo[j:])
@@ -670,7 +742,9 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
                        rf"(?:[{_UP}][{_LO}]+|[{_UP}]{{2,}})(?:['’][{_UP}][{_LO}]+)?)[ \t]$", testo[max(0, m.start() - 40):m.start()])
         citta_cognome = (pm and _cognome_citta(pm.group(1)) and n in NOMI_BASE
                          and (norm(pm.group(1)) != "gentile" or RE_NATO_DOPO.match(testo, m.end())  # non il saluto «GENTILE ANNA,»
-                              or (w.isupper() and not re.match(r"[ \t]*[,:;!]", testo[m.end():m.end() + 3])))
+                              or (w.isupper() and not re.match(r"[ \t]*[,:;!]", testo[m.end():m.end() + 3]))
+                              # «Presente Gentile Luca, …»: una parola sullo stesso rigo davanti, non il saluto d'apertura
+                              or re.search(r"[\w)][ \t]+$", testo[max(0, m.start() - len(pm.group(0)) - 30):m.start() - len(pm.group(0))]))
                          and (n not in dati.NOMI_PAROLA or w.isupper())
                          and pm.group(1).isupper() == w.isupper() and not dopo
                          and not RE_PREP_LUOGO_IT.search(testo, max(0, m.start() - len(pm.group(0)) - 12), m.start() - len(pm.group(0))))
@@ -1532,7 +1606,9 @@ _ETICHETTA_ATTO = (r"(?:sentenz[ae]|sent\.|ordinanz[ae]|ord\.|decret[oi](?:[ \t]
                    r"rgnr|rgl|rge|rgac|r\.?g\.?[ \t]+gip|rg(?=[ \t]*(?:n\.|n°|nr\.?)?[ \t]*\d)|ruolo(?:[ \t]+generale)?|cron\.|cronologico|rep\.|repertorio|racc\.|raccolta|"
                    r"prot\.|protocollo|delibera(?:zion[ei])?|delib\.|d\.[ \t]?g\.[ \t]?r\.(?:[ \t]?c\.)?|dgrc?|d\.[ \t]?c\.[ \t]?a\.|dca|"
                    r"determin[ae](?:[ \t]+dirigenziale)?|determinazion[ei](?:[ \t]+dirigenzial[ei])?|d\.[ \t]?d\.|"
-                   r"causa(?:[ \t]+civile)?|procedimento|ricorso|reg\.[ \t]?(?:ric|prov|sent)\.|iscritt[ao][ \t]+al)")
+                   r"causa(?:[ \t]+civile)?|procedimento|ricorso|reg\.[ \t]?(?:ric|prov|sent|gen|part)\.|iscritt[ao][ \t]+al|"
+                   # «registro 2003/45», «Registro generale n. 1234/2003», «Reg. gen. n. 1234/2003»: come il ruolo
+                   r"registro(?:[ \t]+(?:generale|particolare))?)")
 RE_NUMERO_ATTO = re.compile(
     rf"(?i:(?<![\w])(?:{_ETICHETTA_ATTO}))(?P<mezzo>(?:[ \t]+(?:[A-Za-zà-ù.'’]+[ \t]+){{1,6}}?(?i:n\.|n°|nr\.?|num\.?|numero)|"
     rf"[ \t]*(?i:n\.|n°|nr\.?|num\.?|numero)?)[ \t]*[:.]?[ \t]*)(?P<n>{_NUM_ATTO})")
@@ -2134,11 +2210,28 @@ def _dopo_normativa(testo: str, inizio: int) -> bool:
     return RE_NORMATIVA_CON_DATA.search(testo[max(0, inizio - 70):inizio]) is not None
 
 
+# «anno2003», «nel2003», «Bilancio2003», «marzo2003», «Dichiarazione730/2003», «anno-2003», «anni2003-2004»,
+# «prot2003/45»: l'OCR attacca l'anno (o il numero con l'anno) alla parola davanti. È una parola della lingua seguita da un anno, non un codice da sostituire.
+RE_PAROLA_ANNO = re.compile(r"([A-Za-zÀ-ÖØ-öø-ÿ]{2,})-?((?:\d{1,6}/)?(?:19|20)\d\d(?:[-/]\d{1,7})?)")
+
+
+def _parola_con_anno(v: str) -> bool:
+    m = RE_PAROLA_ANNO.fullmatch(v)
+    if not m:
+        return False
+    n = norm(m.group(1))
+    if n in _GIU.PAROLE_FUNZIONE or n in dati.NON_NOMI or n in _GIU.ABBREVIAZIONI:
+        return True  # «nel2003», «del2003», «marzo2003», «prot2003/45»
+    if n in NOMI or n in COGNOMI:
+        return False  # «rossi1985», «mario1985»: un nome utente, si sostituisce
+    return n in _PAROLE_COMUNI or n in dati.LESSICO_NON_NOMI
+
+
 def trova_codici(testo: str) -> list[Span]:
     out = []
     for m in RE_TOKEN_CODICE.finditer(testo):
         v = m.group(0)
-        if not _codice_plausibile(v):
+        if not _codice_plausibile(v) or _parola_con_anno(v):
             continue
         prima = testo[max(0, m.start() - 30):m.start()]
         if _dopo_normativa(testo, m.start()):

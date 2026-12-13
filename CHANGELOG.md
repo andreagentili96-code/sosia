@@ -19,6 +19,18 @@ All notable changes to this project are documented here. Format based on
   more than one fake name for variants of the same writing (numbers only).
 
 ### Fixed
+- Years, amounts and register numbers never change with `date="nascita"`, also when OCR glues them to a word: a common
+  word followed by a year, a year range or a number with the year («anno2003», «nel2003», «Bilancio2003»,
+  «marzo2003», «anni2003-2004», «Dichiarazione730/2003», «prot2003/45») is no longer a code with a fake value. Names
+  followed by a year («rossi1985») still change. With `atti_pubblici=True` the numbers after «registro», «Registro
+  generale», «Reg. gen.» stay as they are, like those of «R.G.». Amounts with a leading zero («057.265,04») were
+  already left unchanged and are now covered by tests.
+- A word that is not in the lists of first names and surnames and is one letter (two on long words) away from an
+  Italian or legal word is OCR noise, not a surname («Mario Ricorrcnte», «Anna Sentenxa»): only the first name
+  changes. A word just as close to a known surname («Rossl», «Esposlto») still counts as a surname, and surnames of
+  the lists that look like words («Rossi», «Ferro», «Conte») are unchanged. «Gentile» after a first name («Luca
+  Gentile») and «Gentile Luca» after another word on the same line («Presente Gentile Luca,») are the surname; before,
+  the real surname stayed. «Gentile Luca,» at the start of a letter is still the greeting.
 - A known surname with the initial attached («M.Rossi», «M.ROSSI», «M.Rossi.pdf») gets the same fake name as «M.
   Rossi» («F.Ferrandi»). Before, only the initial became fake, the real surname stayed in clear and the piece ended in a
   placeholder. A known surname with its last letter split by OCR («Ross i Mario», «ROSS I MARIO») gets the same fake

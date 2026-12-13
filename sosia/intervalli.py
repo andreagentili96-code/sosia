@@ -25,3 +25,25 @@ class Intervalli:
 
     def __iter__(self):
         return iter(zip(self.inizi, self.fini))
+
+
+class Zone:
+    """Unione di intervalli [a, b) qualsiasi (anche sovrapposti), per chiedere in tempo logaritmico se un pezzo ne tocca
+    almeno uno: stesso risultato di any(a < fine and inizio < b for a, b in intervalli), che sui fogli lunghi (migliaia
+    di celle ferme) costava milioni di confronti per ogni pezzo di 30.000 caratteri."""
+    __slots__ = ("inizi", "fini")
+
+    def __init__(self, intervalli):
+        self.inizi: list[int] = []
+        self.fini: list[int] = []
+        for a, b in sorted(intervalli):
+            if self.fini and a < self.fini[-1]:
+                if b > self.fini[-1]:
+                    self.fini[-1] = b
+            else:
+                self.inizi.append(a)
+                self.fini.append(b)
+
+    def tocca(self, inizio: int, fine: int) -> bool:
+        i = bisect_right(self.fini, inizio)
+        return i < len(self.inizi) and self.inizi[i] < fine

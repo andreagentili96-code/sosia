@@ -52,6 +52,8 @@ NOTI = _NOMI | _COGNOMI | _COMUNI | dati.LUOGHI_IT  # nomi dei dizionari estesi:
 RE_MAIUSCOLA = re.compile(r"(?<![\w'’])[" + dati.LETTERE_MAIUSCOLE + r"][\w'’-]{1,}")
 RE_SCHEMA = re.compile(r"\d[\d\s./-]{3,}\d|@|[(\[] ?at ?[)\]]|https?://|\b[A-Z]{2}\d{2}[A-Z0-9]{4}|\b[A-Za-z]{6}\d{2}[A-Za-z]\d{2}|\d{2}[A-Za-z]\d{2}|\b\d{5}\b|\b[A-Z]{2}\s?\d{3}\s?[A-Z]{2}\b"
                        r"|\b(?:[A-Za-z0-9]\.[ ]?){10,}[A-Za-z0-9]")  # «C.F. B.L.L.M.R.C.7.0.A…»: un codice a lettere puntate
+# email scritta a parole: «mario punto rossi chiocciola gmail punto com», «m rossi at libero dot it»
+RE_EMAIL_PAROLE = re.compile(r"[ \t](?:chiocciola|at)[ \t][\w-]+[ \t](?:punto|dot)[ \t]", re.I)
 RE_TARGA = re.compile(r"\btarg(?:a|he|at[oaie])\b|\btg\.")  # sul testo in minuscolo: targhe di moto e in minuscolo
 # date e numeri che contano anche in minuscolo: mesi, «u.s.», «corr.», trimestri, anni
 RE_DATE_MINUSCOLE = re.compile(r"(?i)\b(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|"
@@ -119,7 +121,9 @@ def esamina(testo: str, unita_note: set | frozenset = frozenset(), minuscole: se
     `minuscole`: parole scritte in minuscolo nel documento; una parola maiuscola a inizio frase o tutta maiuscola che nel
     documento compare anche in minuscolo («Assist» / «assist», «IMPORTANT» / «important») è una parola comune.
     `note_min`: voci della mappa che valgono anche da sole in minuscolo."""
-    schemi = (bool(RE_SCHEMA.search(testo)) or bool(RE_INDIRIZZO.search(testo)) or bool(RE_DATE_MINUSCOLE.search(testo))
+    basso = testo.lower()
+    schemi = (bool(RE_SCHEMA.search(testo)) or (("punto" in basso or " dot " in basso) and bool(RE_EMAIL_PAROLE.search(testo)))
+              or bool(RE_INDIRIZZO.search(testo)) or bool(RE_DATE_MINUSCOLE.search(testo))
               or _nomi_in_minuscolo(testo, unita_note, note_min))
     maiuscole, ignote = [], []
     for m in RE_MAIUSCOLA.finditer(testo):

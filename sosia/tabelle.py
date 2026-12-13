@@ -42,9 +42,21 @@ _RIF_FORTE = re.compile(
 _INDIZIO_RIF = re.compile(r"[:!](?<=\d:|\w!|'!)\$?[A-Z]")  # comincia da un carattere fisso: veloce
 # numero di fattura o di documento in una descrizione: «Fattura n. 120 del 11/03/2021», «Nota di credito n. 45»
 _DOC = re.compile(
-    r"(?i)(?<![\w])(?:fattur[ae]|fatt\.|ft\.|nota\s+(?:di\s+)?credito|nota\s+(?:di\s+)?debito|n\.\s?c\.|documento|"
+    r"(?i)(?<![\w])(?:fattur[ae]|fatt\.|ft\.|ft(?=[ \t])|nota\s+(?:di\s+)?credito|nota\s+(?:di\s+)?debito|n\.\s?c\.|documento|"
     r"doc\.|registrazione|reg\.|bolletta|ricevuta|scontrino|mandato|reversale|movimento|mov\.|partita|rata)"
-    r"[ \t]*(?:n(?:\.|°|r\.?|um\.?|umero)?[ \t]*)?(?P<v>[1-9]\d{0,7}(?:/\d{2,4})?)(?![\w/]|[.,]\d)")
+    r"[ \t]*(?:n(?:\.|°|r\.?|um\.?|umero)?[ \t]*)?"
+    # «120», «120/2021», «315/E», «FPR 253/22», «FT 2023/05784», «2022-FE-000448», «6I6/2022» (letto dall'OCR)
+    r"(?P<v>(?:(?-i:[A-Z]{1,4})[ \t])?(?:(?-i:(?=[\dOIl]{0,7}\d)[1-9OIl][\dOIl]{0,7})(?:/(?:\d{2,6}|(?-i:[A-Z]{1,3})))?|(?:19|20)\d\d[/-]\d{1,6}"
+    r"|(?:19|20)\d\d-(?-i:[A-Z]{1,4})-\d{1,8}))(?![\w/]|[.,]\d)")
+# cella che è da sola il numero del documento, nella colonna «Doc.» di uno scadenzario: «288/P», «2019-FE-037114»
+# senza sigla davanti, «15/09» o «12/10» (giorno e mese validi) è una data corta, non il numero di un documento
+_DOC_SOLO = re.compile(r"(?:[A-Z]{1,4} |(?!(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])$))"
+                       r"(?:[1-9]\d{0,5}/(?:[A-Z]{1,3}|\d{2}|(?:19|20)\d\d)|(?:19|20)\d\d/\d{1,6})"
+                       r"|(?:19|20)\d\d-[A-Z]{1,4}-(?=[\dOIl]*\d)[\dOIl]{1,8}")  # «FPR 157/19», «102/2019», «2023-FE-06I076»
+# etichette delle coordinate bancarie: la cella numerica che le segue («ABI<TAB>03545<TAB>CAB<TAB>39097») è il codice
+# della banca, della filiale o del conto, non un importo (le regole di sempre la sostituiscono)
+_ETICHETTA_BANCA = re.compile(r"(?i)(?:cod(?:ice)?\.?[ ]*)?(?:abi|cab|cin)(?:/sportello)?|a\.b\.i\.|c\.a\.b\.|c/c|c\.c\.|"
+                              r"conto[ ]+corrente|n\.?[ ]*(?:c/c|conto)|iban")
 _CODICE_CONTO = re.compile(r"\d{1,4}(?:\.\d{1,6}){1,3}(?=[ ]+[^\W\d])")
 # righe di tabella: con un TAB (fogli di calcolo), o con almeno due spazi larghi fra colonne (stampe e PDF di gestionali)
 _RIGA_TAB = re.compile(r"[^\n]*\t[^\n]*")
@@ -111,17 +123,22 @@ def celle_ferme(testo: str) -> tuple[list, list]:
     if not tabellare(testo):
         return ferme, date
     for a0, r in _righe(testo):
+        etichetta = ""
         for c in (_CELLA_TAB if "\t" in r else _CELLA_SPAZI).finditer(r):
             s = c.group(0)
             if not s.strip():
                 continue
             a = a0 + c.start() + (len(s) - len(s.lstrip()))
-            s = s.strip()
+            s, prima = s.strip(), etichetta
+            etichetta = s
             if not any(ch.isdigit() for ch in s):
                 continue
             if _DATA.fullmatch(s):
                 date.append((a, a + len(s)))
             elif _numero(s):
+                if not (len(prima) <= 20 and _ETICHETTA_BANCA.fullmatch(prima.rstrip(":. "))):
+                    ferme.append((a, a + len(s)))
+            elif _DOC_SOLO.fullmatch(s):
                 ferme.append((a, a + len(s)))
             else:
                 ferme += [(a + m.start("c"), a + m.end("c")) for m in _RIF.finditer(s)]  # la sola cella
@@ -140,6 +157,191 @@ def celle_ferme(testo: str) -> tuple[list, list]:
     return unite, date
 
 
+_INTESTAZIONE_NASCITA = re.compile(r"(?i)(?:data[ ]+(?:di[ ]+)?nascita|nat[oa](?:/a)?[ ]+il|nascita|d\.[ ]?n\.|dob|"
+                                   r"date[ ]+of[ ]+birth|birth[ ]?date|data[ ]+nasc\.?)")
+
+
+def celle_nascita(testo: str) -> set:
+    """Inizi delle celle di sola data nelle colonne intitolate «Data di nascita» («Nato il», «DOB»…) di una tabella a
+    TAB: sono date di nascita anche senza «nato il» accanto. L'intestazione vale per le righe che la seguono, finché la
+    tabella non si interrompe (riga vuota, riga senza TAB, «[[foglio …]]»)."""
+    out: set = set()
+    if "\t" not in testo or not _INTESTAZIONE_NASCITA.search(testo):
+        return out
+    colonne, fine = (), -2
+    for m in _RIGA_TAB.finditer(testo):
+        a0, r = m.start(), m.group(0)
+        if a0 != fine + 1:
+            colonne = ()
+        fine = m.end()
+        celle, pos = [], 0  # anche le celle vuote: contano per la colonna
+        for s in r.split("\t"):
+            celle.append((pos, s))
+            pos += len(s) + 1
+        nascita = tuple(i for i, (_, s) in enumerate(celle) if _INTESTAZIONE_NASCITA.fullmatch(s.strip()))
+        if nascita:
+            colonne = nascita
+            continue
+        for i in colonne:
+            if i < len(celle):
+                p, s = celle[i]
+                if _DATA.fullmatch(s.strip()):
+                    out.add(a0 + p + (len(s) - len(s.lstrip())))
+    return out
+
+
 def celle_ferme_ritorno(testo: str) -> tuple[list, list]:
     """Come celle_ferme, solo per i testi tabellari (al ritorno i riferimenti fuori dalle tabelle non servono)."""
     return celle_ferme(testo) if tabellare(testo) else ([], [])
+
+
+# ------------------------------------------------------------------ persone e date di nascita in tabelle e JSON scritti come testo
+# Un foglio passato come testo (celle unite da TAB), una tabella Markdown, un CSV o un JSON incollati in un documento:
+# «Lucia | Bortolami» sotto «Nome | Cognome», o «"nome": "Lucia", "cognome": "Bortolami"», non hanno il contesto
+# della prosa («il sig.», «nata a») e restavano veri. Le intestazioni e le chiavi lo danno, come fa già il formato
+# xlsx con le colonne. Per non scambiare per persone i nomi di prodotti o di voci («Nome | Prezzo»), una riga conta
+# solo se ha il nome e il cognome, o un nome accanto a un altro dato personale (codice fiscale, IBAN, email,
+# telefono, nascita, indirizzo).
+_INDIZIO_PERSONE = re.compile(r"(?i)nome|cognome|nominativ|surname|first.?name|last.?name|full.?name|nascita|birth|\bdob\b")
+_CHIAVE_JSON = re.compile(r'"(?P<k>[^"\n]{1,40})"[ \t]*:[ \t]*"(?P<v>[^"\\\n]{1,80})"')
+_GRAFFA = re.compile(r"[{}]")
+_RUOLO_CHIAVE = {
+    "nome": "nome", "first_name": "nome", "firstname": "nome", "given_name": "nome", "nome_di_battesimo": "nome",
+    "name": "nome?",
+    "cognome": "cognome", "last_name": "cognome", "lastname": "cognome", "surname": "cognome", "family_name": "cognome",
+    "nominativo": "nominativo", "nome_cognome": "nominativo", "nome_e_cognome": "nominativo", "cognome_nome": "nominativo",
+    "cognome_e_nome": "nominativo", "full_name": "nominativo", "fullname": "nominativo", "nome_completo": "nominativo",
+    "sesso": "sesso", "genere": "sesso", "sex": "sesso", "gender": "sesso",
+    "citta": "citta", "comune": "citta", "city": "citta", "residenza": "citta", "luogo_di_nascita": "citta",
+    "luogo_nascita": "citta", "comune_di_nascita": "citta", "comune_nascita": "citta",
+}
+_NASCITA = re.compile(r"(?:^|_)(?:data_(?:di_)?nascita|nascita|nat[oa]_il|dob|birth_?date|date_of_birth|birthday)$")
+_PERSONALE = re.compile(r"(?:^|_)(?:cf|c_f|codice_fiscale|cod_fisc|codicefiscale|fiscal_code|tax_code|iban|e_?mail|mail|pec|"
+                        r"telefono|tel|cellulare|cell|phone|mobile|indirizzo|address|domicilio)$")
+
+
+def _chiave(k: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", R.norm(k).strip()).strip("_")
+
+
+def _ruolo(k: str) -> str | None:
+    c = _chiave(k)
+    if c in _RUOLO_CHIAVE:
+        return _RUOLO_CHIAVE[c]
+    if _NASCITA.search(c):
+        return "nascita"
+    if _PERSONALE.search(c):
+        return "personale"
+    return None
+
+
+def _da_tenere(ruoli: dict) -> dict | None:
+    """Le colonne (o chiavi) di una persona, se il gruppo lo merita: nome e cognome, o un nome con un dato personale."""
+    tipi = set(ruoli.values())
+    personale = bool(tipi & {"personale", "nascita"})
+    nome = "nome" in tipi or "nominativo" in tipi or ("nome?" in tipi and "cognome" in tipi)
+    if not ((nome and ("cognome" in tipi or personale)) or ("cognome" in tipi and personale)):
+        return None
+    return {k: ("nome" if r == "nome?" else r) for k, r in ruoli.items()
+            if r in ("nome", "nome?", "cognome", "nominativo", "sesso", "citta")}
+
+
+def _json(testo: str, righe: list, nascite: list):
+    gruppo: dict = {}
+    fine = 0
+
+    def chiudi():
+        col = _da_tenere({k: r for k, (r, _) in gruppo.items()})
+        if col is not None:
+            righe.append((col, {k: v for k, (_, v) in gruppo.items()}))
+    for m in _CHIAVE_JSON.finditer(testo):
+        if gruppo and _GRAFFA.search(testo, fine, m.start()):  # un altro oggetto
+            chiudi()
+            gruppo = {}
+        fine = m.end()
+        r = _ruolo(m.group("k"))
+        if r == "nascita":
+            nascite.append(m.group("v"))
+        if r is not None:
+            gruppo[m.group("k")] = (r, m.group("v"))
+    if gruppo:
+        chiudi()
+
+
+def _separatore(riga: str) -> str | None:
+    if "\t" in riga:
+        return "\t"
+    if riga.lstrip().startswith("|") and riga.count("|") >= 3:
+        return "|"
+    for sep in (";", ","):
+        if riga.count(sep) >= 2:
+            return sep
+    return None
+
+
+def _celle(riga: str, sep: str) -> list:
+    celle = riga.split(sep)
+    if sep == "|":  # «| a | b |»: i pezzi vuoti prima e dopo i bordi non sono celle
+        if celle and not celle[0].strip():
+            celle = celle[1:]
+        if celle and not celle[-1].strip():
+            celle = celle[:-1]
+    return [c.strip().strip("*_`#").strip().strip('"') for c in celle]
+
+
+def _tabelle(testo: str, righe: list, nascite: list):
+    from .formati.xlsx import classifica_colonne  # qui: i formati dipendono dalla sessione
+    linee = testo.split("\n")
+    i = 0
+    while i < len(linee):
+        sep = _separatore(linee[i])
+        if sep is None or not _INDIZIO_PERSONE.search(linee[i]) or len(linee[i]) > 4000:
+            i += 1
+            continue
+        intest = _celle(linee[i].rstrip("\r"), sep)
+        col = classifica_colonne(dict(enumerate(intest)))
+        ruoli = {c: t for c, t in col.items() if t in ("nome", "cognome", "nominativo", "sesso", "citta")}
+        for c, h in enumerate(intest):
+            r = _ruolo(h)
+            if c not in ruoli and r in ("nascita", "personale"):
+                ruoli[c] = r
+        col_nascita = [c for c, r in ruoli.items() if r == "nascita"]
+        tenute = _da_tenere(ruoli)
+        i += 1
+        if tenute is None and not col_nascita:
+            continue
+        while i < len(linee):
+            r = linee[i].rstrip("\r")
+            if sep == "|" and re.fullmatch(r"[\s|:\-]+", r):  # riga di separazione del Markdown
+                i += 1
+                continue
+            if sep not in r or not r.strip():
+                break
+            celle = _celle(r, sep)
+            unite = 0  # riga del Markdown spezzata dalla scansione: senza la «|» finale continua nella riga dopo
+            while (sep == "|" and unite < 3 and len(celle) < len(intest) - 1 and not r.rstrip().endswith("|")
+                   and i + 1 < len(linee) and linee[i + 1].strip()):
+                i += 1
+                unite += 1
+                r = r.rstrip() + " " + linee[i].rstrip("\r").lstrip()
+                celle = _celle(r, sep)
+            if len(celle) < len(intest) - (1 if sep == "|" else 0):
+                break
+            if tenute:
+                righe.append((tenute, {c: celle[c] for c in tenute if c < len(celle)}))
+            nascite.extend(celle[c] for c in col_nascita if c < len(celle) and celle[c])
+            i += 1
+
+
+def persone_tabellari(testo: str) -> tuple[list, list]:
+    """([(colonne, riga)], [testi delle celle di nascita]) delle tabelle e dei JSON del testo: colonne {chiave: ruolo}
+    come classifica_colonne del formato xlsx, riga {chiave: testo}. Senza una parola da intestazione di persona (una
+    ricerca sola) non si legge altro."""
+    righe: list = []
+    nascite: list = []
+    if not _INDIZIO_PERSONE.search(testo):
+        return righe, nascite
+    if '":' in testo or '" :' in testo:
+        _json(testo, righe, nascite)
+    _tabelle(testo, righe, nascite)
+    return righe, nascite

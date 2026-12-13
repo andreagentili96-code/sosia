@@ -78,6 +78,13 @@ Gian Pier Piergiorgio Gianpiero Giampaolo Giammarco Pierfrancesco Tonino Totò T
 NOMI_F += """Fatima Aicha Khadija Amina Samira Leila Ioana Mihaela Andreea Irina Natalia Svetlana Oksana Tetiana
 Yuliya Iuliia Olena Halyna Katarzyna Agnieszka Malgorzata Ewa Ivana Jelena Ana Mei Xin Priya Pina Gina Titti
 Cettina Mimma Ninni Sere Vale Fra Giò Bea Ele Fede Ale Mari""".split()
+# Africa occidentale, Filippine, Cina, America latina: comunità numerose in Italia (prima «Kwame Mensah», «Abdoulaye
+# Diallo», «Rowena Santos» restavano veri accanto a un nome italiano sostituito)
+NOMI_M += """Moussa Mamadou Amadou Abdoulaye Ousmane Ibrahima Cheikh Modou Babacar Lamine Kwame Kofi Kwabena Emeka
+Chukwuemeka Chinedu Oluwaseun Olumide Tunde Babatunde Godwin Ebuka Rodel Arnel Reynaldo Rolando Jonel Xiaoming Jianguo
+Haoran Zhiwei Jianhua Weiming Alejandro Javier Jorge Wilmer Yonatan""".split()
+NOMI_F += """Fatou Aminata Mariama Aissatou Khady Adjoa Abena Akosua Ngozi Chiamaka Nneka Chioma Jocelyn Rowena Lorna
+Marites Maricel Rosalie Analyn Jennylyn Xiuying Meiling Xiaoyan Guadalupe Yesenia Lucía""".split()
 
 SIGLE_PROVINCE = set("""AG AL AN AO AP AQ AR AT AV BA BG BI BL BN BO BR BS BT BZ CA CB CE CH CL CN CO CR CS CT CZ EN FC FE
 FG FI FM FR GE GO GR IM IS KR LC LE LI LO LT LU MB MC ME MI MN MO MS MT NA NO NU OR PA PC PD PE PG PI PN PO PR PT
@@ -186,6 +193,12 @@ Architetto Perito Infermiere Infermiera Ragioniere Ragioniera Medico Chirurgo Fa
 Mamma Papà Papa Nonno Nonna Zio Zia Cugino Cugina Fratello Sorella Figlio Figlia Marito Moglie Suocera Suocero
 Amministrazione Condominio Condomino Condomini Scala Interno Assemblea Agenzia Immobiliare Ufficio Sezione Foro
 Operatore Operatrice Agente Utente Cliente Interlocutore Chiamante Cap Tel Fax Cell Sua Suo Suoi Sue Lei Loro Voi Vostro Vostra Ella Egli Esso Essa Ucraina Romania Polonia Marocco Albania Cina India Francia Germania Spagna Svizzera Europa Ue Inps Inail""".split()}
+# firme automatiche delle email («Sent from my Samsung Galaxy», «Inviato dal mio Huawei»): marche, non persone
+NON_NOMI |= {norm(x) for x in """Samsung Galaxy iPhone iPad Android Huawei Xiaomi Redmi Outlook Gmail WhatsApp Telegram
+BlackBerry Motorola Nokia OnePlus Thunderbird Tiscali Fastweb Legalmail""".split()}
+# uffici pubblici: «l'Ufficio Immigrazione de lla Questura» (OCR) faceva di «Immigrazione» un cognome per tutta la sessione
+NON_NOMI |= {norm(x) for x in """Immigrazione Questura Motorizzazione Anagrafe Ispettorato Cancelleria Ragioneria
+Tesoreria Urbanistica Commissariato Carabinieri Avvocatura Catasto Demanio Dogane Accettazione""".split()}
 
 # Comuni: nome, sigla provincia, CAP principale, codice catastale (Belfiore).
 # Tabella ridotta ai capoluoghi più grandi: basta per inventare indirizzi e codici fiscali verosimili.
@@ -228,7 +241,9 @@ PREFISSI_STRADA = ["Via", "Viale", "V.le", "Piazza", "P.zza", "P.za", "Piazzale"
                    "Lungolago", "Lungofiume", "Piazzetta", "Corte", "Sentiero",
                    # 0.6.0: indirizzi di campagna
                    "Strada vicinale", "Strada comunale", "Strada provinciale", "Strada statale", "Strada poderale",
-                   "Strada interpoderale", "Cascina", "Podere", "Masseria", "Borgata", "Casale", "Baita", "Malga"]
+                   "Strada interpoderale", "Cascina", "Podere", "Masseria", "Borgata", "Casale", "Baita", "Malga",
+                   # indirizzi esteri dei clienti stranieri: «Rue Carnot 9», «ulica Floriańska 104», «Calea Victoriei 12»
+                   "Rue", "Ulica", "Calea", "Avenida", "Rua"]
 
 ALIAS_VIE = """dei Ciclamini|delle Gardenie|dei Gelsomini|delle Mimose|dei Tulipani|delle Ortensie|dei Glicini|dei Mughetti|
 delle Camelie|degli Oleandri|dei Castagni|dei Faggi|degli Ontani|dei Platani|delle Querce|dei Tigli|degli Abeti|
@@ -253,8 +268,8 @@ Valmora Trasporti|Zefiro Meccanica""".replace("\n", "").split("|")
 
 FORME_SOCIETARIE = r"S\.?\s?r\.?\s?l\.?(?:\s?s\.?)?|S\.?\s?p\.?\s?A\.?|S\.?\s?n\.?\s?c\.?|S\.?\s?a\.?\s?s\.?|S\.?\s?s\.?|Soc\.\s?Coop\.?|Società Cooperativa|Società Semplice|Onlus|S\.?\s?c\.?\s?a\.?\s?r\.?\s?l\.?"
 
-TITOLI = r"(?:[Ss]ig(?:\.ra|\.na|nora|nore|nor|\.)|SIG(?:\.RA|\.)|[Dd]ott(?:\.ssa|oressa|ore|or|\.)|DOTT\.(?:SSA)?|[Dd]r\.|[Aa]vv(?:\.to|\.)|AVV\.|[Pp]rof(?:\.ssa|essoressa|essore|\.)|[Ii]ng\.|[Gg]eom\.|[Rr]ag\.|[Aa]rch\.|[Oo]n\.|[Nn]otaio|[Mm]aestro|[Mm]aestra|[Ss]ignorina|[Dd]on|[Ss]uor|[Cc]av\.|[Cc]omm\.|[Mm]ons\.|[Pp]\.\s?[Ii]\.|[Pp]er\.\s?[Ii]nd\.|[Mm]ister|[Mm]r\.|[Mm]rs\.|[Mm]s\.)"
-TITOLI_FEMMINILI = ("sig.ra", "sig.na", "signora", "signorina", "dott.ssa", "dottoressa", "prof.ssa",
+TITOLI = r"(?:[Ss]ig(?:\.ra|\.na|nora|nore|nor|\.)|SIG(?:\.RA|\.)|[Dd]ott(?:\.ssa|oressa|ore|or|\.)|DOTT\.(?:SSA)?|[Dd]r\.(?:ssa|sa)?|DR\.(?:SSA)?|[Aa]vv(?:\.to|\.)|AVV\.|[Pp]rof(?:\.ssa|essoressa|essore|\.)|[Ii]ng\.|[Gg]eom\.|[Rr]ag\.|[Aa]rch\.|[Oo]n\.|[Nn]otaio|[Mm]aestro|[Mm]aestra|[Ss]ignorina|[Dd]on|[Ss]uor|[Cc]av\.|[Cc]omm\.|[Mm]ons\.|[Pp]\.\s?[Ii]\.|[Pp]er\.\s?[Ii]nd\.|[Mm]ister|[Mm]r\.|[Mm]rs\.|[Mm]s\.|Inf\.|INF\.|[Ii]nfermier[ae])"
+TITOLI_FEMMINILI = ("sig.ra", "sig.na", "signora", "signorina", "dott.ssa", "dr.ssa", "dr.sa", "dottoressa", "prof.ssa",
                     "professoressa", "maestra", "suor", "mrs.", "ms.", "avv.ta", "la sottoscritta", "nata")
 
 # Parole che, prima di un nome, lo rendono quasi certamente una persona.
@@ -359,7 +374,8 @@ Quesiti Sottoscritto Sottoscritta Ausiliario Perfetta Repertorio Raccolta Racc R
 LESSICO_NON_NOMI = frozenset({norm(x) for x in LESSICO_GIURIDICO} - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F})
 NON_NOMI |= {norm(x) for x in LESSICO_GIURIDICO if x.isupper()} & LESSICO_NON_NOMI
 # Lessico contabile (mastrini, scadenzari, piani dei conti, estratti conto): intestazioni e voci di bilancio stampate in
-# maiuscolo («RATEI PASSIVI», «ERARIO C/IVA», «GIROCONTO») non sono cognomi. Stesse regole del lessico giuridico.
+# maiuscolo («RATEI PASSIVI», «ERARIO C/IVA», «GIROCONTO») e le sigle delle causali bancarie dopo un nome («ROSSI
+# MARIO CAUS: SALDO FATT.», «SOCIO ROSSI MARIO CF …») non sono cognomi. Stesse regole del lessico giuridico.
 LESSICO_CONTABILE = """Mastrino Mastrini Partitario Contabile Contabili Contabilità Esercizio Pag Pagina Conto Conti
 Contropartita Contropartite Dare Avere Saldo Saldi Progressivo Riporto Totale Totali Subtotale Causale Movimento Movimenti
 Registrazione Registrazioni Documento Protocollo Giroconto Giroconti Storno Storni Rateo Ratei Risconto Risconti Erario
@@ -370,12 +386,28 @@ Svalutazione Sopravvenienza Sopravvenienze Plusvalenza Minusvalenza Oneri Proven
 Manutenzione Riparazioni Assicurazioni Consulenze Valori Bollati Postali Telefoniche Elettrica Energia Pulizia Locali
 Passivi Passive Attivi Attive Estratto Corrispettivi Anticipi Finanziamento Finanziamenti Mutuo Commissioni Bancarie
 Tasse Tributi Contanti Rimanenze Magazzino Stipendi Salari Trasferte Rimborsi Omaggi Cespiti Cespite Immobilizzazioni
-Patrimoniale Economico Partita Partite Aperte Chiusura Apertura Mora Bollo""".split()
+Patrimoniale Economico Partita Partite Aperte Chiusura Apertura Mora Bollo
+Caus Fatt Fattura Fatture Ft Fpr Nr Rif Ord Disp Disposizione Favore Trn Cro Bic Iban Abi Cab Cin Sdd Rid Mav Rav Pos Atm
+Sepa Mandato Ordinante Beneficiario Accredito Addebito Versamento Prelievo Assegno Assegni Pagamento Pagamenti Rimborso
+Rimborsi Stipendio Competenze Cedolino Netto Lordo Matricola Cf Piva Cod Fisc Vs Ns Utenza Delega Sportello Filiale
+Valuta""".split()
 LESSICO_NON_NOMI = LESSICO_NON_NOMI | (frozenset(norm(x) for x in LESSICO_CONTABILE) - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F})
 # quelle che non sono nomi né cognomi in nessun elenco non sono mai nomi: «Esposito Gennaro<TAB>Pag 4» non è una
 # persona di tre parole, «ERARIO C/IVA» non è il sig. Erario
 NON_NOMI |= {norm(x) for x in LESSICO_CONTABILE} - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F} - COGNOMI_EXTRA - \
     COGNOMI_UFF - NOMI_EXTRA_M - NOMI_EXTRA_F - NOMI_UFF
+# Lessico clinico (specialità, esami, farmaci, eponimi: vedi lessico_medico.py e medicina.py): in un referto letto «a
+# prova di fuga» «U.O.C. Reumatologia», «Sertralina», «affetto da Parkinson» non sono cognomi. Stesse regole del
+# lessico contabile: chi sta in un elenco di nomi o cognomi resta una persona possibile con un titolo o un nome.
+from .lessico_medico import LESSICO_MEDICO  # noqa: E402
+from . import dati_en as _DE_MED  # noqa: E402
+_COGNOMI_EN_MED = {norm(x) for x in _DE_MED.SURNAMES}  # «Joy Baker», «Dr Ellen McDonald»: cognomi, anche se eponimi
+
+# i nomi di battesimo degli elenchi larghi restano nomi («Achille Donati», «Omero», «Paul»)
+LESSICO_NON_NOMI = LESSICO_NON_NOMI | (frozenset(norm(x) for x in LESSICO_MEDICO) - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F}
+                                       - NOMI_EXTRA_M - NOMI_EXTRA_F - NOMI_UFF - _COGNOMI_EN_MED)
+NON_NOMI |={norm(x) for x in LESSICO_MEDICO} - {norm(x) for x in COGNOMI + NOMI_M + NOMI_F} - COGNOMI_EXTRA - \
+    COGNOMI_UFF - NOMI_EXTRA_M - NOMI_EXTRA_F - NOMI_UFF - LUOGHI_IT - COMUNI_UFF - _COGNOMI_EN_MED  # «nato a Colonna» resta un luogo
 # Le regioni non sono dati personali: dopo «T.A.R.» o «Regione» restano come sono.
 REGIONI = {norm(x) for x in """Abruzzo|Basilicata|Calabria|Campania|Emilia-Romagna|Emilia Romagna|Friuli-Venezia Giulia|
 Friuli Venezia Giulia|Lazio|Liguria|Lombardia|Marche|Molise|Piemonte|Puglia|Sardegna|Sicilia|Toscana|Trentino-Alto Adige|

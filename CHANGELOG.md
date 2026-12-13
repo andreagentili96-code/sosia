@@ -38,6 +38,31 @@ All notable changes to this project are documented here. Format based on
   («60/mar/2024»); now it stays as it is when only birth dates move, and moves like the other dates otherwise.
 - A name misread by OCR with «0», «1» or «l» («Sig. Mari0 Rossi», «MEMOLI SlMONA») is replaced in full the first time
   it appears. Before, it was only replaced if the person was already known with the clean spelling.
+- In a CSV with commas, an e-mail address after other cells («Esposito,carmela.esposito@pec.it») gets a fake and the
+  cells before it stay as they are. Before, the cells were taken as part of the address and the whole row became a
+  placeholder ⟦S…⟧.
+- A tab after a street or a postcode is a cell boundary: «Via Mazzini<TAB>102» and «80121<TAB>Napoli» get a fake
+  street or town and keep their columns, and the header «Via<TAB>Civico» stays as it is. Before, the street became a
+  placeholder ⟦S…⟧, or swallowed the next column («Via Mazzini<TAB>Eboli» gave «Via del Gelso»). A postcode alone in
+  its own table cell still stays as it is, like the other number cells.
+- Address books of a few hundred rows no longer take minutes when many rows need a placeholder: the return check
+  compares altered blocks row by row instead of character by character.
+- Tables with two columns separated by «;» or «,» («Cognome;Nome», «Nome,Cognome») and tables with «|» but no leading
+  border («Nome | Cognome | Tel») replace the first names and surnames in their rows. Before, they stayed real.
+- The address-book form «Rossi, Mario» («Partecipanti: Rossi, Mario; Bianchi, Anna», «"Bianchi, Anna" <…>») replaces
+  the surname too. Before, only the first name changed. A town or a word before the comma («Grazie, Anna») is left
+  alone.
+- A label after a name on the same line («Nominativo: Galdi Anna Qualifica: impiegata») is no longer read as part of
+  the name. Before, the label became the fake surname and the real surname stayed.
+- Names in CSV cells separated by «;», «,» or «|», also between quotes («STANZIONE FELICE;8;6», «| STANZIONE FELICE
+  | 8 |», «Bertolini;Giovanni;333…», «"Rossi","Mario",…»), are replaced like names in cells separated by tabs.
+  Before, they stayed real. Prose with semicolons is left alone.
+- Abbreviated street prefixes («V.lo San Mandato 4», «Lgo», «L.go», «Vle», «Pza», «Pzza», «P.le», «P.tta», «Trav.»,
+  «Vic.», «Fraz.», «Str.») are recognised, and the town after the comma moves with the street. Before, the address
+  stayed real or the prefix was swallowed («Indirizzo: Lgo Sbarra 14» gave «Indirizzo: del Gelso 42»).
+- A document number with the year after the slash («Fattura 0815512/2023», «Pratica n. 3331234/2024») is no longer
+  taken for a phone number: it is handled like other references with the year, and the year stays. Before, the year
+  became a meaningless number («0701815/9083»).
 - A first name or surname split by an OCR space («il sig. Gen naro Esposito», «dr. Fran cesco Neri») is replaced in
   full. Before, only the first piece changed and the rest of the name stayed real.
 - A name hyphenated at the end of a line («la sig.ra Lu-\ncia Barbieri», «Lucia Bar-\nbieri») is replaced in full,

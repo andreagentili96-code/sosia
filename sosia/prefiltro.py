@@ -64,6 +64,11 @@ RE_DATE_MINUSCOLE = re.compile(r"(?i)\b(?:gennaio|febbraio|marzo|aprile|maggio|g
                                r"dicembre|january|february|march|april|june|july|august|september|october|november|december|"
                                r"u\.\s?s\.|corr\.|corrente|c\.\s?m\.|p\.\s?v\.|q[1-4]|trimestre|quarter|(?:19|20)\d\d|\d{1,2}/\d{1,2})\b")
 RE_INDIRIZZO = re.compile(r"(?i)\b(?:via|viale|piazza|corso|largo|vicolo|località|strada)\s+[A-ZÀ-Ý0-9]")
+# prefissi abbreviati («V.lo San Mandato 4», «Lgo Sbarra 14»): la ricerca solo se il testo in minuscolo ne contiene uno
+_ABBREVIATI = ("v.lo", "vic.", "trav.", "fraz.", "p.le", "p.tta", "l.go", "lgo", "vle", "pza", "pzza", "str.", "v.le",
+               "p.zza", "c.so", "c.da", "loc.")
+RE_INDIRIZZO_ABBREVIATO = re.compile(r"(?i)(?<![\w.])(?:" + "|".join(re.escape(a) for a in _ABBREVIATI)
+                                     + r")(?![\w])\s+[A-ZÀ-Ý0-9]")
 RE_FRASE = re.compile(r"[^.!?\n]+[.!?\n]?")
 
 
@@ -128,6 +133,7 @@ def esamina(testo: str, unita_note: set | frozenset = frozenset(), minuscole: se
     basso = testo.lower()
     schemi = (bool(RE_SCHEMA.search(testo)) or (("punto" in basso or " dot " in basso) and bool(RE_EMAIL_PAROLE.search(testo)))
               or bool(RE_INDIRIZZO.search(testo)) or bool(RE_DATE_MINUSCOLE.search(testo))
+              or (any(a in basso for a in _ABBREVIATI) and bool(RE_INDIRIZZO_ABBREVIATO.search(testo)))
               or _nomi_in_minuscolo(testo, unita_note, note_min))
     maiuscole, ignote = [], []
     for m in RE_MAIUSCOLA.finditer(testo):

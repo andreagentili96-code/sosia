@@ -214,6 +214,8 @@ def leggi_parole(testo: str, pos: int, massimo: int = 3, stesso_rigo: bool = Tru
         w = m.group(0)
         if _GIU.abbreviazione_col_punto(testo, m.end(), w):
             break  # «Anna Brafumardu Pres. Rel.»: «Pres.» è il presidente, non un pezzo del cognome
+        if (parole or dopo_nome) and testo[m.end():m.end() + 1] == ":" and " " not in w and norm(w) not in COGNOMI:
+            break  # «Nominativo: Galdi Anna Qualifica: impiegata»: la parola con i due punti è l'etichetta dopo
         if " " in w and norm(w) not in COGNOMI and norm(w.split()[-1]) in dati.LESSICO_NON_NOMI:
             break  # «ESTREMI DEL VERSAMENTO» letto «ESTR EMI DEL VERSAMENTO»: «DEL VERSAMENTO» non è un cognome
         secondo_nome = dopo_nome and not parole and norm(w) in NOMI_BASE and norm(w) not in dati.NOMI_PAROLA  # «Paolo Maria»
@@ -616,6 +618,19 @@ def candidati_persone(testo: str, modalita: str = "bilanciata", minuscole: set |
                 # «BONIFICO A FAVORE DI BARBIERI ANNA»: «DI» è la preposizione, il cognome è «BARBIERI» (prima «DI
                 # BARBIERI» era un'altra persona, con un altro cognome finto)
                 prima = (prima[0] + par.end(), prima[1], prima[2][par.end():])
+        elif not pm and n in NOMI_BASE and (testo[m.start() - 2:m.start()] in (", ", ",\t")
+                                            or testo[m.start() - 3:m.start()] == "\t\t\t"):
+            # «Rossi, Mario», «"Bianchi, Anna" <…>»: rubriche e Outlook, il cognome davanti e la virgola. Solo un cognome
+            # dell'elenco che non è un nome, una città o una parola («Grazie, Anna», «Milano, Mario»); un cognome che
+            # è anche una parola o un comune vale solo davanti a un nome che non è una parola. Anche fra due celle
+            # di CSV tra virgolette («"Rossi","Mario"», letto come «Rossi<TAB><TAB><TAB>Mario»)
+            sep = 3 if testo[m.start() - 3:m.start()] == "\t\t\t" else 2
+            pv = re.search(rf"(?<![\w'’-])([{_UP}][{_LO}]+|[{_UP}]{{2,}})$", testo[max(0, m.start() - 30):m.start() - sep])
+            c = pv and norm(pv.group(1))
+            debole = pv and (c in dati.COGNOMI_PAROLA or c in dati.COMUNI_UFF)
+            if (pv and c in COGNOMI_BASE and c not in NOMI_BASE and c not in dati.LUOGHI_IT and not _non_nome(pv.group(1))
+                    and not (debole and n in dati.NOMI_PAROLA) and pv.group(1).isupper() == w.isupper()):
+                prima = (m.start() - sep - len(pv.group(1)), m.start() - sep, pv.group(1))
         elif pm and norm(pm.group(1)) in _COGNOMI_DI_PAROLA and n in NOMI_BASE and n not in dati.NOMI_PAROLA:
             a = m.start() - len(pm.group(0))
             if not re.search(r"\d[ \t]*$", testo[max(0, a - 4):a]) and (
@@ -1523,7 +1538,8 @@ RE_NORMATIVA_VICINA = re.compile(r"(?i)(?<![\w])(?:legge|l\.|d[ \t]?\.?\s?l[ \t]
 RE_NUMERO_LUNGO = re.compile(r"(?<![\w.,/])\d{6,}(?![\w,]|\.\d)")
 RE_PATOLOGIE = re.compile(r"(?<![\w])(?:" + "|".join(re.escape(p) for p in sorted(dati.PATOLOGIE, key=len, reverse=True)) + r")(?![\w])", re.I)
 _VIA = "|".join(re.escape(p) for p in sorted(dati.PREFISSI_STRADA, key=len, reverse=True))
-RE_VIA = re.compile(rf"(?<![\w])(?P<pref>(?i:{_VIA}))(?![\w])[ \t]+")
+# la tabulazione separa le celle di una tabella: «Via<TAB>Civico» è un'intestazione, non la via «Civico»
+RE_VIA = re.compile(rf"(?<![\w])(?P<pref>(?i:{_VIA}))(?![\w]) +")
 _PAROLA_VIA = re.compile(rf"(?:dei|dai|d[ei]|del|dell[aoe]|dell['’]|degli|della|dello|d['’]|delle|al|alla|San|Santa|Sant['’]|S\.|[IVXL]+|\d{{1,2}}|[{_UP}][\w'’.-]*)(?![\w])")
 
 
@@ -1608,7 +1624,18 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             for m in RE_EMAIL_DOMINIO_SPEZZATO.finditer(testo):  # «nome@esempio-p osta.it», «nome@esempi↵o-posta.it»
                 email(m, True)
         for m in RE_EMAIL_ROTTA.finditer(testo):  # «nome.cognome @pec.it», «nome.cognome@\npec.it»: nel dubbio si sostituisce
-            if not RE_EMAIL.fullmatch(m.group(0)):
+            w = m.group(0)
+            if "," in w:
+                # «Esposito,carmela.esposito@pec.it», «1,Carmela,…»: le virgole di un CSV, non un punto sbagliato
+                # dentro l'indirizzo («glauco,brafumardu@pec.it»); l'indirizzo comincia dopo l'ultima
+                pezzi = w.split(",")
+                if not w.isupper() and (len(pezzi) > 2 or any(p[:1].isupper() or p.isdigit() for p in pezzi[:-1])):
+                    a = m.end() - len(pezzi[-1])
+                    m = RE_EMAIL_ROTTA.match(testo, a)
+                    if not m or m.end() != a + len(pezzi[-1]):
+                        continue
+                    w = m.group(0)
+            if not RE_EMAIL.fullmatch(w):
                 email(m, True)
         if "@" in testo:
             spans.extend(email_dominio_spezzato(testo))
@@ -1700,6 +1727,8 @@ def trova_schemi(testo: str, modalita: str = "bilanciata", sanitari: bool = True
             c = _cifre(m.group(0))
             if c.startswith("0039"):  # «0039 345-2122955»: il prefisso internazionale scritto con 00 non conta
                 c = c[2:]
+            if rx is RE_TEL_NAZ and re.fullmatch(r"\d{5,}/(?:19|20)\d\d", m.group(0)):
+                continue  # «Fattura 0815512/2023», «Pratica n. 3331234/2024»: il numero di un documento con l'anno
             if 8 <= len(c) <= 13:
                 add(Span(m.start(), m.end(), "TELEFONO", m.group(0), 0.9))
     if "," in testo:
@@ -2115,9 +2144,8 @@ def trova_indirizzi(testo: str) -> list[Span]:
             if w[-1] in "'’":  # «dell'Industria»: la parola dopo l'apostrofo è attaccata
                 i = pm.end()
                 continue
-            sp = re.match(r"[ \t]", testo[pm.end():pm.end() + 1])
-            if not sp:
-                break
+            if testo[pm.end():pm.end() + 1] != " ":
+                break  # dopo una tabulazione c'è la cella seguente («Via Mazzini<TAB>Eboli»), non il resto del nome
             i = pm.end() + 1
         while parole and re.fullmatch(r"dei|dai|d[ei]|del|dell[aoe]|degli|della|dello|delle|al|alla", parole[-1][2]):
             parole.pop()

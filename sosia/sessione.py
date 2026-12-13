@@ -1036,11 +1036,18 @@ def _differenze(originale: str, tornato: str, difflib) -> list:
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, righe_o, righe_t, autojunk=False).get_opcodes():
         if op == "equal":
             continue
-        base = pos_o[i1]
-        a_txt, b_txt = "".join(righe_o[i1:i2]), "".join(righe_t[j1:j2])
-        for op2, k1, k2, _x, _y in difflib.SequenceMatcher(None, a_txt, b_txt, autojunk=False).get_opcodes():
-            if op2 != "equal":
-                rotti.append((max(0, base + k1 - 1), min(len(originale), max(base + k2, base + k1 + 1))))
+        # stesso numero di righe (una tabella con ogni riga alterata): riga con riga, non tutto il blocco carattere per
+        # carattere, che costava in modo quadratico (una rubrica di 400 righe richiedeva minuti)
+        coppie = ([(i1 + d, i1 + d + 1, j1 + d, j1 + d + 1) for d in range(i2 - i1)] if i2 - i1 == j2 - j1
+                  else [(i1, i2, j1, j2)])
+        for a1, a2, b1, b2 in coppie:
+            base = pos_o[a1]
+            a_txt, b_txt = "".join(righe_o[a1:a2]), "".join(righe_t[b1:b2])
+            if a_txt == b_txt:
+                continue
+            for op2, k1, k2, _x, _y in difflib.SequenceMatcher(None, a_txt, b_txt, autojunk=False).get_opcodes():
+                if op2 != "equal":
+                    rotti.append((max(0, base + k1 - 1), min(len(originale), max(base + k2, base + k1 + 1))))
     return rotti
 
 
@@ -2235,7 +2242,8 @@ class Sessione:
             schemi += [a for a in aziende_testo if _nomina_persona(a.meta["nome"], a.meta["forma"])]
         if not cfg.citta:
             schemi = [s for s in schemi if s.tipo not in ("CITTA", "CAP_CITTA")]
-        persone = R.candidati_persone(testo, modo, self._minuscole_doc if modo == "fuga" else None)
+        # le righe di CSV col punto e virgola, la virgola o la barra si leggono come quelle a TAB (stessa lunghezza)
+        persone = R.candidati_persone(TAB.celle_come_tab(testo), modo, self._minuscole_doc if modo == "fuga" else None)
         self._parole_ocr = {}  # parole di nome rovinate dalla lettura -> forma pulita con cui si registrano
         persone = self._persone_ocr(testo, persone, modo)
         # «nato a Nocera Inferiore», «Tribunale di Salerno»: una parola presa per cognome solo perché maiuscola o perché
@@ -3640,6 +3648,12 @@ class Sessione:
                     via_txt = w
                     nuovo = None
                     cv = m.group(f"cv{i}")
+                    if cv and re.search(r"\t|   ", m.group(f"sc{i}")):
+                        # «Via del Gelso<TAB>102»: il numero è nella cella dopo, non è il civico (come all'andata)
+                        via_txt = w[:m.start(f"sc{i}") - m.start()]
+                        spans.append(R.Span(m.start(), m.start(f"sc{i}"), "VIA", via_txt, 1.0,
+                                            {"nuovo": self._forma_vera(v, via_txt, False)}))
+                        continue
                     if cv:
                         base_len = m.start(f"sc{i}") - m.start()
                         via_txt = w[:base_len]
@@ -3671,7 +3685,15 @@ class Sessione:
                 elif tipo == "CITTA":
                     v = self.valori[k]
                     cp, pv = m.group(f"cp{i}"), m.group(f"pv{i}")
-                    pezzi = []
+                    pezzi, inizio = [], m.start()
+                    if cp and "\t" in testo[m.end(f"cp{i}"):m.start(f"nm{i}")]:
+                        # «80121<TAB>Matera»: CAP e città in due celle, ognuna torna per conto suo (una cella numerica
+                        # ferma non deve trascinare con sé la città)
+                        cap_r = self.cap.get(f"{norm(v['f'])}|{cp}")
+                        if cap_r is not None:
+                            spans.append(R.Span(m.start(f"cp{i}"), m.end(f"cp{i}"), "CAP", cp, 1.0, {"nuovo": cap_r}))
+                        inizio, cp = m.start(f"nm{i}"), None
+                        w = testo[inizio:m.end()]
                     if cp:
                         cap_r = self.cap.get(f"{norm(v['f'])}|{cp}")
                         if cap_r is None:
@@ -3688,12 +3710,12 @@ class Sessione:
                     if pv:
                         sig_r = v.get("rs") or next((c[1] for c in dati.COMUNI if norm(c[0]) == norm(v["r"])), pv)
                         pezzi.append((m.start(f"pv{i}"), m.end(f"pv{i}"), sig_r))
-                    nuovo, cur = [], m.start()
+                    nuovo, cur = [], inizio
                     for a0, b0, t0 in pezzi:
                         nuovo += [testo[cur:a0], t0]
                         cur = b0
                     nuovo.append(testo[cur:m.end()])
-                    spans.append(R.Span(m.start(), m.end(), "CITTA", w, 1.0, {"nuovo": "".join(nuovo)}))
+                    spans.append(R.Span(inizio, m.end(), "CITTA", w, 1.0, {"nuovo": "".join(nuovo)}))
                 elif tipo == "DOMINIO":
                     spans.append(R.Span(m.start(), m.end(), tipo, w, 1.0, {"nuovo": self.valori[k]["r"].lower()}))
                 elif tipo in ("CODICE", "PRATICA") and _stessi_separatori(w, self.valori[k]["r"]):

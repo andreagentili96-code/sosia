@@ -243,7 +243,10 @@ PREFISSI_STRADA = ["Via", "Viale", "V.le", "Piazza", "P.zza", "P.za", "Piazzale"
                    "Strada vicinale", "Strada comunale", "Strada provinciale", "Strada statale", "Strada poderale",
                    "Strada interpoderale", "Cascina", "Podere", "Masseria", "Borgata", "Casale", "Baita", "Malga",
                    # indirizzi esteri dei clienti stranieri: «Rue Carnot 9», «ulica Floriańska 104», «Calea Victoriei 12»
-                   "Rue", "Ulica", "Calea", "Avenida", "Rua"]
+                   "Rue", "Ulica", "Calea", "Avenida", "Rua",
+                   # abbreviazioni dei moduli e degli indirizzari: «V.lo San Mandato 4», «Lgo Sbarra 14», «Vle Europa 3»
+                   # (non «Parco», «Riviera», «Cupa», «Frazione», «Cda», «Contr.»: anche parole o sigle comuni)
+                   "V.lo", "Vic.", "Trav.", "Fraz.", "P.le", "P.tta", "L.go", "Lgo", "Vle", "Pza", "Pzza", "Str."]
 
 ALIAS_VIE = """dei Ciclamini|delle Gardenie|dei Gelsomini|delle Mimose|dei Tulipani|delle Ortensie|dei Glicini|dei Mughetti|
 delle Camelie|degli Oleandri|dei Castagni|dei Faggi|degli Ontani|dei Platani|delle Querce|dei Tigli|degli Abeti|

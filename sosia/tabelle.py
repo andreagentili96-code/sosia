@@ -280,7 +280,45 @@ def _separatore(riga: str) -> str | None:
     for sep in (";", ","):
         if riga.count(sep) >= 2:
             return sep
+    # «Cognome;Nome», «Nome,Cognome», «Nome | Cognome | Tel» senza il bordo iniziale: con meno separatori vale solo se
+    # ogni cella è corta come un'intestazione (non «Indicare nome, cognome e recapito del delegato.»)
+    for sep in ("|", ";", ","):
+        if sep in riga and all(0 < len(c.strip()) <= 30 and len(c.split()) <= 3 and not c.strip().endswith(".")
+                               for c in riga.strip().strip("|").split(sep)):
+            return sep
     return None
+
+
+_RIGA_CSV = re.compile(r"[^\n]*[;|,][^\n]*")
+_VIRGOLETTE_CELLA = re.compile(r'(?:(?<=^)|(?<=\t))"|"(?=\t|$)')
+
+
+def celle_come_tab(testo: str) -> str:
+    """Il testo con le righe di CSV («Bertolini;Giovanni;333…», «| STANZIONE FELICE | 8 |», «Esposito,Carmela,089…»)
+    scritte come righe a TAB, della stessa lunghezza: le persone nelle celle si leggono come in un foglio a TAB. Vale solo
+    per le righe che hanno tutte le celle corte e senza la punteggiatura della prosa («, », «: », «. »); le virgolette
+    attorno a una cella e gli spazi attorno ai separatori diventano TAB."""
+    if ";" not in testo and "|" not in testo and "," not in testo:
+        return testo
+    righe = []
+    for m in _RIGA_CSV.finditer(testo):
+        r = m.group(0)
+        for sep in (";", "|", ","):
+            if sep not in r or re.search(r"[,:.;][ ]", r.strip().strip("|")):
+                continue
+            celle = r.strip().strip("|").split(sep)
+            if len(celle) >= 2 and all(len(c.strip()) <= 40 and len(c.split()) <= 4 for c in celle):
+                r = re.sub(rf"[ ]*{re.escape(sep)}[ ]*", lambda x: "\t" * len(x.group(0)), r)
+                righe.append((m.start(), _VIRGOLETTE_CELLA.sub("\t", r)))
+            break
+    if not righe:
+        return testo
+    out, cur = [], 0
+    for a, r in righe:
+        out += [testo[cur:a], r]
+        cur = a + len(r)
+    out.append(testo[cur:])
+    return "".join(out)
 
 
 def _celle(riga: str, sep: str) -> list:

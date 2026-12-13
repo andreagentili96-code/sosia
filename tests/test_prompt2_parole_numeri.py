@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from sosia import Configurazione, Sessione
 from tests.test_caccia_contabile import giro, parola, sessione
 
 # --- Punto 5: parole comuni e parole storpiate scambiate per cognomi ---------------------------------------------------
@@ -120,3 +121,42 @@ def test_nascita_cambia_anno_degli_atti_no():
     f = giro(s, "Mario Rossi nato a Roma il 12/03/1960, atto del 12/03/2003, nell'anno2003, importo 057.265,04.")
     assert "12/03/1960" not in f
     assert "atto del 12/03/2003, nell'anno2003, importo 057.265,04." in f
+
+
+CODICI_PRATICA = [
+    ("Sentenza n. SENT-871/2025", "SENT-871/2025"),
+    ("N. accettazione:  RM-2025-018834", "RM-2025-018834"),
+    ("Pratica amministrativa interna: CO-2026-0093.", "CO-2026-0093"),
+    ("SCHEDA DI ADOZIONE n. AD-2026-114", "AD-2026-114"),
+    ("Verbale di pubblicazione n. PUB-2026-044;", "PUB-2026-044"),
+    ("codice pratica comunale SUE-2026-0198;", "SUE-2026-0198"),
+    ("Ufficio rimborsi, rif. pratica NS-2026-0912", "NS-2026-0912"),
+]
+
+
+@pytest.mark.parametrize("cervellone", [False, True])
+@pytest.mark.parametrize("testo,codice", CODICI_PRATICA)
+def test_codice_sigla_anno_numero_cambia(testo, codice, cervellone):
+    """«SENT-871/2025», «RM-2025-018834»: una sigla con l'anno e un numero è un codice di pratica e si sostituisce;
+    resta fermo solo l'anno attaccato a una parola senza altro numero («anno-2003»)."""
+    s = sessione() if cervellone else Sessione(Configurazione(seme=1))
+    assert codice not in giro(s, testo)
+
+
+PERSONE_VICINE_A_PAROLE = [
+    (" Letto 11 - Nilde Cabona, dimissione prevista", ("Nilde", "Cabona")),
+    ("Lascio a mio nipote Randazzo Salvo (detto \"Totò\"), figlio di mia", ("Randazzo", "Salvo")),
+    ("aveva gia fatto la visita la dottoressa Vasilica Dumitru. io a giugno", ("Vasilica", "Dumitru")),
+    ("[17:10] gigi (luigi): ha firmato il vicesindaco, tale Ezio Chiapale, un signore gentilissimo", ("Ezio", "Chiapale")),
+]
+
+
+@pytest.mark.parametrize("cervellone", [False, True])
+@pytest.mark.parametrize("testo,parti", PERSONE_VICINE_A_PAROLE)
+def test_persona_simile_a_una_parola_cambia(testo, parti, cervellone):
+    """«Nilde Cabona» (cabina), «Ezio Chiapale» (chiamate), «la dottoressa Vasilica» (basilica): una lettera diversa che
+    l'OCR non scambia mai non fa di un cognome una parola storpiata; la persona si sostituisce tutta."""
+    s = sessione() if cervellone else Sessione(Configurazione(seme=1))
+    f = giro(s, testo)
+    for w in parti:
+        assert not parola(w, f), f

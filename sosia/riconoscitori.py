@@ -179,6 +179,19 @@ def _solo_inglese(parola: str) -> bool:
 
 
 _INDICE_VICINE = None
+# gli scambi tipici dell'OCR fra lettere: i/l, e/c, z/x, «rn» per «m». «Cabona» (cabina), «Vasilica» (basilica) e
+# «Chiapale» (chiamate) distano poco da una parola, ma con lettere che l'OCR non confonde: sono cognomi
+_SCAMBI_OCR = str.maketrans({"l": "i", "c": "e", "x": "z"})
+
+
+def _chiave_ocr(parola: str) -> str:
+    return parola.replace("rn", "m").translate(_SCAMBI_OCR)
+
+
+def _radici_ocr(parola: str) -> tuple:
+    """La chiave OCR della parola, anche senza le ultime una o due lettere («QUALIFICA», qualificata: la desinenza)."""
+    c = _chiave_ocr(parola)
+    return c, c[:-1], c[:-2]
 
 
 def _lev_entro(a: str, b: str, k: int) -> int:
@@ -214,7 +227,7 @@ def _indice_vicine():
             return per
         persone = NOMI | COGNOMI
         lingua = ({norm(r) for r in dati._righe_diz("parole_comuni_it.txt")} | dati.LESSICO_NON_NOMI) - persone
-        _INDICE_VICINE = (indice(lingua), indice(persone))
+        _INDICE_VICINE = (indice(lingua), indice(persone), frozenset(r for p in lingua for r in _radici_ocr(p)))
     return _INDICE_VICINE
 
 
@@ -234,14 +247,17 @@ def _distanza_minima(n: str, per: dict, k: int, basta: int) -> int:
 @functools.lru_cache(maxsize=4096)
 def vicina_a_parola(parola: str) -> bool:
     """«Ricorrcnte», «Sentenxa», «Motivazlone»: una parola che non è negli elenchi dei nomi e dei cognomi e dista una
-    lettera (due se lunga) da una parola italiana o legale è quella parola storpiata dall'OCR, non un cognome. Se è
-    altrettanto vicina a un nome o a un cognome degli elenchi («Rossl»), nel dubbio resta un possibile cognome."""
+    lettera (due se lunga) da una parola italiana o legale, con le lettere che l'OCR scambia o nella desinenza, è quella
+    parola storpiata dall'OCR, non un cognome. Se è altrettanto vicina a un nome o a un cognome degli elenchi («Rossl»),
+    nel dubbio resta un possibile cognome."""
     n = norm(parola)
     if (len(n) < 5 or not n.isalpha() or n in NOMI or n in COGNOMI or n in _PAROLE_COMUNI
             or n in _DE.COMMON_WORDS):
         return False  # le parole esatte («Rigetto», «Blessing») le regolano le altre regole
     k = 2 if len(n) >= 8 else 1
-    lingua, persone = _indice_vicine()
+    lingua, persone, radici_ocr = _indice_vicine()
+    if not any(r in radici_ocr for r in _radici_ocr(n)):
+        return False
     d = _distanza_minima(n, lingua, k, 1)
     return 1 <= d <= k and _distanza_minima(n, persone, d, d) > d
 
@@ -2217,8 +2233,8 @@ RE_PAROLA_ANNO = re.compile(r"([A-Za-zÀ-ÖØ-öø-ÿ]{2,})-?((?:\d{1,6}/)?(?:19
 
 def _parola_con_anno(v: str) -> bool:
     m = RE_PAROLA_ANNO.fullmatch(v)
-    if not m:
-        return False
+    if not m or (v[m.end(1)] == "-" and not re.fullmatch(r"(?:19|20)\d\d", m.group(2))):
+        return False  # «SENT-871/2025», «RM-2025-018834»: sigla, anno e numero col trattino sono un codice di pratica
     n = norm(m.group(1))
     if n in _GIU.PAROLE_FUNZIONE or n in dati.NON_NOMI or n in _GIU.ABBREVIAZIONI:
         return True  # «nel2003», «del2003», «marzo2003», «prot2003/45»

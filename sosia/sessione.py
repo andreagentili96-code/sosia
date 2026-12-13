@@ -1193,8 +1193,11 @@ class Sessione:
         self._cache_minuscolo = _Crescente()  # schema dei nomi in minuscolo (vedi _sostituisci_in_minuscolo)
         self.config.intoccabili = tuple(x for x in (self.config.intoccabili or ()) if x and x.strip())
         voci = sorted({re.sub(r"\s+", " ", x.strip()) for x in self.config.intoccabili}, key=len, reverse=True)
-        self._rx_intoccabili = re.compile(r"(?<![\w])(?:" + "|".join(r"\s+".join(re.escape(w) for w in x.split()) for x in voci)
-                                          + r")(?![\w])", re.I) if voci else None
+        # anche come le storpia l'OCR («Vi1la dei Fiori», «VILLA DEI FI0RI», «Villa dei Fio ri»); una lettera diversa
+        # sulle parole lunghe solo nelle denominazioni di più parole (una sola parola potrebbe essere un cognome)
+        self._rx_intoccabili = re.compile(r"(?<![\w])(?:" + "|".join(
+            r"\s+".join(R.parola_ocr(w, None if len(x.split()) > 1 else 0) for w in x.split()) for x in voci)
+            + r")(?![\w])", re.I) if voci else None
         self.config.schemi_intoccabili = tuple(x for x in (self.config.schemi_intoccabili or ()) if x)
         self._rx_schemi_intoccabili = [re.compile(x) for x in self.config.schemi_intoccabili]
         self._deboli: dict = {}            # vedi _debole (solo in memoria)
@@ -1475,6 +1478,9 @@ class Sessione:
             if voce is not None and re.sub(r"[\s-]", "", voce.get("r", "")).lower() == norm(pulita):
                 out.append(R.Span(a, b, "NOME" if voce["ruolo"] == "nome" else "COGNOME", w, 1.0,
                                   {"nuovo": self._forma_finta(voce, w, voce["f"], False)}))
+        if out:  # «Vi1la dei Fiori», «Villa dei Fio ri»: dentro una denominazione intoccabile nessun noto la tocca
+            fermi = Zone(self._fermi(testo))
+            out = [x for x in out if not fermi.tocca(x.inizio, x.fine)]
         return out
 
     def _ricomposte_ocr(self, testo: str, buona, tipi=("cifra", "spezzata", "sillabata", "spaziata"),

@@ -1313,15 +1313,37 @@ RE_CITTA_PRIMA_VIA = re.compile(rf"(?P<citta>{_LUOGO_CORTO})[ \t]*,[ \t]*(?=(?i:
 # DI X», «Trib. X», «Corte d'Appello di X», «Corte di Appello di X», «C.d.A. X», «T.A.R. Regione - X».
 
 
-def _spezzata_ocr(*pezzi: str) -> str:
-    """La parola intera o con un solo spazio dentro, come la spezza l'OCR («TRIBUN ALE», «Ap pello»)."""
-    return "(?:" + "|".join(["".join(pezzi)] + ["".join(pezzi[:i]) + " " + "".join(pezzi[i:]) for i in range(2, len(pezzi) - 1)]) + ")"
+_CLASSI_OCR = {"i": "[il1I|]", "l": "[il1I|]", "I": "[IL1l|]", "L": "[IL1l|]", "o": "[o0]", "O": "[O0]",
+               "m": "(?:m|rn)", "M": "(?:M|RN)"}
 
 
-_UFFICI = (_spezzata_ocr("t", "r", "[il1]", "b", "u", "n", "a", "l", "e") +
+def parola_ocr(parola: str, tolleranza: int | None = None) -> str:
+    """Schema della parola come la storpia l'OCR: 1/l/I e 0/O scambiati, «rn» per «m», spazi singoli dentro la parola
+    («Tribu nale», «R o m a»). Sulle parole lunghe (7 lettere e più) anche una lettera qualsiasi diversa, due da 10 in
+    su (mai la prima): «Tribunalc», «Sanitarla». Serve solo dentro il nome di un ente o di una denominazione protetta,
+    mai per riconoscere un cognome. Lo schema non ha ripetizioni annidate: il confronto resta lineare."""
+    if tolleranza is None:
+        tolleranza = 2 if len(parola) >= 10 else 1 if len(parola) >= 7 else 0
+    classi = [_CLASSI_OCR.get(c, re.escape(c)) for c in parola]
+    qualsiasi = ["[^\\W_]"] * len(parola)
+    n = len(parola)
+
+    def da(i: int, resto: int) -> str:
+        if i == n:
+            return ""
+        spazio = "[ \\t]?" if 0 < i < n - 1 else ""  # lo spazio va dopo la lettera i, prima della successiva
+        esatta = classi[i] + spazio + da(i + 1, resto)
+        if resto and i > 0:
+            return "(?:" + esatta + "|" + qualsiasi[i] + spazio + da(i + 1, resto - 1) + ")"
+        return esatta
+
+    return da(0, tolleranza)
+
+
+_UFFICI = (parola_ocr("tribunale") +
            r"(?:[ \t]+(?:civile|penale|ordinario|amministrativo[ \t]+regionale|per[ \t]+i[ \t]+minorenni|dei[ \t]+minorenni|"
-           r"di[ \t]+sorveglianza|del[ \t]+riesame|del[ \t]+lavoro|fallimentare))*|trib\.|"
-           r"corte[ \t]+(?:d['’][ \t]?|di[ \t]+)(?:" + _spezzata_ocr(*"appello") + r"|app\.|assise(?:[ \t]+(?:d['’][ \t]?|di[ \t]+)appello)?)|c\.[ \t]?d\.[ \t]?a\.|cda|"
+           r"di[ \t]+sorveglianza|del[ \t]+riesame|del[ \t]+lavoro|fallimentare))*|trib\.|" +
+           parola_ocr("corte") + r"[ \t]+(?:d['’][ \t]?|di[ \t]+)(?:" + parola_ocr("appello") + r"|app\.|assise(?:[ \t]+(?:d['’][ \t]?|di[ \t]+)appello)?)|c\.[ \t]?d\.[ \t]?a\.|cda|"
            r"(?:ufficio[ \t]+del[ \t]+)?giudice[ \t]+di[ \t]+pace|g\.[ \t]?d\.[ \t]?p\.|gdp|"
            r"procura(?:[ \t]+generale)?(?:[ \t]+della[ \t]+repubblica)?|questura|prefettura|"
            r"t\.[ \t]?a\.[ \t]?r\.|tar|commissione[ \t]+tributaria(?:[ \t]+(?:provinciale|regionale))?|"
@@ -1409,10 +1431,10 @@ def uffici(testo: str) -> list[Span]:
 _DI_OCR = r"(?:d[i1l]|del|della|dell['’]|DI|DEL|DELLA|DELL['’])"
 _ENTI = (_UFFICI + r"|tribunale[ \t]+(?:di[ \t]+)?sorveglianza|"
          r"a\.[ \t]?s\.[ \t]?p\.|asp|a\.?[ \t]?u\.?[ \t]?s\.?[ \t]?l\.|ausl|u\.[ \t]?s\.[ \t]?l\.|usl|ulss|asst|ats|asur|asrem|"
-         r"a\.[ \t]?o\.[ \t]?u\.|aou|a\.[ \t]?o\.[ \t]?r\.[ \t]?n\.|aorn|a\.[ \t]?o\.|(?-i:AO|Ao)|irccs|"
-         r"azienda[ \t]+(?:sanitaria(?:[ \t]+(?:locale|provinciale|territoriale))?|ospedaliera(?:[ \t]+universitaria)?|"
+         r"a\.[ \t]?o\.[ \t]?u\.|aou|a\.[ \t]?o\.[ \t]?r\.[ \t]?n\.|aorn|a\.[ \t]?o\.|(?-i:AO|Ao)|irccs|" +
+         parola_ocr("azienda") + r"[ \t]+(?:" + parola_ocr("sanitaria") + r"(?:[ \t]+(?:" + parola_ocr("locale") + r"|provinciale|territoriale))?|ospedaliera(?:[ \t]+universitaria)?|"
          r"ospedaliero[ \t-]+universitaria|(?:unit[aà]|u\.)[ \t]+sanitaria[ \t]+locale|socio[ \t-]+sanitaria[ \t]+territoriale)|"
-         r"(?-i:Regione|REGIONE|Provincia|PROVINCIA|Comune|COMUNE|Citt[aà][ \t]+[Mm]etropolitana|CITT[AÀ][ \t]+METROPOLITANA)|"
+         r"(?-i:" + "|".join(parola_ocr(w, 0) for w in ("Regione", "REGIONE", "Provincia", "PROVINCIA", "Comune", "COMUNE")) + r"|Citt[aà][ \t]+[Mm]etropolitana|CITT[AÀ][ \t]+METROPOLITANA)|"
          r"agenzia[ \t]+delle[ \t]+entrate(?:[ \t]*[-–][ \t]*riscossione)?|ordine[ \t]+(?:degli|dei)[ \t]+[a-zà-ù]+(?:[ \t]+[a-zà-ù]+){0,4}?|"
          r"ispettorato(?:[ \t]+(?:territoriale|provinciale|regionale))?[ \t]+del[ \t]+lavoro|ufficio[ \t]+territoriale[ \t]+del[ \t]+governo|"
          r"avvocatura[ \t]+(?:distrettuale[ \t]+)?dello[ \t]+stato|corte[ \t]+dei[ \t]+conti(?:[ \t]*[-–,]?[ \t]*sezione[ \t]+(?:giurisdizionale|regionale)[ \t]+(?:di[ \t]+controllo[ \t]+)?per[ \t]+la)?|"

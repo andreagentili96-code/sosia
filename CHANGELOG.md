@@ -19,6 +19,12 @@ All notable changes to this project are documented here. Format based on
   more than one fake name for variants of the same writing (numbers only).
 
 ### Fixed
+- Public bodies and `intoccabili` names misread by OCR are recognised and left as they are: 1/l/I and 0/O swapped,
+  «rn» for «m», single spaces inside a word and, on long words only, one or two different letters («Tribunaie di Roma»,
+  «Tribunalc di Roma», «Corte d'Appel1o di Roma», «Azienda Sanitarla Locale Roma 2», «Cornune di Roma», «Vi1la dei
+  Fiori», «VILLA DEI FI0RI», «Villa dei Fio ri»). Before, with `atti_pubblici=True` the town of the body was changed,
+  and the pieces of a protected name that are also known surnames became fake surnames («Zucche1li dei Fiori»). The
+  tolerance applies only inside the name of a body or of a protected name, never to surnames.
 - The local part of a fake e-mail written by the model with another domain («fausto.ferrandi@libero.it»,
   «fausto.ferrandi at gmail.com») is restored whole. Before, only the first name came back and the result was half real
   and half fake. A fake postal code alone is restored after the word «CAP»; without it, it is reported in `incerti`.

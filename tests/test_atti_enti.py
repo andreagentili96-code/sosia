@@ -145,9 +145,9 @@ def test_numero_della_sentenza_con_gli_spazi_niente_segnaposto():
     s, (u,) = _archivio(_s(), ["Ricorso, udienza. Sentenza n. 1234 / 2021. Sentenza n.1234/2021. r.g. 5678 / 2019 e "
                                "R.G. n.5678/2019.\n"])
     n = re.search(r"Sentenza n\. (\d+) / 2021\. Sentenza n\.(\d+)/2021", u)
-    assert n and n.group(1) == n.group(2) != "1234", u
+    assert n and n.group(1) == n.group(2) == "1234", u  # i numeri degli atti restano veri, sempre
     r = re.search(r"r\.g\. (\d+) / 2019 e R\.G\. n\.(\d+)/2019", u)
-    assert r and r.group(1) == r.group(2) != "5678", u
+    assert r and r.group(1) == r.group(2) == "5678", u
 
 
 def test_date_e_anni_ocr_restano_veri_e_l_anno_del_ruolo_non_si_sposta():
@@ -156,7 +156,7 @@ def test_date_e_anni_ocr_restano_veri_e_l_anno_del_ruolo_non_si_sposta():
     s, (u,) = _archivio(_s(), [t])
     assert "I2 MAGGlO 2O20" in u and "I5/O3/2015" in u
     a, b, c = re.search(r"R\.G\. n\. (\d+)/2019-A, R\.G\. (\d+)/2O19 e R\.G\. (\d+)/2019\.", u).groups()
-    assert a == b == c != "5678", u
+    assert a == b == c == "5678", u  # i numeri degli atti restano veri, sempre
     assert not re.search(r"[A-Z]\d[A-Z]\d|\d[A-Z]\d\d", u.replace("2O20", "").replace("2O19", "").replace("I5/O3", "")), u
 
 

@@ -81,12 +81,12 @@ def test_mastrino_stampato_a_colonne_di_spazi_con_ocr():
 
 
 def test_salvataggio_ricarica_e_numeri_gia_in_mappa():
-    """Una lettera con «fattura n. 1004» (sostituito, come sempre fuori dalle tabelle) mette il numero in mappa:
-    nel foglio che segue, anche dopo salvataggio e ricarica, la cella «1004» e la descrizione restano vere."""
+    """Una lettera con «fattura n. 1004» (il numero della fattura resta vero): nel foglio che segue, anche dopo
+    salvataggio e ricarica, la cella «1004» e la descrizione restano vere."""
     s = sessione()
     lettera = "Il sig. Mario Rossi sollecita il pagamento della fattura n. 1004 e della nota di credito n. 1010.\n"
     e = s.pseudonimizza(lettera)
-    assert "1004" not in e.testo  # fuori dalle tabelle le regole non cambiano
+    assert "1004" in e.testo  # il numero della fattura resta vero, dentro e fuori dalle tabelle
     s2 = Sessione.da_dizionario(s.a_dizionario())
     testo, persone = T.scadenzario(40, seme=3)
     assert "\n1004\t" in testo and "fattura n. 1010" in testo

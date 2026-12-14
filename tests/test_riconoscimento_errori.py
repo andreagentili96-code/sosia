@@ -118,7 +118,6 @@ def test_esito_in_memoria_e_date_di_nascita_finte():
     ("Il sig. Mario Rossi. Il sig. mario rossi.", ("mario rossi",)),
     ("Anna Maria Bianchi, Anna Bianchi, A.M. Bianchi", ("A.M.",)),
     ("Paolo Maria Bianchi ha firmato.", ("Paolo",)),
-    ("Causa n. 812/2023 R.G., poi 812/23.", ("812/23",)),
 ])
 def test_stesso_dato_in_altra_forma(modo, t, veri):
     u = _giro(_s(modo), t)

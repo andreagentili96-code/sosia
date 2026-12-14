@@ -43,10 +43,8 @@ def test_anno_nel_numero_della_nostra_causa_resta_vero(modo, numero, altra):
     u = _giro(s, f"Il sig. Ottavio Brafumardu impugna la sentenza n. {numero}, pubblicata il 14 marzo 2026. "
                  f"La sentenza n. {altra} è stata notificata il 20/03/2026.\n")
     n, anno = numero.split("/")
-    assert f"n. {numero}" not in u  # il numero della nostra causa si sostituisce
-    finti = re.findall(r"n\. (\d+)(?:/| del )(\d+)", u)
-    assert len(finti) == 2 and finti[0][0] == finti[1][0], finti  # lo stesso numero finto nelle due forme
-    assert finti[0][1] == anno and finti[1][1] in (anno, anno[2:])  # l'anno resta vero
+    # i numeri degli atti restano veri, sempre, in tutte e due le forme (anche l'anno)
+    assert f"n. {numero}" in u and f"n. {altra}" in u and "Brafumardu" not in u
     assert "14 marzo 2026" in u and "20/03/2026" in u
 
 

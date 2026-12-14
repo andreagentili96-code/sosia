@@ -129,7 +129,7 @@ def test_data_della_nostra_sentenza_si_sposta():
     t = f"{NOME} impugna. Sentenza n. 1234/2026 del Tribunale di Roma del 14 marzo 2026.\n"
     u = _giro(s, t)
     f = dt.date(2026, 3, 14) + dt.timedelta(days=s.delta)
-    assert "1234/2026" not in u and "14 marzo 2026" not in u
+    assert "1234/2026" in u and "14 marzo 2026" not in u  # il numero dell'atto resta vero, la data si sposta
     assert f"{f.day} {MESI[f.month - 1]} {f.year}" in u, u
 
 

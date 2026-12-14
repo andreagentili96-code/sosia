@@ -1618,7 +1618,7 @@ _NUM_ATTO = (rf"(?:(?:19|20)\d\d[ \t]?/[ \t]?\d{{5,8}}(?![\w/])|"
              rf"(?:[-/](?:[A-Z]{{1,3}}|\d{{1,2}}))?(?![\w/]))")
 _ETICHETTA_ATTO = (r"(?:sentenz[ae]|sent\.|ordinanz[ae]|ord\.|decret[oi](?:[ \t]+(?:ingiuntiv[oi]|dirigenzial[ei]|commissarial[ei]|"
                    r"presidenzial[ei]|del[ \t]+commissario[ \t]+ad[ \t]+acta|regional[ei]|sindacal[ei]))?|d\.[ \t]?i\.|decr\.|"
-                   r"provvediment[oi]|r\.[ \t]?g\.(?:[ \t]?n\.[ \t]?r\.|[ \t]?l\.|[ \t]?a\.[ \t]?c\.|[ \t]?e\.)?|n\.[ \t]?r\.[ \t]?g\.|"
+                   r"provvediment[oi]|fattur[ae]|fatt\.|ft\.|r\.[ \t]?n\.[ \t]?g\.|rng|r\.(?=[ \t]*\d)|r\.[ \t]?g\.(?:[ \t]?n\.[ \t]?r\.|[ \t]?l\.|[ \t]?a\.[ \t]?c\.|[ \t]?e\.)?|n\.[ \t]?r\.[ \t]?g\.|"
                    r"rgnr|rgl|rge|rgac|r\.?g\.?[ \t]+gip|rg(?=[ \t]*(?:n\.|n°|nr\.?)?[ \t]*\d)|ruolo(?:[ \t]+generale)?|cron\.|cronologico|rep\.|repertorio|racc\.|raccolta|"
                    r"prot\.|protocollo|delibera(?:zion[ei])?|delib\.|d\.[ \t]?g\.[ \t]?r\.(?:[ \t]?c\.)?|dgrc?|d\.[ \t]?c\.[ \t]?a\.|dca|"
                    r"determin[ae](?:[ \t]+dirigenziale)?|determinazion[ei](?:[ \t]+dirigenzial[ei])?|d\.[ \t]?d\.|"
@@ -1627,7 +1627,7 @@ _ETICHETTA_ATTO = (r"(?:sentenz[ae]|sent\.|ordinanz[ae]|ord\.|decret[oi](?:[ \t]
                    r"registro(?:[ \t]+(?:generale|particolare))?)")
 RE_NUMERO_ATTO = re.compile(
     rf"(?i:(?<![\w])(?:{_ETICHETTA_ATTO}))(?P<mezzo>(?:[ \t]+(?:[A-Za-zà-ù.'’]+[ \t]+){{1,6}}?(?i:n\.|n°|nr\.?|num\.?|numero)|"
-    rf"[ \t]*(?i:n\.|n°|nr\.?|num\.?|numero)?)[ \t]*[:.]?[ \t]*)(?P<n>{_NUM_ATTO})")
+    rf"[ \t]*(?i:n\.|n,|n°|nr\.?|num\.?|numero)?)[ \t]*[:.]?[ \t]*)(?P<n>{_NUM_ATTO})")
 # «n. 26972 del 2008» poco dopo «Cass.», «Sez. Un.», «Tribunale», «sentenza»: il numero di un atto
 # (un solo a capo dell'OCR in mezzo non conta: «Cass. Sez. Un., 11 novembre↵2008, n. 26972», «SS.UU. n.↵26972/2008»)
 RE_N_DOPO_ATTO = re.compile(rf"(?i:(?<![\w])(?:n\.|n°|nr\.))[ \t]*(?:\n[ \t]*)?(?P<n>{_NUM_ATTO})")
@@ -1739,12 +1739,44 @@ def _coppia_persona(a: str, b: str) -> bool:
     return (nome(a) and (cognome(b) or nome(b))) or (cognome(a) and nome(b))
 
 
+# «n. 553/2016», «N.553/2016», «Nr. 553/2016», «numero 7781/2011», «n° 2290», «n, 4003» (l'OCR legge la virgola):
+# dopo «n.» un numero di atto resta vero anche senza un'etichetta vicina
+RE_N_SEMPRE = re.compile(rf"(?<![\w])(?:[nN](?:\.|°|,)|[nN][rR]\.?|(?i:num\.|numero))[ \t]*(?P<n>{_NUM_ATTO})")
+# «4003/2016», «2018/197348», «4003 / 2016»: un numero con l'anno, anche da solo, è il numero di un atto
+RE_N_ANNO = re.compile(r"(?<![\w/.,\-])(?P<n>\d{1,7}[ \t]?/[ \t]?(?:19|20)\d\d|(?:19|20)\d\d[ \t]?/[ \t]?\d{4,8})(?![\w/]|[.,]\d)")
+# «nata nel 05/1980», «nascita: 3/1975»: mese e anno di nascita, si spostano come le date
+RE_PRIMA_NASCITA = re.compile(r"(?i)(?:nat[oaie]|nascita|classe)[^\n]{0,25}$")
+# «c/c n. 12345/67», «tessera n. 1234567», «tel. n. 333 …»: dopo l'etichetta di un codice personale «n.» non apre un
+# atto; «AB 123 / 2020»: la sigla davanti fa del numero con l'anno un codice di pratica, che si sostituisce intero
+RE_PRIMA_PERSONALE = re.compile(r"(?i)(?:c/c|conto(?:[ \t]+corrente)?|iban|abi|cab|carta|tessera|tel\.?|telefono|cell\.?|"
+                                r"cellulare|fax|patente|passaporto|documento|matricola|badge|c\.?\s?f\.?|codice[ \t]+fiscale)"
+                                r"[^\n\w]{0,4}(?:[\w.]+[^\n\w]{1,3}){0,2}$")
+RE_SIGLA_PRIMA = re.compile(r"(?<![\w.])[A-Z]{1,4}[ \t]?$")
+RE_ETICHETTA_SIGLA = re.compile(r"(?<![\w.])(?:RG|RGNR|RNG|NRG|RGL|RGE|RGAC|DGR|DGRC|DCA|N|NR)[ \t]?$")
+RE_DATA_DOPO = re.compile(r"(?:[.\-][ \t]?\d|[ \t]+(?i:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)[a-z]*\.?[ \t]+\d)")
+_CIFRE_OCR = str.maketrans("OIl", "011")
+# «competenza 7/2025», «del 3/2024»: mese e anno di una data, non il numero di un atto
+RE_PRIMA_MESE = re.compile(r"(?i)(?<![\w])(?:il|del|dal|al|nel|a|da|entro|fino|data|mese|competenza|periodo|scadenza|"
+                           r"mensilit[aà]|rata|cedolino|busta|stipendio|retribuzione|dal|tra|e)[ 	:]*$")
+RE_DATA_SPORCA = re.compile(r"(?<![\w/])\d{1,2}/\d{1,2}/(?:19|20)\d\d/(?:19|20)\d\d(?![\w/])")
+# un numero isolato (anche con «O», «I», «l» dell'OCR) o un numero con la barra: per la coerenza nel documento
+RE_NUCLEO = re.compile(r"(?<![\w/.,\-])(?:[0-9OIl]{1,7}[ \t]?/[ \t]?[0-9]{2,8}|(?=[0-9OIl]*\d)[0-9OIl]{3,7})(?![\w/]|[.,]\d)")
+
+
 def numeri_atti(testo: str) -> list[tuple[int, int]]:
-    """Intervalli dei numeri di atti pubblici e di ruolo (solo con atti_pubblici): restano identici."""
+    """Intervalli dei numeri degli atti e di ruolo: restano identici, sempre (anche senza atti_pubblici).
+
+    Sono i numeri dopo un'etichetta d'atto (sentenza, ruolo, R.G., R.N.G., fattura, protocollo, delibera, ...), dopo
+    «n.», «N.», «nr.», «numero», e ogni numero nella forma numero/anno. Poi la coerenza: lo stesso numero (o il solo
+    numero senza l'anno, «RG n, 4003» accanto a «4003/2016») resta vero in ogni punto del documento, salvo il civico di
+    una via. I codici personali (codice fiscale, IBAN, telefono, tessera) che li contengono li toglie la sessione."""
     out = []
 
-    def civico(m) -> bool:  # «Via Sentenza n. 2», «Viale della Repubblica, n. 7/B»: il civico di una via
-        return bool(RE_CIVICO_DOPO_VIA.search(testo[max(0, m.start("n") - 80):m.start("n")]))
+    def civico_a(i: int) -> bool:  # «Via Sentenza n. 2», «Viale della Repubblica, n. 7/B»: il civico di una via
+        return bool(RE_CIVICO_DOPO_VIA.search(testo[max(0, i - 80):i]))
+
+    def civico(m) -> bool:
+        return civico_a(m.start("n"))
     for m in RE_NUMERO_ATTO.finditer(testo):
         if re.search(r"\d", m.group("mezzo")) or "\n" in m.group("mezzo") or civico(m):
             continue
@@ -1752,11 +1784,61 @@ def numeri_atti(testo: str) -> list[tuple[int, int]]:
     for m in RE_N_DOPO_ATTO.finditer(testo):
         if RE_ATTO_VICINO.search(testo[max(0, m.start() - 80):m.start()]) and not civico(m):
             out.append((m.start("n"), m.end("n")))
+    def personale(i: int) -> bool:
+        return bool(RE_PRIMA_PERSONALE.search(testo[max(0, i - 40):i]))
     for rx in (RE_N_PRIMA_RUOLO, RE_N_REGISTRO):
         for m in rx.finditer(testo):
             if not civico(m):
                 out.append((m.start("n"), m.end("n")))
-    return out
+    for m in RE_N_SEMPRE.finditer(testo):
+        if RE_DATA_DOPO.match(testo, m.end("n")):
+            continue  # «n. 18 dicembre 1982», «n. 16.01.1995»: «n.» sta per «nato», è una data
+        if not civico(m) and not personale(m.start()):
+            out.append((m.start("n"), m.end("n")))
+    gia = set(out)
+    for m in RE_N_ANNO.finditer(testo):
+        if (m.start("n"), m.end("n")) in gia:
+            continue
+        prima = testo[max(0, m.start() - 40):m.start()]
+        if re.search(r"\d[ \t]*[/.\-][ \t]*$", prima):
+            continue  # «12 / 03 / 2025», «12. 03/2025»: la coda di una data
+        primo = m.group("n").split("/")[0].strip()
+        spezzato = re.search(r"\d[ 	]$", prima)  # «ruolo n. 33 10/2014»: l'OCR ha spezzato «3310/2014»
+        mese = 1 <= int(primo) <= 12 and (primo.startswith("0") or RE_PRIMA_MESE.search(prima))
+        if len(primo) <= 2 and not spezzato and (mese or RE_PRIMA_NASCITA.search(prima)):
+            continue  # «competenza 07/2025», «nato nel 05/1980»: mese e anno, una data
+        if RE_SIGLA_PRIMA.search(prima) and not RE_ETICHETTA_SIGLA.search(prima):
+            continue  # «AB 123 / 2020»: un codice di pratica
+        if not civico(m) and not personale(m.start()):
+            out.append((m.start("n"), m.end("n")))
+    # coerenza: lo stesso numero ha la stessa sorte in tutto il documento
+    nuclei = set()
+    for a, b in out:
+        v = re.sub(r"\s", "", testo[a:b])
+        nuclei.add(_nucleo(v))
+        primo = v.split("/")[0]
+        if "/" in v and re.fullmatch(r"[0-9OIl]{3,7}", primo) and not re.fullmatch(r"(?:19|20)\d\d", primo):
+            nuclei.add(_nucleo(primo))
+        anno = re.fullmatch(r"([0-9OIl]{1,7})/(?:19|20)(\d\d)", v)
+        if anno:  # «812/2023» e poi «812/23»
+            nuclei.add(_nucleo(f"{anno.group(1)}/{anno.group(2)}"))
+    if nuclei:
+        visti = set(out)
+        for m in RE_NUCLEO.finditer(testo):
+            if ((m.start(), m.end()) not in visti and _nucleo(re.sub(r"\s", "", m.group(0))) in nuclei
+                    and not civico_a(m.start()) and not personale(m.start())
+                    and not (RE_SIGLA_PRIMA.search(testo[max(0, m.start() - 6):m.start()])
+                             and not RE_ETICHETTA_SIGLA.search(testo[max(0, m.start() - 6):m.start()]))):
+                out.append((m.start(), m.end()))
+    # «04/11/2022/2022»: una data letta male dall'OCR, con l'anno ripetuto; resta com'è
+    out += [(m.start(), m.end()) for m in RE_DATA_SPORCA.finditer(testo)]
+    return sorted(set(out))
+
+
+def _nucleo(v: str) -> str:
+    """Chiave di coerenza: cifre lette pulite, senza gli zeri davanti («00618/2024» e «618/2024» sono lo stesso)."""
+    v = v.translate(_CIFRE_OCR)
+    return re.sub(r"^0+(?=\d)", "", v)
 
 
 _SEGUITO_COMUNE = re.compile(rf"(?:[ \t]+|[ \t]*\n[ \t]*)((?i:a|di|de['’]|del|in|sul|al|e)[ \t]+)?([{_UP}][\w'’]+)")

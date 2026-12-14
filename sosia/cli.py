@@ -324,6 +324,7 @@ def _verifica(a_, cassa: Cassaforte):
     print(f"Parole del dizionario sostituite: {r['parole']}")
     print(f"Enti protetti con più di un nome finto: {r['enti']}")
     print(f"Persone con più di un nome finto: {r['persone']}")
+    print(f"Numeri di atti cambiati: {r['atti']}")
     if file_con_fughe:
         sys.exit(1)
 

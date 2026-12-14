@@ -154,7 +154,9 @@ class Difetti:
       un segnaposto ⟦S…⟧ di una parola del dizionario);
     - gli enti protetti (le denominazioni `intoccabili`, gli uffici pubblici con il loro luogo) scritti con più di un
       nome finto;
-    - le persone con più di un nome finto per varianti della stessa scritta («Rossi», «Ross i», «R0ssi»).
+    - le persone con più di un nome finto per varianti della stessa scritta («Rossi», «Ross i», «R0ssi»);
+    - i numeri degli atti cambiati: un numero d'atto (ruolo, sentenza, fattura, «n. 4003/2016») che è il finto di un
+      numero della mappa e non anche un numero vero.
     La sessione non cambia; i risultati sono solo numeri."""
 
     def __init__(self, s: Sessione):
@@ -180,6 +182,7 @@ class Difetti:
         self.parole = 0
         self.enti: dict = {}
         self.persone: dict = {}
+        self.atti = 0
 
     def _variante(self, k: str) -> str:
         v = self._varianti.get(k)
@@ -206,7 +209,20 @@ class Difetti:
             else:
                 i += 1
 
+    def _atti_cambiati(self, testo: str) -> int:
+        finti, veri = self.s.valori_finti, self.s.valori
+        n = 0
+        for a, b in R.numeri_atti(testo):
+            v = testo[a:b]
+            cifre = re.sub(r"\D", "", v)
+            pratica = re.sub(r"\s", "", v).upper()
+            chiavi = [f"PRATICA|{pratica}", f"CODICE|{cifre}", f"NUMERO|{cifre}"]
+            if any(k in finti for k in chiavi) and not any(k in veri for k in chiavi):
+                n += 1
+        return n
+
     def conta(self, testo: str):
+        self.atti += self._atti_cambiati(testo)
         self.parole += sum(1 for m in RE_SEGNAPOSTO.finditer(testo) if m.group(0) in self._segnaposti)
         per_posizione = {}
         for a, b, (tipo, k) in self._trovati(testo):
@@ -248,4 +264,5 @@ class Difetti:
     def risultato(self) -> dict:
         return {"parole": self.parole,
                 "enti": sum(1 for v in self.enti.values() if len(v) > 1),
-                "persone": sum(1 for v in self.persone.values() if len(v) > 1)}
+                "persone": sum(1 for v in self.persone.values() if len(v) > 1),
+                "atti": self.atti}

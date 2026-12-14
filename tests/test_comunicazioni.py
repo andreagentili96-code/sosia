@@ -102,14 +102,9 @@ def test_protocollo_con_anno_davanti_resta_vero(numero):
 
 def test_il_ripristino_non_tocca_le_date_che_contengono_un_numero_finto():
     s = _s(atti_pubblici=False)
-    finti = []
-    for n in range(1, 31):
-        e = s.pseudonimizza(f"Vi mando la fattura n. {n}/2024 del sig. Mario Rossi.", usa_ner=False)
-        m = re.search(r"fattura n\. (\d{1,3}/2024)", e.testo)
-        if m and m.group(1) != f"{n}/2024":
-            finti.append(m.group(1))
-    simili = [f for f in finti if 1 <= int(f.split("/")[0]) <= 12]
-    assert simili, finti  # qualche numero finto ha la forma «mese/anno»
+    # i numeri degli atti ora restano veri: i finti con la forma «mese/anno» vengono da una mappa delle versioni vecchie
+    simili = [s._valore("PRATICA", f"{900 + n}/2024", lambda n=n: f"{n}/2024")["f"] for n in (3, 7, 11)]
+    assert simili == ["3/2024", "7/2024", "11/2024"]
     for f in simili:
         data = f"il 03/{f} alle 10:15"
         assert s.ripristina(data).testo == data

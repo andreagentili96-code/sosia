@@ -230,14 +230,13 @@ def test_E_stessa_citta_un_solo_finto_in_ogni_forma(modo):
 
 
 @pytest.mark.parametrize("modo", list(MODI))
-def test_E_numero_della_nostra_causa_sostituito_e_coerente(modo):
+def test_E_numero_della_nostra_causa_resta_vero_e_coerente(modo):
     s = _sessione(modo)
     u = _giro(s, "Causa iscritta al n. 3150/2021 R.G., Sentenza n. 812/2023 pubbl. il 10/03/2023.\n")
     u2 = _giro(s, "Nel procedimento R.G. n. 3150/2021 (RG 3150/2021) la sentenza n. 812/2023 è appellata.\n")
-    assert "3150/2021" not in u + u2 and "812/2023" not in u + u2
-    rg = re.findall(r"\d+/\d{4}", u)
-    assert rg[0] in u2 and rg[1] in u2
-    assert u2.count(rg[0]) == 2
+    # i numeri degli atti restano veri, sempre: lo stesso numero ha la stessa sorte in ogni punto
+    assert u.count("3150/2021") == 1 and u.count("812/2023") == 1
+    assert u2.count("3150/2021") == 2 and u2.count("812/2023") == 1
 
 
 # ---------------------------------------------------------------- niente passi indietro sulla protezione
@@ -258,13 +257,13 @@ def test_persone_con_particelle_restano_sostituite(modo, archivio):
 
 
 @pytest.mark.parametrize("modo", list(MODI))
-def test_E_numero_della_nostra_causa_in_forme_diverse_stesso_finto(modo):
+def test_E_numero_della_nostra_causa_in_forme_diverse_resta_vero(modo):
     s = _sessione(modo)
     forme = ("Sentenza n. 812/2023", "sentenza n. 812/23", "sentenza n. 812 del 2023", "sentenza n. 812 del 10/03/2023")
     uscite = [_giro(s, f"Il Tribunale, con {f}, ha deciso la causa del sig. Ottavio Brafumardu.\n") for f in forme]
     numeri = [re.search(r"n\. (\d+)", u).group(1) for u in uscite]
-    assert "812" not in numeri
-    assert len(set(numeri)) == 1, numeri
+    assert numeri == ["812"] * 4, numeri
+    assert not any("Brafumardu" in u for u in uscite)
 
 
 # ---------------------------------------------------------------- con il modello GLiNER (se installato)
@@ -298,12 +297,12 @@ def test_con_gliner_lessico_giuridico_intatto(gliner, testo, frammenti):
 
 # ---------------------------------------------------------------- casi trovati con atti inventati scritti a parte
 @pytest.mark.parametrize("modo", list(MODI))
-def test_sentenza_impugnata_della_nostra_causa_resta_sostituita(modo):
+def test_sentenza_impugnata_numero_vero_luogo_sostituito(modo):
     s = _sessione(modo)
     t = ("Appello proposto avverso la sentenza del Tribunale di Latina n. 845/2022, depositata il 18/03/2022, e "
          "ricorso avverso la sentenza della Corte d'appello di Napoli n. 3011/2021. Il sig. Ottavio Brafumardu resiste.\n")
     u = _giro(s, t)
-    assert "845/2022" not in u and "3011/2021" not in u and "Latina" not in u
+    assert "845/2022" in u and "3011/2021" in u and "Latina" not in u and "Brafumardu" not in u
 
 
 @pytest.mark.parametrize("modo", list(MODI))
@@ -336,8 +335,8 @@ def test_luoghi_e_cognomi_che_sono_parole_restano_sostituiti():
 
 
 @pytest.mark.parametrize("modo", list(MODI))
-def test_sentenza_raccontata_come_titolo_resta_sostituita(modo):
+def test_sentenza_raccontata_come_titolo_numero_vero(modo):
     s = _sessione(modo)
     u = _giro(s, "Per il sig. Ottavio Brafumardu, nato a Verona: con sentenza n. 1190/2025 del Tribunale di Verona, "
                  "pubblicata il 16 dicembre 2025, la debitrice è stata condannata.\n")
-    assert "Verona" not in u and "1190/2025" not in u
+    assert "Verona" not in u and "1190/2025" in u and "Brafumardu" not in u
